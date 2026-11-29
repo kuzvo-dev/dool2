@@ -1,9 +1,11 @@
 // Phone app: the settings page, my info and the vault sheets
 import { LANG_NAMES, LANGS } from '@dool2/i18n'
 import { AUTH_APPS, CARRIERS } from '@dool2/protocol'
+import { capSignText, vaultOpSignText } from '@dool2/protocol/link'
 import { h, type IconName, icon, segBtn } from '../dom.js'
 import { lang, setLang } from '../lang.js'
 import { confirmDevice, isNative } from '../native.js'
+import { chipSign, tChip } from './chip.js'
 import { mSet, send, st } from './core.js'
 import { forgetPc } from './link.js'
 import { autoHyphen, choiceChips } from './login-sheets.js'
@@ -67,6 +69,7 @@ export function settingsView() {
             ? mSet.payLockOnSub
             : mSet.payLockPlainSub,
     ),
+    capRow(row),
   )
   const theme = document.documentElement.dataset.theme ?? 'auto'
   const seg = h('div', { class: 'seg' })
@@ -304,10 +307,21 @@ export function vaultSheet() {
           render()
           return
         }
-        const ok = await confirmDevice(mSet.showPassword, mSet.showPasswordWhy(e.name ?? site(e.origin)))
-        if (ok === 'ok') void send({ kind: 'vault-reveal', id: e.id })
-        else if (ok === 'no-lock') toast(mSet.noLock)
-        else if (ok === 'web') toast(mSet.onlyInApp)
+        const name = e.name ?? site(e.origin)
+        // Without a pay key the plain chip key signs with no prompt, so check the phone lock first (ADR 0026)
+        if (!st.pc?.payKey) {
+          const ok = await confirmDevice(mSet.showPassword, mSet.showPasswordWhy(name))
+          if (ok === 'no-lock') return toast(mSet.noLock)
+          if (ok === 'web') return toast(mSet.onlyInApp)
+          if (ok !== 'ok') return
+        }
+        const s = await chipSign(
+          (at) => vaultOpSignText('reveal', e.id, at),
+          tChip.vaultTitle,
+          tChip.vaultReveal(name),
+        )
+        if (!s.ok) return toast(s.why)
+        void send({ kind: 'vault-reveal', id: e.id, at: s.at, sig: s.sig, key: s.key })
       },
     })
     const edit = h('button', {
@@ -321,8 +335,15 @@ export function vaultSheet() {
       class: 'danger',
       text: mSet.remove,
       onclick: () => {
-        if (!confirm(mSet.vaultDeleteConfirm(e.name ?? site(e.origin)))) return
-        void send({ kind: 'vault-delete', id: e.id })
+        const name = e.name ?? site(e.origin)
+        if (!confirm(mSet.vaultDeleteConfirm(name))) return
+        void chipSign(
+          (at) => vaultOpSignText('delete', e.id, at),
+          tChip.vaultTitle,
+          tChip.vaultDelete(name),
+        ).then((s) =>
+          s.ok ? send({ kind: 'vault-delete', id: e.id, at: s.at, sig: s.sig, key: s.key }) : toast(s.why),
+        )
       },
     })
     const card = h(
@@ -351,12 +372,21 @@ export function vaultSheet() {
       form.onsubmit = (ev) => {
         ev.preventDefault()
         if (!user.value.trim() && !pw.value) return
-        void send({
-          kind: 'vault-set',
-          id: e.id,
-          ...(user.value.trim() ? { username: user.value.trim() } : {}),
-          ...(pw.value ? { password: pw.value } : {}),
-        })
+        // The PC signs over exactly what it stores (cut to 500 characters), so the phone signs the same values
+        const values = {
+          ...(user.value.trim() ? { username: user.value.trim().slice(0, 500) } : {}),
+          ...(pw.value ? { password: pw.value.slice(0, 500) } : {}),
+        }
+        const name = e.name ?? site(e.origin)
+        void chipSign(
+          (at) => vaultOpSignText('set', e.id, at, values),
+          tChip.vaultTitle,
+          tChip.vaultChange(name),
+        ).then((s) =>
+          s.ok
+            ? send({ kind: 'vault-set', id: e.id, ...values, at: s.at, sig: s.sig, key: s.key })
+            : toast(s.why),
+        )
       }
       card.append(form)
     }
@@ -364,4 +394,35 @@ export function vaultSheet() {
   }
   sheet.append(h('p', { class: 'lock-note' }, icon('lock'), mSet.vaultNote))
   return sheet
+}
+
+/**
+ * The full-auto spending cap (ADR 0047): shown from the PC's state, changed here with a chip signature over the exact
+ * amount and period (ADR 0077). Raising it is what the PC never allows without the phone.
+ */
+function capRow(
+  row: (ic: IconName, title: string, sub: string, right?: Node, onclick?: () => void) => HTMLElement,
+): HTMLElement {
+  const sp = st.pc?.spending
+  const won = (n: number) => n.toLocaleString(lang)
+  const period = sp?.cap?.period ?? 'month'
+  const sub = sp?.cap
+    ? tChip.capNow(won(sp.cap.amountKrw), sp.cap.period, won(sp.spentThisPeriod))
+    : tChip.capNone
+  return row('card', tChip.capRow, sub, h('span', { class: 'meta', text: tChip.capChange }), () => {
+    const raw = prompt(tChip.capPrompt(period), sp?.cap ? String(sp.cap.amountKrw) : '')
+    if (raw === null) return
+    const amountKrw = Number(raw.replace(/[^\d]/g, ''))
+    if (!raw.trim() || !Number.isSafeInteger(amountKrw)) return toast(tChip.capInvalid)
+    if (!confirm(tChip.capConfirm(won(amountKrw), period))) return
+    void chipSign(
+      (at) => capSignText({ amountKrw, period }, at),
+      tChip.capTitle,
+      tChip.capConfirm(won(amountKrw), period),
+    ).then((s) =>
+      s.ok
+        ? send({ kind: 'spending-cap', amountKrw, period, at: s.at, sig: s.sig, key: s.key })
+        : toast(s.why),
+    )
+  })
 }

@@ -31,7 +31,7 @@
 // Secrets never cross this layer: envelopes carry only the public facts of an action (label, amount, site), and the
 // v1 app knows no daemon token — pairing binds the phone's device key, and approvals ride the phone's own signature.
 
-import { randomBytes, timingSafeEqual } from 'node:crypto'
+import { createHash, randomBytes, timingSafeEqual } from 'node:crypto'
 import { hostname } from 'node:os'
 import { recipientParts } from '@dool2/approvals'
 import type { ActionTier } from '@dool2/core'
@@ -40,6 +40,7 @@ import type {
   ApprovalView,
   ConversationState,
   DaemonStreamEvent,
+  DeviceChangeView,
   HandoffRecord,
   InfoRequestView,
   LoginRequestView,
@@ -64,7 +65,13 @@ import {
   verifyP256,
   verifyText,
 } from '@dool2/protocol/e2e'
-import { approvalSignText, approveKeysSignText, vaultOpSignText } from '@dool2/protocol/link'
+import {
+  approvalSignText,
+  approveKeysSignText,
+  capSignText,
+  deviceChangeSignText,
+  vaultOpSignText,
+} from '@dool2/protocol/link'
 import { appNote, codeHandLabel, workStatus } from '@dool2/protocol/rich'
 import type { Agentd, AgentdEvent, ApprovalCard, StopSummary } from './agentd.js'
 import { type PhoneCopy, phoneCopy } from './locales/phone.js'
@@ -100,6 +107,12 @@ const FRESH_MS = 120_000
 export const PAIRING_SECRET_TTL_MS = 10 * 60_000
 /** Wrong pairing secrets tolerated before the current one is dead (a new one is issued with the next invite). */
 export const PAIRING_MAX_FAILURES = 5
+
+/** How long a new phone waits for the paired phone's go-ahead to take over (ADR 0077). */
+export const DEVICE_CHANGE_TTL_MS = 10 * 60_000
+
+/** The highest spending cap a phone may set, in won (a typo guard; the org cap still applies on top). */
+const CAP_MAX_KRW = 100_000_000
 
 /** How long a mid-task login / info request the phone has not answered stays open before it is dropped as stale. */
 const REQUEST_TTL_MS = 5 * 60_000
@@ -139,6 +152,9 @@ export const REMOTE_OPERATIONS: Readonly<Record<string, 'paired' | 'signed'>> = 
   'vault-set': 'signed',
   'vault-delete': 'signed',
   'vault-reveal': 'signed',
+  // The full-auto spending cap and a hand-over to a new phone (ADR 0077): chip-signed like the vault operations.
+  'spending-cap': 'signed',
+  'device-change': 'signed',
   'profile-get': 'paired',
   'profile-set': 'paired',
   'profile-clear': 'paired',
@@ -262,6 +278,14 @@ export class LegacyPhoneLink {
   readonly #views = new Map<string, ApprovalView>()
   /** Signatures already used for a signed vault operation (per phone), so a captured one cannot be replayed. */
   readonly #usedVaultSigs = new Map<string, number>()
+  /**
+   * New phones waiting for the paired phone's go-ahead (ADR 0077): the pairing envelope's keys and name, held until
+   * the paired phone signs `device-change` or the request expires. Public keys only.
+   */
+  readonly #deviceChanges = new Map<
+    string,
+    { view: DeviceChangeView; id: string; boxPub: string; signPub: string; name: string; at: number }
+  >()
 
   /**
    * The main conversation, kept in memory for this session so a reconnecting app can restore it with a `conversation`
@@ -462,6 +486,12 @@ export class LegacyPhoneLink {
     // send a device-change proof, so a second/replacement phone is refused here; re-pairing the same phone is fine.
     const registered = this.#agentd.registerDevice(msg.signPub)
     if (!registered.ok) {
+      // Another phone holds the payment key. The shipped app cannot sign the Ed25519 change proof, so the paired
+      // phone decides with its chip key instead (ADR 0077): hold the new phone and ask. Nothing changes until then.
+      if (registered.reason === 'proof-required' && this.#askDeviceChange(env, msg)) {
+        this.#pairing.used = true
+        return
+      }
       this.#log(`v1 pairing refused: ${registered.reason}`)
       return
     }
@@ -555,6 +585,10 @@ export class LegacyPhoneLink {
         return this.#receiveVaultEdit(phone, msg)
       case 'vault-reveal':
         return this.#receiveVaultReveal(phone, msg)
+      case 'spending-cap':
+        return this.#receiveSpendingCap(phone, msg)
+      case 'device-change':
+        return this.#receiveDeviceChange(phone, msg)
       case 'profile-get':
       case 'profile-set':
       case 'profile-clear':
@@ -1311,6 +1345,166 @@ export class LegacyPhoneLink {
     return this.#send2(phone, { kind: 'profile', have, missing: [], payChoices: {} })
   }
 
+  // --- chip-signed changes: spending cap, a new phone (ADR 0077) ---------------------------------------------------
+
+  /**
+   * Check a chip-signed request over `text`: the phone must have a secure-chip key, the signature must be by it (the
+   * `pay` key when one is registered, since that one needs the phone lock), at a fresh `at`, and unused. The same rule
+   * as the vault operations. Returns undefined when it holds, else the machine reason.
+   */
+  async #chipRefusal(
+    phone: LegacyPhone,
+    text: string,
+    msg: { at?: unknown; sig?: unknown },
+  ): Promise<'no-chip-key' | 'bad-signature' | undefined> {
+    const keys = phone.approveKeys
+    if (!keys) return 'no-chip-key'
+    const at = Number(msg.at)
+    const sig = typeof msg.sig === 'string' ? msg.sig : ''
+    if (!sig || !Number.isFinite(at) || Math.abs(this.#now() - at) > FRESH_MS) return 'bad-signature'
+    for (const [k, t] of this.#usedVaultSigs)
+      if (Math.abs(this.#now() - t) > FRESH_MS) this.#usedVaultSigs.delete(k)
+    const used = `${phone.id}:${sig}`
+    if (this.#usedVaultSigs.has(used)) return 'bad-signature'
+    if (!(await verifyP256(keys.pay ?? keys.plain, text, sig))) return 'bad-signature'
+    this.#usedVaultSigs.set(used, at)
+    return undefined
+  }
+
+  /** The spending cap and this period's spend for the `state` message (nothing when no cap is set). */
+  #spendingState(): {
+    spending?: { cap?: { amountKrw: number; period: 'day' | 'month' }; spentThisPeriod: number }
+  } {
+    const s = this.#agentd.spending()
+    if (!s.cap) return {}
+    return {
+      spending: {
+        cap: { amountKrw: s.cap.amountKrw, period: s.cap.period },
+        spentThisPeriod: s.spentThisPeriod,
+      },
+    }
+  }
+
+  /** `spending-cap`: set the full-auto spending cap with the paired phone's chip signature over that exact cap. */
+  async #receiveSpendingCap(
+    phone: LegacyPhone,
+    msg: Extract<PhoneToPc, { kind: 'spending-cap' }>,
+  ): Promise<void> {
+    const c = this.#copy
+    const amountKrw = Number(msg.amountKrw)
+    const period = msg.period
+    const reply = (ok: boolean, message: string) =>
+      this.#send2(phone, { kind: 'signed-result', op: 'spending-cap', ok, message })
+    if (
+      !Number.isInteger(amountKrw) ||
+      amountKrw < 0 ||
+      amountKrw > CAP_MAX_KRW ||
+      (period !== 'day' && period !== 'month')
+    )
+      return reply(false, c.capInvalid)
+    const refusal = await this.#chipRefusal(phone, capSignText({ amountKrw, period }, Number(msg.at)), msg)
+    if (refusal) {
+      this.#log(`v1 spending-cap refused: ${refusal}`)
+      return reply(false, refusal === 'no-chip-key' ? c.needsChipKey : c.badSignature)
+    }
+    const r = this.#agentd.setSpendingCapVerified({ amountKrw, period })
+    if (!r.ok) return reply(false, c.badSignature)
+    this.#log(`v1 spending-cap set: ${amountKrw}/${period}`)
+    await reply(true, c.capSet(amountKrw.toLocaleString('en-US'), period))
+    return this.#broadcastState()
+  }
+
+  /** The device-change requests still open (expired ones are dropped as a side effect). */
+  #liveDeviceChanges(): DeviceChangeView[] {
+    const now = this.#now()
+    for (const [id, d] of this.#deviceChanges)
+      if (now - d.at > DEVICE_CHANGE_TTL_MS) this.#deviceChanges.delete(id)
+    return [...this.#deviceChanges.values()].map((d) => d.view)
+  }
+
+  /**
+   * A new phone presented a valid pairing secret while another phone holds the payment key. Ask the paired phones
+   * that have a chip key whether it may take over. Returns false (plain refusal) when no paired phone could answer.
+   */
+  #askDeviceChange(env: Envelope, msg: Extract<PhoneToPc, { kind: 'pair' }>): boolean {
+    const deciders = [...this.#phones.values()].filter((p) => p.approveKeys)
+    if (!deciders.length || typeof env.pub !== 'string') return false
+    const now = this.#now()
+    const id = `dc${++this.#reqSeq}`
+    const name = String(msg.name ?? 'Phone').slice(0, 40)
+    const view: DeviceChangeView = {
+      id,
+      name,
+      newKeyHash: createHash('sha256').update(String(msg.signPub)).digest('hex'),
+      createdAt: new Date(now).toISOString(),
+      expiresAt: new Date(now + DEVICE_CHANGE_TTL_MS).toISOString(),
+    }
+    // One open request per new phone: a second scan replaces the first.
+    for (const [k, d] of this.#deviceChanges) if (d.id === env.from) this.#deviceChanges.delete(k)
+    this.#deviceChanges.set(id, {
+      view,
+      id: env.from,
+      boxPub: env.pub,
+      signPub: String(msg.signPub),
+      name,
+      at: now,
+    })
+    this.#log(`v1 device change asked: ${name} (${env.from.slice(0, 8)}…)`)
+    for (const p of deciders) void this.#send2(p, { kind: 'device-change-request', request: view })
+    return true
+  }
+
+  /**
+   * `device-change`: the paired phone's chip-signed answer about a new phone. `approve` moves the device key to the new
+   * phone (Agentd.replaceDeviceVerified), unpairs every old phone and finishes the new phone's pairing; `reject` drops
+   * the request. The new phone learns nothing until then.
+   */
+  async #receiveDeviceChange(
+    phone: LegacyPhone,
+    msg: Extract<PhoneToPc, { kind: 'device-change' }>,
+  ): Promise<void> {
+    const c = this.#copy
+    const reply = (ok: boolean, message: string) =>
+      this.#send2(phone, { kind: 'signed-result', op: 'device-change', ok, message })
+    this.#liveDeviceChanges()
+    const pending = this.#deviceChanges.get(String(msg.id))
+    if (!pending) return reply(false, c.deviceExpired)
+    const decision = msg.decision === 'approve' ? 'approve' : 'reject'
+    const refusal = await this.#chipRefusal(
+      phone,
+      deviceChangeSignText(pending.view.id, pending.view.newKeyHash, decision, Number(msg.at)),
+      msg,
+    )
+    if (refusal) {
+      this.#log(`v1 device change refused: ${refusal}`)
+      return reply(false, refusal === 'no-chip-key' ? c.needsChipKey : c.badSignature)
+    }
+    this.#deviceChanges.delete(pending.view.id)
+    if (decision === 'reject') {
+      this.#log(`v1 device change declined: ${pending.name}`)
+      await reply(true, c.deviceKept)
+      return this.#broadcastState()
+    }
+    const r = this.#agentd.replaceDeviceVerified(pending.signPub)
+    if (!r.ok) return reply(false, c.badSignature)
+    await reply(true, c.deviceMoved(pending.name))
+    // The old phones signed with the old key: they are unpaired. The new phone is paired as a fresh v1 phone.
+    for (const id of [...this.#phones.keys()]) {
+      this.#phones.delete(id)
+      this.#keyCache.delete(id)
+    }
+    const next: LegacyPhone = {
+      id: pending.id,
+      name: pending.name,
+      boxPub: pending.boxPub,
+      signPub: pending.signPub,
+    }
+    this.#phones.set(next.id, next)
+    this.#log(`v1 device changed to ${next.name} (${next.id.slice(0, 8)}…)`)
+    await this.#send2(next, { kind: 'paired', pcName: this.#pcName })
+    return this.#sendState(next)
+  }
+
   // --- broadcasting --------------------------------------------------------------------------------------------------
 
   /** Push the current state to every paired phone (so open login/info requests and marks show up everywhere). */
@@ -1483,6 +1677,8 @@ export class LegacyPhoneLink {
       approveKeys: Boolean(phone.approveKeys),
       payKey: Boolean(phone.approveKeys?.pay),
       payConfirm: Boolean(phone.approveKeys?.pay && phone.payConfirm !== false),
+      ...this.#spendingState(),
+      ...(this.#liveDeviceChanges().length ? { deviceChanges: this.#liveDeviceChanges() } : {}),
     }
     return this.#send2(phone, state)
   }

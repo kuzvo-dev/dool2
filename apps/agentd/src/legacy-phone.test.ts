@@ -9,7 +9,7 @@
 import { createSign, generateKeyPairSync, type KeyObject } from 'node:crypto'
 import { envelopeForAction, generateDeviceKeyPair, signApproval, verifyApproval } from '@dool2/approvals'
 import type { Brain } from '@dool2/brains'
-import type { ApprovalView, DaemonStreamEvent, PcToPhone, PhoneToPc } from '@dool2/protocol'
+import type { ApprovalView, DaemonStreamEvent, DeviceChangeView, PcToPhone, PhoneToPc } from '@dool2/protocol'
 import {
   type DeviceKeys,
   type Envelope,
@@ -20,7 +20,12 @@ import {
   seal,
   signText,
 } from '@dool2/protocol/e2e'
-import { approvalSignText, approveKeysSignText } from '@dool2/protocol/link'
+import {
+  approvalSignText,
+  approveKeysSignText,
+  capSignText,
+  deviceChangeSignText,
+} from '@dool2/protocol/link'
 import { makeFakeBridges, type PageSnapshot } from '@dool2/sandbox'
 import { beforeEach, describe, expect, it } from 'vitest'
 import { Agentd, type AgentdEvent, type SendOptions, type SendResult } from './agentd.js'
@@ -194,6 +199,43 @@ class V1Phone {
       .update(text)
       .sign(which === 'pay' ? this.pay.privateKey : this.plain.privateKey)
     return der.toString('base64url')
+  }
+
+  /** Sign any text with a chip key, as ApproveKeyPlugin does (SHA256withECDSA → DER, base64url). */
+  signChip(text: string, which: 'pay' | 'plain' = 'pay'): string {
+    return createSign('SHA256')
+      .update(text)
+      .sign(which === 'pay' ? this.pay.privateKey : this.plain.privateKey)
+      .toString('base64url')
+  }
+
+  /** Set the spending cap, chip-signed over capSignText (ADR 0077). */
+  async spendingCap(
+    amountKrw: number,
+    period: 'day' | 'month',
+    at = Date.now(),
+    sig?: string,
+  ): Promise<void> {
+    await this.up('spending-cap', {
+      kind: 'spending-cap',
+      amountKrw,
+      period,
+      at,
+      sig: sig ?? this.signChip(capSignText({ amountKrw, period }, at)),
+      key: 'pay',
+    })
+  }
+
+  /** Answer a device-change request, chip-signed over deviceChangeSignText (ADR 0077). */
+  async deviceChange(view: DeviceChangeView, decision: 'approve' | 'reject', at = Date.now()): Promise<void> {
+    await this.up('device-change', {
+      kind: 'device-change',
+      id: view.id,
+      decision,
+      at,
+      sig: this.signChip(deviceChangeSignText(view.id, view.newKeyHash, decision, at)),
+      key: 'pay',
+    })
   }
 
   /** Sign an approval with the Ed25519 pairing key (the fallback the daemon accepts only with no chip keys). */
@@ -875,5 +917,129 @@ describe('phone live status (ADR 0052/0053)', () => {
     )
     expect(status.every((s) => s.queued.length === 0)).toBe(true)
     expect(streamedText(msgs)).toContain('Saturday it is.')
+  })
+})
+
+/** Two v1 phones on one link: the link's sends go to whichever phone they are sealed for. */
+async function twoPhones(): Promise<{
+  agentd: Agentd
+  link: LegacyPhoneLink
+  first: V1Phone
+  second: V1Phone
+}> {
+  const pc = await generateDevice(true)
+  const agentd = new Agentd({ brain: clickBrain('e2'), bridges: payBridges(), level: 'ask' })
+  const phones: V1Phone[] = []
+  const link = new LegacyPhoneLink({
+    keys: pc,
+    agentd,
+    secret: SECRET,
+    relayUrl: 'https://relay.example.com',
+    pcName: 'Dool2 PC',
+    send: (env) => phones.find((p) => p.keys.id === env.to)?.deliver(env),
+  })
+  const first = new V1Phone(link, pc.id, pc.boxPub)
+  const second = new V1Phone(link, pc.id, pc.boxPub)
+  await first.init()
+  await second.init()
+  phones.push(first, second)
+  return { agentd, link, first, second }
+}
+
+const isSigned = (m: PcToPhone): m is Extract<PcToPhone, { kind: 'signed-result' }> =>
+  m.kind === 'signed-result'
+
+describe('chip-signed spending cap from the store app (ADR 0077)', () => {
+  it('sets the cap with a fresh chip signature and shows it in state', async () => {
+    const h = await setup()
+    await h.phone.pair()
+    await h.phone.registerApproveKeys()
+    await h.phone.spendingCap(500_000, 'month')
+    const r = await h.phone.waitFor(isSigned)
+    expect(r).toMatchObject({ op: 'spending-cap', ok: true })
+    expect(h.agentd.spending().cap).toEqual({ amountKrw: 500_000, period: 'month' })
+    const states = (await h.phone.received()).filter((m) => m.kind === 'state')
+    expect(states.at(-1)).toMatchObject({ spending: { cap: { amountKrw: 500_000, period: 'month' } } })
+  })
+
+  it('refuses a signature over another amount, a stale one and a replay', async () => {
+    const h = await setup()
+    await h.phone.pair()
+    await h.phone.registerApproveKeys()
+    const at = Date.now()
+    // signed for 100,000 but asks for 9,000,000
+    await h.phone.spendingCap(
+      9_000_000,
+      'month',
+      at,
+      h.phone.signChip(capSignText({ amountKrw: 100_000, period: 'month' }, at)),
+    )
+    await h.phone.spendingCap(100_000, 'month', at - 10 * 60_000)
+    expect(h.agentd.spending().cap).toBeUndefined()
+    const sig = h.phone.signChip(capSignText({ amountKrw: 100_000, period: 'month' }, at))
+    await h.phone.spendingCap(100_000, 'month', at, sig)
+    expect(h.agentd.spending().cap?.amountKrw).toBe(100_000)
+    h.agentd.setSpendingCap({ amountKrw: 1_000, period: 'month' })
+    await h.phone.spendingCap(100_000, 'month', at, sig)
+    expect(h.agentd.spending().cap?.amountKrw).toBe(1_000)
+  })
+
+  it('refuses a phone with no chip key', async () => {
+    const h = await setup()
+    await h.phone.pair()
+    await h.phone.spendingCap(100_000, 'day')
+    expect((await h.phone.waitFor(isSigned)).ok).toBe(false)
+    expect(h.agentd.spending().cap).toBeUndefined()
+  })
+})
+
+describe("a new store-app phone takes over only with the paired phone's chip signature (ADR 0077)", () => {
+  const isRequest = (m: PcToPhone): m is Extract<PcToPhone, { kind: 'device-change-request' }> =>
+    m.kind === 'device-change-request'
+
+  it('asks the paired phone, and on its signed go-ahead moves the device key to the new phone', async () => {
+    const { agentd, link, first, second } = await twoPhones()
+    await first.pair()
+    await first.registerApproveKeys()
+    const secret = link.invite().s
+    await second.pair(secret)
+    const req = (await first.waitFor(isRequest)).request
+    expect(req.name).toBe('Test iPhone')
+    // nothing changed yet: the new phone heard nothing
+    expect(second.outbox).toHaveLength(0)
+    await first.deviceChange(req, 'approve')
+    expect((await first.waitFor(isSigned)).ok).toBe(true)
+    await second.waitFor((m): m is Extract<PcToPhone, { kind: 'paired' }> => m.kind === 'paired')
+    // the old phone is unpaired: its requests are dropped
+    const before = first.outbox.length
+    await first.hello()
+    expect(first.outbox.length).toBe(before)
+    expect(agentd.hasDevice()).toBe(true)
+  })
+
+  it('keeps the paired phone on a signed reject, and refuses a go-ahead signed for another key', async () => {
+    const { link, first, second } = await twoPhones()
+    await first.pair()
+    await first.registerApproveKeys()
+    await second.pair(link.invite().s)
+    const req = (await first.waitFor(isRequest)).request
+    // a go-ahead signed over a different new key does not verify
+    await first.deviceChange({ ...req, newKeyHash: 'f'.repeat(64) }, 'approve')
+    expect((await first.waitFor(isSigned)).ok).toBe(false)
+    expect(second.outbox).toHaveLength(0)
+    await first.deviceChange(req, 'reject')
+    const results = (await first.received()).filter(isSigned)
+    expect(results.at(-1)?.ok).toBe(true)
+    expect(second.outbox).toHaveLength(0)
+    await first.hello()
+    expect((await first.received()).filter((m) => m.kind === 'state').length).toBeGreaterThan(1)
+  })
+
+  it('refuses a new phone outright when the paired phone has no chip key to decide with', async () => {
+    const { link, first, second } = await twoPhones()
+    await first.pair()
+    await second.pair(link.invite().s)
+    expect((await first.received()).some((m) => m.kind === 'device-change-request')).toBe(false)
+    expect(second.outbox).toHaveLength(0)
   })
 })

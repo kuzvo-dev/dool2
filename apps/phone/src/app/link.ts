@@ -11,6 +11,7 @@ import { clear, clearConv, save } from '../store.js'
 import { hostOf } from './approval-cards.js'
 import { hello, mark, send, st } from './core.js'
 import { syncApproveKeys } from './decide.js'
+import { deviceVars } from './device-change.js'
 import { resyncVars } from './resync.js'
 import { openOverlay, remoteUi, render, renderSoon, shellVars, toast } from './shell.js'
 import {
@@ -139,6 +140,7 @@ export async function handle(msg: PcToPhone) {
       for (const l of st.logins.values())
         if (l.status === 'pending' && !(msg.logins ?? []).some((x) => x.id === l.id))
           st.logins.set(l.id, { ...l, status: 'expired' })
+      st.deviceChanges = msg.deviceChanges ?? []
       for (const q of msg.infos ?? []) st.infos.set(q.id, q)
       for (const id of st.infos.keys()) if (!(msg.infos ?? []).some((q) => q.id === id)) st.infos.delete(id)
       st.connecting = new Set(msg.connecting ?? [])
@@ -146,6 +148,9 @@ export async function handle(msg: PcToPhone) {
       if (msg.activeTab !== undefined && st.work.tabId === undefined)
         st.work = { ...st.work, tabId: msg.activeTab }
       void syncApproveKeys()
+      // A new phone that asked while this app was closed: show the question now
+      if (st.deviceChanges[0] && !st.overlay)
+        openOverlay({ kind: 'device-change', id: st.deviceChanges[0].id })
       break
     case 'conversation':
       if (msg.before) {
@@ -236,6 +241,16 @@ export async function handle(msg: PcToPhone) {
       if (!msg.ok) toast(msg.message)
       break
     }
+    case 'device-change-request':
+      st.deviceChanges = [...st.deviceChanges.filter((x) => x.id !== msg.request.id), msg.request]
+      openOverlay({ kind: 'device-change', id: msg.request.id })
+      break
+    case 'signed-result':
+      toast(msg.message)
+      // This phone let a new phone take over: the PC no longer answers it, so it goes back to the start
+      if (msg.op === 'device-change' && msg.ok && deviceVars.answered === 'approve')
+        setTimeout(() => void forgetPc(), 2500)
+      break
     case 'info-request':
       // What the screen asks for while connecting: open the input screen right away (no need to find the PC screen and type there)
       st.infos.set(msg.request.id, msg.request)

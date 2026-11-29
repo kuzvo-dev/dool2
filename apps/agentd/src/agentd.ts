@@ -697,6 +697,17 @@ export class Agentd {
     return { ok: true, cap }
   }
 
+  /**
+   * Set the spending cap after the CALLER verified the paired phone's signature over this exact cap. The v1-compat
+   * phone link (legacy-phone.ts) verifies the shipped app's secure-chip signature (capSignText) itself, the way
+   * approveVerified() follows a verified approval (ADR 0077). Never call it without that check.
+   */
+  setSpendingCapVerified(cap: SpendingCap): CapUpdateResult {
+    if (!this.#devicePublicKeyPem) return { ok: false, reason: 'no-device-key' }
+    this.#applyCap(cap)
+    return { ok: true, cap }
+  }
+
   /** The current spend state: won spent this period, the user cap, and the effective cap = min(user, org). */
   spending(): { spentThisPeriod: number; cap?: SpendingCap; effectiveCapKrw?: number } {
     const spent = this.#ledger?.spent(this.#now()) ?? 0
@@ -753,6 +764,28 @@ export class Agentd {
     this.#devicePublicKeyPem = pem
     this.#onDeviceKey?.(pem)
     // A new key starts without the old key's standing consent: full-auto must be re-consented from the new phone.
+    if (this.#level === 'full') this.revokeFullAuto()
+    return { ok: true, replaced: true }
+  }
+
+  /**
+   * Replace the paired device key after the CALLER verified the paired phone's go-ahead for this exact new key: the
+   * v1-compat phone link verifies the shipped app's secure-chip signature (deviceChangeSignText) itself, since that
+   * app cannot sign the Ed25519 device-change proof registerDevice() takes (ADR 0077). Like a proven change, the new
+   * key starts without full-auto consent. Never call it without that check.
+   */
+  replaceDeviceVerified(publicKey: string): RegisterDeviceResult {
+    let pem: string
+    try {
+      pem = publicKey.includes('PUBLIC KEY') ? publicKey : ed25519PemFromRawPublicKey(publicKey)
+    } catch {
+      return { ok: false, reason: 'invalid-key' }
+    }
+    const current = this.#devicePublicKeyPem
+    if (current === undefined) return this.registerDevice(publicKey)
+    if (current.trim() === pem.trim()) return { ok: true, replaced: false }
+    this.#devicePublicKeyPem = pem
+    this.#onDeviceKey?.(pem)
     if (this.#level === 'full') this.revokeFullAuto()
     return { ok: true, replaced: true }
   }
