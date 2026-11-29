@@ -4,6 +4,8 @@
 // The pinned build (~190-260 MB) is downloaded ONCE in beforeAll into DOOL2_IT_DATA_DIR (default <tmp>/dool2-builtin-it),
 // with its own long timeout. Before, the first test's call did the download inside a 120 s test timeout: on a slow
 // line the test timed out, the next test started a second download into the same zip, and every test failed.
+
+import { existsSync, readFileSync } from 'node:fs'
 import { createServer, type Server } from 'node:http'
 import type { AddressInfo } from 'node:net'
 import { tmpdir } from 'node:os'
@@ -37,6 +39,15 @@ IT('CdpBrowserCaller integration (real Chromium)', () => {
         return
       }
       if (path === '/hang') return
+      if (path === '/file.txt') {
+        res
+          .writeHead(200, {
+            'content-type': 'text/plain',
+            'content-disposition': 'attachment; filename="dool2-it.txt"',
+          })
+          .end('downloaded by the integration test')
+        return
+      }
       const body = pages.get(path)
       if (body === undefined) {
         res.writeHead(404, { 'content-type': 'text/plain' }).end('not found')
@@ -247,4 +258,77 @@ IT('CdpBrowserCaller integration (real Chromium)', () => {
     expect(snap.reopened).toMatch(/closed after being idle/)
     expect(snap.text).toContain('Idle page')
   }, 60_000)
+
+  describe('nothing pops up on the screen, and every action says what it caused', () => {
+    type Receipt = {
+      navigated: boolean
+      changed: boolean
+      popups: { tabId: number; url: string }[]
+      dialog?: { type: string; message: string }
+      download?: { file: string; state: string }
+      printed?: { file: string; pages: number }
+      fileChooser?: { mode: string }
+      permissions?: string[]
+    }
+    const clickOn = async (caller: CdpBrowserCaller, tabId: number, name: string) => {
+      const snap = (await caller.call('snapshot', { tabId, mode: 'full' })) as { text: string }
+      const ref = snap.text.match(new RegExp(`\\[(e\\d+) \\S+ "${name}"\\]`))?.[1]
+      expect(ref, `a ref named ${name}`).toBeTruthy()
+      return ((await caller.call('click', { tabId, ref })) as { receipt: Receipt }).receipt
+    }
+
+    it('a target=_blank link and window.open become hidden tabs of their own', async () => {
+      pages.set('/popup-target', '<title>popup</title><h1>Popup page</h1>')
+      const { tabId, caller } = await open(
+        `<a href="/popup-target" target="_blank">Open tab</a><button onclick="window.open('/popup-target','w','width=300,height=200')">Open window</button>`,
+      )
+      // window.open first: a target=_blank tab opens in the opener's own (off-screen) window and puts the opener in the
+      // background, where a further click on it waits several seconds for the renderer
+      const b = await clickOn(caller, tabId, 'Open window')
+      expect(b.popups).toHaveLength(1)
+      const a = await clickOn(caller, tabId, 'Open tab')
+      expect(a.popups).toHaveLength(1)
+      const popupTab = b.popups[0]?.tabId as number
+      const snap = (await caller.call('snapshot', { tabId: popupTab })) as { text: string; url: string }
+      expect(snap.url).toBe(`${origin}/popup-target`)
+      expect(snap.text).toContain('Popup page')
+    }, 60_000)
+
+    it('window.print() is saved as a PDF instead of opening the print dialog', async () => {
+      const { tabId, caller } = await open(
+        '<title>print me</title><h1>Receipt</h1><button onclick="window.print()">Print</button>',
+      )
+      const r = await clickOn(caller, tabId, 'Print')
+      expect(r.printed?.pages).toBeGreaterThanOrEqual(1)
+      expect(
+        readFileSync(r.printed?.file as string)
+          .subarray(0, 5)
+          .toString('latin1'),
+      ).toBe('%PDF-')
+    }, 60_000)
+
+    it('a download lands in the downloads folder and is reported', async () => {
+      const { tabId, caller } = await open('<a href="/file.txt">Get file</a>')
+      const r = await clickOn(caller, tabId, 'Get file')
+      expect(r.download?.file).toBe(join(dataDir, 'downloads', 'dool2-it.txt'))
+      for (let i = 0; i < 50 && !existsSync(r.download?.file as string); i++)
+        await new Promise((x) => setTimeout(x, 100))
+      expect(readFileSync(r.download?.file as string, 'utf8')).toBe('downloaded by the integration test')
+    }, 60_000)
+
+    it('a file chooser, a location request and an alert are intercepted and reported', async () => {
+      const { tabId, caller } = await open(
+        `<p id="geo">none</p><input type="file" aria-label="Upload">` +
+          `<button onclick="navigator.geolocation.getCurrentPosition(function(){document.getElementById('geo').textContent='allowed'},function(e){document.getElementById('geo').textContent='denied '+e.code})">Where am I</button>` +
+          `<button onclick="alert('Saved')">Save</button>`,
+      )
+      expect((await clickOn(caller, tabId, 'Upload')).fileChooser).toEqual({ mode: 'selectSingle' })
+      const geo = await clickOn(caller, tabId, 'Where am I')
+      expect(geo.permissions).toEqual(['location'])
+      await new Promise((x) => setTimeout(x, 300))
+      const snap = (await caller.call('snapshot', { tabId, mode: 'full' })) as { text: string }
+      expect(snap.text).toContain('denied 1') // PERMISSION_DENIED, no prompt
+      expect((await clickOn(caller, tabId, 'Save')).dialog).toMatchObject({ type: 'alert', message: 'Saved' })
+    }, 60_000)
+  })
 })

@@ -93,6 +93,71 @@ interface LoadResult {
   errorText?: string
 }
 
+/** What an acting caller command caused (CdpBrowserCaller ActionReceipt) */
+export interface ActionReceipt {
+  navigated?: boolean
+  popups?: { tabId: number; url: string }[]
+  dialog?: { type: string; message: string }
+  download?: { file: string; url?: string; state: string }
+  changed?: boolean
+  stopped?: string
+  printed?: { file: string; pages: number }
+  fileChooser?: { mode: string }
+  permissions?: string[]
+}
+
+/** The parts of an acting command's result this adapter turns into its result text */
+interface ActingResult extends LoadResult {
+  url?: string
+  receipt?: ActionReceipt
+  /** The ref was found again after the page changed (cdp-caller locate) */
+  note?: string
+  /** The tab was opened again after the browser closed by itself */
+  reopened?: string
+}
+
+/**
+ * The result text of an acting page method: what the action caused, in plain sentences, so the code (and the brain
+ * reading its output) knows without another snapshot whether the page moved, a window opened, a dialog was closed, a
+ * file was produced, or something was asked for. Every fact comes from the caller's receipt; nothing is guessed.
+ */
+export function receiptText(r: ActingResult | undefined, followed?: { tabId: number; url: string }): string {
+  if (!r || typeof r !== 'object') return 'Done.'
+  const out: string[] = []
+  if (r.reopened) out.push(r.reopened)
+  if (r.note && r.outcome === undefined) out.push(r.note)
+  if (r.outcome !== undefined && r.note) out.push(r.note)
+  const rc = r.receipt
+  if (rc) {
+    if (r.outcome === undefined) {
+      if (rc.navigated) out.push(`The page moved to ${r.url ?? 'a new address'}.`)
+      else out.push(rc.changed ? 'The page changed.' : 'The page did not change.')
+    }
+    if (rc.stopped && r.outcome === undefined) out.push(rc.stopped)
+    for (const p of rc.popups ?? [])
+      out.push(
+        followed && p.tabId === followed.tabId
+          ? `A new window opened at ${p.url}; page.* now works in it (when it closes, page.* returns to this one).`
+          : `A new window opened at ${p.url}.`,
+      )
+    if (rc.dialog)
+      out.push(
+        `The page showed ${/^[aeiou]/.test(rc.dialog.type) ? 'an' : 'a'} ${rc.dialog.type} dialog "${rc.dialog.message}"; it was ${rc.dialog.type === 'beforeunload' ? 'accepted' : 'dismissed'}.`,
+      )
+    if (rc.download) out.push(`A file was downloaded to ${rc.download.file} (${rc.download.state}).`)
+    if (rc.printed)
+      out.push(
+        `The page asked to print; it was saved as a PDF instead: ${rc.printed.file} (${rc.printed.pages} page${rc.printed.pages === 1 ? '' : 's'}).`,
+      )
+    if (rc.fileChooser)
+      out.push(
+        `The page opened a file picker (${rc.fileChooser.mode === 'selectMultiple' ? 'several files' : 'one file'}); nothing was shown on screen.`,
+      )
+    if (rc.permissions?.length) out.push(`The page asked for ${rc.permissions.join(', ')}; that was denied.`)
+  }
+  return out.length ? out.join(' ') : 'Done.'
+}
+
 /** The fields this adapter reads back from the caller's `snapshot` command. */
 interface CallerSnapshot {
   url?: string
@@ -140,6 +205,19 @@ export function createPageBridge(caller: BrowserCallerLike, opts: CreatePageBrid
 
   /** The address of the last goto, to open the page again if its tab is gone */
   let lastUrl: string | undefined
+  /** Tabs this bridge followed into a popup from, newest last: when a popup closes, page.* returns to its opener */
+  const openers: number[] = []
+
+  /** After an action: follow a window it opened (a payment window, a login popup), and say so in the result text */
+  const afterAction = (r: unknown): string => {
+    const res = r as ActingResult | undefined
+    const popup = res?.receipt?.popups?.at(-1)
+    if (popup && tabId !== undefined) {
+      openers.push(tabId)
+      tabId = popup.tabId
+    }
+    return receiptText(res, popup)
+  }
 
   /**
    * A command on the current tab. The caller opens a tab its idle browser close took away again by itself; this covers
@@ -152,7 +230,18 @@ export function createPageBridge(caller: BrowserCallerLike, opts: CreatePageBrid
       return await call(cmd, { ...args, tabId })
     } catch (err) {
       const gone = /^No tab \S+ in Dool2's browser/.test(err instanceof Error ? err.message : '')
-      if (!gone || lastUrl === undefined) throw err
+      if (!gone) throw err
+      // A popup this bridge followed closed itself (a payment window done): back to the page that opened it
+      const opener = openers.pop()
+      if (opener !== undefined) {
+        tabId = opener
+        if (retry) return onTab(cmd, args, retry)
+        throw new Error(
+          'The window page.* was working in closed itself, so page.* is back on the page that opened it. Nothing ' +
+            'was done: take a snapshot and use a ref from it.',
+        )
+      }
+      if (lastUrl === undefined) throw err
       const opened = (await call('open', { url: lastUrl })) as { tabId?: number }
       if (typeof opened.tabId !== 'number') throw err
       tabId = opened.tabId
@@ -203,6 +292,9 @@ export function createPageBridge(caller: BrowserCallerLike, opts: CreatePageBrid
       }
     },
 
+    // goto/click/type/press resolve to their result text (receiptText): what the action caused. The sandbox contract
+    // types them `Promise<void>`, but the sandbox hands whatever they resolve to back to the code, so the text reaches
+    // the brain; a caller that ignores it loses nothing.
     async goto(url: string): Promise<void> {
       await report('goto', [url])
       lastUrl = url
@@ -226,24 +318,25 @@ export function createPageBridge(caller: BrowserCallerLike, opts: CreatePageBrid
       // the browser's error page as if it were the site. A slow page is not an error: its note travels with the result
       if (r?.outcome === 'failed')
         throw new Error(r.note ?? `Could not open ${url}: ${r.errorText ?? 'unknown error'}`)
+      return afterAction(r) as unknown as undefined
     },
 
     async click(ref: string): Promise<void> {
       requireTab('click')
       await report('click', [ref])
-      await onTab('click', { ref }, false)
+      return afterAction(await onTab('click', { ref }, false)) as unknown as undefined
     },
 
     async type(ref: string, text: string): Promise<void> {
       requireTab('type')
       await report('type', [ref, text])
-      await onTab('type', { ref, text }, false)
+      return afterAction(await onTab('type', { ref, text }, false)) as unknown as undefined
     },
 
     async press(key: string): Promise<void> {
       requireTab('press')
       await report('press', [key])
-      await onTab('press', { key }, false)
+      return afterAction(await onTab('press', { key }, false)) as unknown as undefined
     },
 
     // Read-only element description for the gate (host-only, not brain-facing). Never reported to onAction.

@@ -327,6 +327,7 @@ class FakePage implements CdpPageLike {
     params: Record<string, unknown> = {},
   ): Promise<T> {
     this.sent.push({ method, params })
+    if (method === 'Input.dispatchMouseEvent' && params.type === 'mousePressed') this.onClick?.(this)
     if (method === 'Page.getFrameTree')
       return (this.opts.frameTree ?? {
         frameTree: { frame: { id: `F-${this.targetId}`, loaderId: this.session.loaderId } },
@@ -374,6 +375,7 @@ class FakePage implements CdpPageLike {
   }
   /** Answers an isolated-world probe the caller makes (no real JS runs) */
   private probe(fn: string): unknown {
+    if (fn.includes('__dool2Seen')) return this.seen.splice(0)
     if (fn.includes('readyState')) return this.opts.readiness ?? { state: 'complete', text: true }
     if (fn.includes('innerWidth')) return { w: 1000, h: 800 }
     if (fn.includes('getElementsByTagName'))
@@ -381,6 +383,10 @@ class FakePage implements CdpPageLike {
     if (fn.includes('location.href')) return { url: this.opts.url, title: this.opts.title }
     return undefined
   }
+  /** Runs on every click (mousePressed) — a test makes the page react: emit events, change its text */
+  onClick?: (page: FakePage) => void
+  /** What the page hooks saw since the last read (print, location, …); read and cleared by the SEEN probe */
+  seen: string[] = []
   /** The page's main world is used only by the data-path fetch (Runtime.evaluate); this counts any other use */
   mainWorldEvals = 0
   /** DOM walks run on this page's session (the cache test asserts the walk ran exactly once) */
@@ -440,6 +446,10 @@ class FakeBrowser implements CdpBrowserLike {
     this.childSessions.set(sessionId, session)
   }
   /** Browser-wide send targeted at a flat session — a cross-origin child frame's own session here */
+  /** Browser-level commands (no session), in order */
+  readonly browserSent: { method: string; params?: Record<string, unknown> }[] = []
+  /** Popup pages attached through Target.attachToTarget, by their session */
+  readonly attached = new Map<string, FakePage>()
   async send<T extends Record<string, unknown> = Record<string, unknown>>(
     method: string,
     params: Record<string, unknown> = {},
@@ -448,7 +458,18 @@ class FakeBrowser implements CdpBrowserLike {
     if (sessionId) {
       const child = this.childSessions.get(sessionId)
       if (child) return child.handle<T>(method, params)
+      const popup = this.attached.get(sessionId)
+      if (popup) return popup.send<T>(method, params)
+      return {} as T
     }
+    this.browserSent.push({ method, params })
+    if (method === 'Target.attachToTarget') {
+      const p = new FakePage(String(params.targetId), { url: 'https://pay.test/popup', title: 'popup' })
+      this.pages.push(p)
+      this.attached.set(p.sessionId, p)
+      return { sessionId: p.sessionId } as unknown as T
+    }
+    if (method === 'Browser.getWindowForTarget') return { windowId: 77 } as unknown as T
     return {} as T
   }
 }
@@ -1545,5 +1566,139 @@ describe('CdpBrowserCaller after the browser closed by itself', () => {
     const snap = (await c.call('snapshot', { tabId: b.tabId })) as { reopened?: string }
     expect(snap.reopened).toContain('opened again at')
     expect(browsers).toHaveLength(2)
+  })
+})
+
+describe('CdpBrowserCaller action receipts and nothing on screen', () => {
+  async function opened(onClick?: (page: FakePage, browser: FakeBrowser) => void) {
+    const { c, browser } = caller(
+      (i) => new FakePage(`T${i}`, { url: 'https://shop.test/', title: 'shop', snapshot: SNAP_TEXT }),
+    )
+    const { tabId } = (await c.call('open', { url: 'https://shop.test/' })) as { tabId: number }
+    const page = browser.pages[0] as FakePage
+    if (onClick) page.onClick = (p) => onClick(p, browser)
+    await c.call('snapshot', { tabId })
+    return { c, browser, page, tabId }
+  }
+  type Receipted = { receipt: Record<string, unknown> }
+
+  it('sets up the browser and every tab so nothing pops up', async () => {
+    const { browser, page } = await opened()
+    const methods = browser.browserSent.map((x) => x.method)
+    expect(methods).toContain('Target.setDiscoverTargets')
+    expect(browser.browserSent.find((x) => x.method === 'Browser.setDownloadBehavior')?.params).toMatchObject(
+      {
+        behavior: 'allow',
+        downloadPath: '/tmp/dool2-test/downloads',
+        eventsEnabled: true,
+      },
+    )
+    const denied = browser.browserSent.filter((x) => x.method === 'Browser.setPermission')
+    expect(denied.map((x) => (x.params?.permission as { name?: string } | undefined)?.name)).toEqual(
+      expect.arrayContaining(['geolocation', 'notifications', 'camera', 'microphone']),
+    )
+    expect(denied.every((x) => x.params?.setting === 'denied')).toBe(true)
+    const scripts = page.sent.filter((x) => x.method === 'Page.addScriptToEvaluateOnNewDocument')
+    expect(scripts).toHaveLength(2)
+    expect(String(scripts[0]?.params?.source)).toContain('window.print = function print')
+    expect(scripts[1]?.params?.worldName).toBe('dool2')
+    expect(page.sent.find((x) => x.method === 'Page.setInterceptFileChooserDialog')?.params).toEqual({
+      enabled: true,
+    })
+  })
+
+  it('a click that changes nothing says so', async () => {
+    const { c, tabId } = await opened()
+    const r = (await c.call('click', { tabId, ref: 'e2' })) as Receipted
+    expect(r.receipt).toEqual({ navigated: false, popups: [], changed: false })
+  })
+
+  it('reports a navigation, a change and a dialog the click caused', async () => {
+    const { c, tabId } = await opened((p, b) => {
+      p.textHash = 'after'
+      b.emit('Page.frameNavigated', { frame: { id: 'F-T0' } }, p.sessionId)
+      b.emit('Page.javascriptDialogOpening', { type: 'alert', message: 'Added to cart' }, p.sessionId)
+    })
+    const r = (await c.call('click', { tabId, ref: 'e2' })) as Receipted
+    expect(r.receipt).toMatchObject({
+      navigated: true,
+      changed: true,
+      dialog: { type: 'alert', message: 'Added to cart' },
+    })
+  })
+
+  it('adopts a popup as a hidden tab and names it in the receipt', async () => {
+    const { c, browser, tabId } = await opened((p, b) => {
+      b.emit('Target.targetCreated', {
+        targetInfo: { targetId: 'POP', type: 'page', openerId: p.targetId, url: 'https://pay.test/popup' },
+      })
+    })
+    const r = (await c.call('click', { tabId, ref: 'e2' })) as Receipted
+    expect(r.receipt.popups).toEqual([{ tabId: 2, url: 'https://pay.test/popup' }])
+    expect(browser.browserSent.find((x) => x.method === 'Browser.setWindowBounds')?.params).toMatchObject({
+      windowId: 77,
+      bounds: { left: -32000, top: 32000 },
+    })
+    const { tabs } = (await c.call('tabs')) as { tabs: { tabId: number; active: boolean }[] }
+    expect(tabs.map((t) => t.tabId)).toEqual([1, 2])
+    expect(tabs.find((t) => t.tabId === 1)?.active).toBe(true) // the popup does not take focus
+    // The popup is a working tab of its own
+    const snap = (await c.call('snapshot', { tabId: 2 })) as { url: string }
+    expect(snap.url).toBe('https://pay.test/popup')
+    // And it goes away when the page closes it
+    const popup = browser.pages.find((x) => x.targetId === 'POP') as FakePage
+    browser.emit('Target.detachedFromTarget', { sessionId: popup.sessionId })
+    await expect(c.call('snapshot', { tabId: 2 })).rejects.toThrow(/No tab 2/)
+  })
+
+  it('reports a download into the downloads folder', async () => {
+    const { c, tabId } = await opened((p, b) => {
+      b.emit('Browser.downloadWillBegin', {
+        frameId: p.targetId,
+        guid: 'g1',
+        url: 'https://shop.test/receipt.pdf',
+        suggestedFilename: 'receipt.pdf',
+      })
+      b.emit('Browser.downloadProgress', { guid: 'g1', state: 'completed' })
+    })
+    const r = (await c.call('click', { tabId, ref: 'e2' })) as Receipted
+    expect(r.receipt.download).toEqual({
+      file: '/tmp/dool2-test/downloads/receipt.pdf',
+      url: 'https://shop.test/receipt.pdf',
+      state: 'completed',
+    })
+  })
+
+  it('turns window.print into a PDF file, and reports file choosers and permission requests', async () => {
+    const { c, page, tabId } = await opened((p, b) => {
+      p.seen.push('print', 'location')
+      b.emit(
+        'Page.fileChooserOpened',
+        { frameId: 'F-T0', mode: 'selectSingle', backendNodeId: 5 },
+        p.sessionId,
+      )
+    })
+    const r = (await c.call('click', { tabId, ref: 'e2' })) as Receipted
+    const printed = r.receipt.printed as { file: string; pages: number }
+    expect(printed.file).toMatch(/^\/tmp\/dool2-test\/prints\/shop\.test-.*\.pdf$/)
+    expect(printed.pages).toBe(2)
+    expect(page.sent.some((x) => x.method === 'Page.printToPDF')).toBe(true)
+    expect(r.receipt.fileChooser).toEqual({ mode: 'selectSingle' })
+    expect(r.receipt.permissions).toEqual(['location'])
+  })
+
+  it('a navigation stopped at its deadline says so in the receipt', async () => {
+    const { c, browser } = caller(
+      (i) =>
+        new FakePage(`T${i}`, {
+          url: 'https://slow.test/',
+          title: 's',
+          readiness: { state: 'loading', text: true },
+        }),
+    )
+    const { tabId } = (await c.call('open', { url: 'https://slow.test/' }, 300)) as { tabId: number }
+    const r = (await c.call('navigate', { tabId, url: 'https://slow.test/2' }, 300)) as Receipted
+    expect(String(r.receipt.stopped)).toContain('loading was stopped')
+    expect(browser.pages).toHaveLength(1)
   })
 })

@@ -14,14 +14,17 @@
 // cross-origin OOPIFs on their own auto-attached session), emitting frame-qualified refs (`f1e2`) that click/type/hover/
 // scroll resolve back to the right frame and offset to a top-level point — needed for Korean simple-identity (gov/bank)
 // login widgets and payment windows that live inside iframes. Still not here (they throw a clear error naming the command):
-// vault fill, dropdown options/choose, element shots, form read and popup adoption.
+// vault fill, dropdown options/choose, element shots and form read. Popups are adopted as hidden tabs, and print,
+// downloads, file choosers and permission prompts never show on screen (see ActionReceipt).
 //
 // It also adds the DATA path: `fetch` runs the site's own window.fetch inside the page's main world under the user's
 // live session (cookies), so a skill can call a site's internal API instead of clicking through the UI — the biggest
 // speed win (click-free reads). See the `fetch` method and fetchExpr below.
+import { mkdir, writeFile } from 'node:fs/promises'
+import { join } from 'node:path'
 import type { Lang } from '@dool2/i18n'
 import { ChromiumInstall, chromiumPaths } from './chromium.js'
-import { launchChromium } from './chromium-launch.js'
+import { HIDDEN_WINDOW, launchChromium } from './chromium-launch.js'
 import { SNAP_ROLE_WORDS } from './locales/snapshot.js'
 
 /** A page of Dool2's browser, as this caller uses it (ChromiumPage satisfies it; tests inject a stub) */
@@ -104,6 +107,64 @@ const SUPPORTED = [
  * here so the cache is invalidated in one place, whatever the command does. `fetch` reads under the session and never
  * touches the DOM, so it is not here; a real DOM change the site makes on its own is caught by the signature probe.
  */
+/**
+ * Page hooks for things that would otherwise pop up on the person's screen or hang a hidden page. The MAIN-world part
+ * replaces window.print (a modal print dialog that blocks the page) and wraps the permission requests (location,
+ * notifications, camera/microphone) so each one fires a DOM event; the page still gets its normal answer (denied,
+ * see DENIED_PERMISSIONS). The ISOLATED-world part ('dool2', the same world the caller's own code runs in) counts those
+ * events, so the caller can read them after an action without Runtime.enable. `EV` is a per-launch event name.
+ */
+function mainHooks(ev: string): string {
+  return `(function(){
+  var fire = function(kind){ try { document.dispatchEvent(new Event(${JSON.stringify(ev)} + ':' + kind)); } catch (e) {} };
+  try { window.print = function print(){ fire('print'); }; } catch (e) {}
+  try {
+    var g = navigator.geolocation;
+    if (g){
+      var gp = g.getCurrentPosition, wp = g.watchPosition;
+      g.getCurrentPosition = function getCurrentPosition(){ fire('location'); return gp.apply(g, arguments); };
+      g.watchPosition = function watchPosition(){ fire('location'); return wp.apply(g, arguments); };
+    }
+  } catch (e) {}
+  try {
+    if (window.Notification && Notification.requestPermission){
+      var rp = Notification.requestPermission;
+      Notification.requestPermission = function requestPermission(){ fire('notifications'); return rp.apply(Notification, arguments); };
+    }
+  } catch (e) {}
+  try {
+    var md = navigator.mediaDevices;
+    if (md && md.getUserMedia){
+      var gum = md.getUserMedia;
+      md.getUserMedia = function getUserMedia(){ fire('camera or microphone'); return gum.apply(md, arguments); };
+    }
+  } catch (e) {}
+})()`
+}
+function isolatedHooks(ev: string): string {
+  return `(function(){
+  var kinds = ['print', 'location', 'notifications', 'camera or microphone'];
+  window.__dool2Seen = window.__dool2Seen || [];
+  kinds.forEach(function(k){
+    document.addEventListener(${JSON.stringify(ev)} + ':' + k, function(){ window.__dool2Seen.push(k); }, true);
+  });
+})()`
+}
+
+/** Read and clear what the hooks saw (runs in the isolated world) */
+const SEEN_EXPR = `(function(){ var s = window.__dool2Seen || []; window.__dool2Seen = []; return s; })()`
+
+/** Permissions every site is denied by default, so no prompt can ever wait on a hidden window */
+const DENIED_PERMISSIONS = [
+  'geolocation',
+  'notifications',
+  'camera',
+  'microphone',
+  'midi',
+  'clipboard-read',
+  'display-capture',
+]
+
 /** Commands that do not open an idle-closed tab again (they do not need its page) */
 const NO_REOPEN = new Set(['open', 'close', 'tabs', 'focus'])
 
@@ -241,6 +302,57 @@ interface Tab {
   worlds: Map<string, number>
   /** The top document's frameId (constant for a tab's lifetime) */
   topFrameId?: string
+  /** What happened on this tab while the current acting command ran (see ActionReceipt) */
+  log?: ActionLog
+  /** The last file chooser the page opened (intercepted, so nothing showed); its input's backendNodeId */
+  fileChooser?: { mode: string; backendNodeId?: number }
+  /** The tab that opened this one (a popup adopted from window.open / target=_blank) */
+  openerTabId?: number
+}
+
+/** What an acting command saw happen, collected from DevTools events while it ran */
+interface ActionLog {
+  navigated: boolean
+  popups: { tabId: number; url: string }[]
+  dialog?: SiteDialog
+  downloads: Download[]
+  fileChooser?: { mode: string }
+  /** Popups still being adopted when the action ended (awaited briefly before the receipt) */
+  adopting: Promise<unknown>[]
+}
+
+/** A file the page downloaded into Dool2's downloads folder */
+interface Download {
+  file: string
+  url: string
+  state: 'in progress' | 'completed' | 'canceled'
+}
+
+/**
+ * What an acting command (navigate/back/click/input/type/press/hover/scroll) did, beyond its own result — so the
+ * reader knows without another snapshot whether the page moved, something opened, or a file was produced. Nothing of
+ * it ever showed on the person's screen: popups are adopted as hidden tabs, dialogs are closed, print becomes a PDF,
+ * downloads land in Dool2's folder, the file chooser and permission prompts are intercepted.
+ */
+export interface ActionReceipt {
+  /** The top document navigated (a new document, or a same-document URL change) */
+  navigated: boolean
+  /** New windows the page opened (window.open, target=_blank), adopted as hidden tabs */
+  popups: { tabId: number; url: string }[]
+  /** A JS dialog the page showed, closed by Dool2 (dismissed; leave-page prompts accepted) */
+  dialog?: SiteDialog
+  /** A file the page downloaded, into Dool2's downloads folder */
+  download?: Download
+  /** The page's visible content (url, elements or text) differs from before the command */
+  changed: boolean
+  /** The navigation did not finish by its deadline and loading was stopped (its note) */
+  stopped?: string
+  /** window.print() was called: the page was saved as a PDF instead of showing the print dialog */
+  printed?: { file: string; pages: number }
+  /** The page opened a file chooser (intercepted, nothing showed); `mode` is selectSingle/selectMultiple */
+  fileChooser?: { mode: string }
+  /** Permissions the page asked for (location, notifications, camera/microphone), all denied by default */
+  permissions?: string[]
 }
 
 /**
@@ -922,6 +1034,11 @@ export class CdpBrowserCaller {
   readonly status = { connected: true } as const
 
   private readonly install: ChromiumInstall
+  private readonly dataDir: string
+  /** The per-caller DOM event name the page hooks fire (see mainHooks) */
+  private readonly hookEvent = `dool2-${Math.random().toString(36).slice(2, 10)}`
+  /** Download guid → the download (and the tab it belongs to), updated by Browser.downloadProgress */
+  private readonly downloads = new Map<string, Download & { tabId?: number }>()
   private readonly lang: () => Lang
   private readonly doLaunch: () => Promise<CdpBrowserLike>
   private browser?: CdpBrowserLike
@@ -945,10 +1062,13 @@ export class CdpBrowserCaller {
   private readonly idleClosed = new Map<number, string>()
   /** tabId → a sentence for the next result of a tab that was just opened again */
   private readonly reopenNotes = new Map<number, string>()
+  /** tabId → last url of a tab whose page session detached (closed by the page, or the browser closing) */
+  private readonly detached = new Map<number, string>()
   private lastTabId?: number
 
   constructor(opts: CdpBrowserCallerOptions) {
     this.lang = opts.lang ?? (() => 'ko')
+    this.dataDir = opts.dataDir
     const platform = opts.platform ?? process.platform
     this.install = opts.install ?? new ChromiumInstall({ dataDir: opts.dataDir, platform })
     this.doLaunch =
@@ -979,7 +1099,19 @@ export class CdpBrowserCaller {
     const tabId = typeof args.tabId === 'number' ? args.tabId : Number(args.tabId)
     if (!NO_REOPEN.has(cmd) && this.idleClosed.has(tabId) && !this.tabs.has(tabId))
       await this.reopen(tabId, timeoutMs)
-    const r = await this.run(cmd, args, timeoutMs)
+    const acting = ACTING_COMMANDS.has(cmd) ? this.tabs.get(tabId) : undefined
+    const before = acting ? await this.beginAction(acting) : undefined
+    let r: unknown
+    try {
+      r = await this.run(cmd, args, timeoutMs)
+    } finally {
+      // The log is closed even when the command threw, so a later command never reads this one's events
+      if (acting && before && !r) acting.log = undefined
+    }
+    if (acting && before && r && typeof r === 'object') {
+      const receipt = await this.endAction(acting, before, r as Record<string, unknown>)
+      r = { ...(r as Record<string, unknown>), receipt }
+    }
     const notice = this.reopenNotes.get(tabId)
     if (notice !== undefined && r && typeof r === 'object' && cmd !== 'close') {
       this.reopenNotes.delete(tabId)
@@ -1038,7 +1170,7 @@ export class CdpBrowserCaller {
       default:
         throw new Error(
           `Dool2's built-in browser cannot "${cmd}" yet. It can so far: ${SUPPORTED.join(', ')}. ` +
-            `Vault fill, dropdown options and popups arrive in a later update.`,
+            `Vault fill and dropdown options arrive in a later update.`,
         )
     }
   }
@@ -1053,6 +1185,7 @@ export class CdpBrowserCaller {
         this.browser = b
         this.watchEvents(b)
         b.exited?.then(() => this.browserGone(b)).catch(() => {})
+        await this.setUpBrowser(b)
         return b
       })()
       this.launching
@@ -1064,7 +1197,208 @@ export class CdpBrowserCaller {
     return this.launching
   }
 
-  /** One DevTools event subscription: auto-closes JS dialogs and feeds screencast frames to their tab's subscribers */
+  /**
+   * Browser-wide settings so nothing a page does pops up on the person's screen or waits on a hidden window: new
+   * targets are reported (popups get adopted as hidden tabs), downloads go into Dool2's downloads folder with progress
+   * events, and permission requests are denied for every site. Best effort: a stub browser may not answer these.
+   */
+  private async setUpBrowser(b: CdpBrowserLike): Promise<void> {
+    if (!b.send) return
+    const send = b.send.bind(b)
+    const downloadPath = join(this.dataDir, 'downloads')
+    await mkdir(downloadPath, { recursive: true }).catch(() => {})
+    await send('Target.setDiscoverTargets', { discover: true }).catch(() => {})
+    await send('Browser.setDownloadBehavior', { behavior: 'allow', downloadPath, eventsEnabled: true }).catch(
+      () => {},
+    )
+    await Promise.all(
+      DENIED_PERMISSIONS.map((name) =>
+        send('Browser.setPermission', { permission: { name }, setting: 'denied' }).catch(() => {}),
+      ),
+    )
+  }
+
+  /** Starts an action's log and remembers how the page looked before it (for the receipt's `changed`/`navigated`) */
+  private async beginAction(tab: Tab): Promise<{ url: string; signature: string }> {
+    tab.log = { navigated: false, popups: [], downloads: [], adopting: [] }
+    return { url: tab.url, signature: await this.pageSignature(tab, 8_000) }
+  }
+
+  /** Closes an action's log into its receipt (see ActionReceipt) */
+  private async endAction(
+    tab: Tab,
+    before: { url: string; signature: string },
+    result: Record<string, unknown>,
+  ): Promise<ActionReceipt> {
+    const log = tab.log ?? { navigated: false, popups: [], downloads: [], adopting: [] }
+    // A popup the action opened may still be attaching; give it a moment so the receipt can name its tab
+    await new Promise((r) => setTimeout(r, 50))
+    if (log.adopting.length)
+      await Promise.race([Promise.all(log.adopting), new Promise((r) => setTimeout(r, 1_000))])
+    tab.log = undefined
+    const seen = await this.evalTop<string[]>(tab, SEEN_EXPR, 8_000).catch(() => [] as string[])
+    const signature = await this.pageSignature(tab, 8_000)
+    const receipt: ActionReceipt = {
+      navigated: log.navigated || tab.url !== before.url,
+      popups: log.popups,
+      changed: signature !== before.signature,
+    }
+    if (log.dialog) receipt.dialog = log.dialog
+    const download = log.downloads.at(-1)
+    if (download) receipt.download = { file: download.file, url: download.url, state: download.state }
+    if (result.outcome === 'stopped' || result.outcome === 'not-loaded')
+      receipt.stopped = String(result.note ?? '')
+    if (log.fileChooser) receipt.fileChooser = log.fileChooser
+    const permissions = [...new Set((Array.isArray(seen) ? seen : []).filter((k) => k !== 'print'))]
+    if (permissions.length) receipt.permissions = permissions
+    if (Array.isArray(seen) && seen.includes('print')) {
+      const printed = await this.printToFile(tab).catch(() => undefined)
+      if (printed) receipt.printed = printed
+    }
+    return receipt
+  }
+
+  /** The page's window.print(), done the quiet way: Page.printToPDF saved into Dool2's prints folder */
+  private async printToFile(tab: Tab): Promise<{ file: string; pages: number }> {
+    const r = await tab.page.send<{ data?: string }>(
+      'Page.printToPDF',
+      { printBackground: true, preferCSSPageSize: true },
+      60_000,
+    )
+    const bytes = Buffer.from(r.data ?? '', 'base64')
+    const dir = join(this.dataDir, 'prints')
+    await mkdir(dir, { recursive: true })
+    const host = (() => {
+      try {
+        return new URL(tab.url).hostname.replace(/[^a-z0-9.-]/gi, '') || 'page'
+      } catch {
+        return 'page'
+      }
+    })()
+    const file = join(dir, `${host}-${new Date().toISOString().replace(/[:.]/g, '-')}.pdf`)
+    await writeFile(file, bytes)
+    return { file, pages: countPdfPages(bytes) }
+  }
+
+  /** The tab a DevTools session belongs to (its page session or one of its frames' sessions) */
+  private tabOfSession(sessionId: string | undefined): Tab | undefined {
+    if (!sessionId) return undefined
+    const id = this.sessionTab.get(sessionId) ?? this.bySession.get(sessionId)
+    return id === undefined ? undefined : this.tabs.get(id)
+  }
+
+  /** The top document of a tab navigated (Page.frameNavigated without a parent, or a same-document URL change) */
+  private onNavigated(method: string, params: Record<string, unknown>, sessionId: string): void {
+    const tab = this.tabOfSession(sessionId)
+    if (!tab?.log || this.bySession.get(sessionId) === undefined) return
+    if (method === 'Page.frameNavigated') {
+      const frame = params.frame as { parentId?: string } | undefined
+      if (frame && !frame.parentId) tab.log.navigated = true
+    } else if (!tab.topFrameId || params.frameId === tab.topFrameId) tab.log.navigated = true
+  }
+
+  /** A file chooser the page opened (intercepted, so nothing showed): remembered, and reported in the receipt */
+  private onFileChooser(params: Record<string, unknown>, sessionId: string): void {
+    const tab = this.tabOfSession(sessionId)
+    if (!tab) return
+    const mode = String(params.mode ?? 'selectSingle')
+    tab.fileChooser = {
+      mode,
+      ...(typeof params.backendNodeId === 'number' ? { backendNodeId: params.backendNodeId } : {}),
+    }
+    if (tab.log) tab.log.fileChooser = { mode }
+  }
+
+  /** Browser.downloadWillBegin / downloadProgress: a file going into Dool2's downloads folder */
+  private onDownload(method: string, params: Record<string, unknown>): void {
+    const guid = String(params.guid ?? '')
+    if (!guid) return
+    if (method === 'Browser.downloadWillBegin') {
+      const frameId = String(params.frameId ?? '')
+      let tabId: number | undefined
+      for (const [id, t] of this.tabs) if (t.topFrameId === frameId || t.page.targetId === frameId) tabId = id
+      tabId ??= this.lastTabId
+      const name = String(params.suggestedFilename ?? guid).replace(/[\\/]/g, '_')
+      const d: Download & { tabId?: number } = {
+        file: join(this.dataDir, 'downloads', name),
+        url: String(params.url ?? ''),
+        state: 'in progress',
+        tabId,
+      }
+      this.downloads.set(guid, d)
+      const tab = tabId === undefined ? undefined : this.tabs.get(tabId)
+      tab?.log?.downloads.push(d)
+      return
+    }
+    const d = this.downloads.get(guid)
+    if (!d) return
+    if (params.state === 'completed') d.state = 'completed'
+    else if (params.state === 'canceled') d.state = 'canceled'
+  }
+
+  /**
+   * A new page target opened by one of Dool2's tabs (window.open, a target=_blank link): adopt it as a tab of its own,
+   * moved to the hidden window spot so it never shows, and report it on the opener's current action. Pages Dool2
+   * opened itself have no opener and are ignored here.
+   */
+  private onTargetCreated(params: Record<string, unknown>): void {
+    const info = params.targetInfo as
+      | { targetId?: string; type?: string; openerId?: string; url?: string }
+      | undefined
+    if (!info || info.type !== 'page' || !info.openerId || !info.targetId) return
+    let openerTabId: number | undefined
+    for (const [id, t] of this.tabs) if (t.page.targetId === info.openerId) openerTabId = id
+    if (openerTabId === undefined) return
+    const opener = this.tabs.get(openerTabId)
+    const targetId = info.targetId
+    const job = this.adopt(targetId, openerTabId, info.url ?? '')
+      .then((tabId) => {
+        if (tabId !== undefined)
+          opener?.log?.popups.push({ tabId, url: this.tabs.get(tabId)?.url ?? info.url ?? '' })
+      })
+      .catch(() => {})
+    opener?.log?.adopting.push(job)
+  }
+
+  private async adopt(targetId: string, openerTabId: number, url: string): Promise<number | undefined> {
+    const b = this.browser
+    if (!b?.send) return undefined
+    const send = b.send.bind(b)
+    for (const t of this.tabs.values()) if (t.page.targetId === targetId) return undefined // already a tab
+    const { sessionId } = await send<{ sessionId?: string }>('Target.attachToTarget', {
+      targetId,
+      flatten: true,
+    })
+    if (!sessionId) return undefined
+    // Keep it hidden: the popup's window goes to the same off-screen spot as every Dool2 page window
+    const win = await send<{ windowId?: number }>('Browser.getWindowForTarget', { targetId }).catch(
+      () => undefined,
+    )
+    if (typeof win?.windowId === 'number')
+      await send('Browser.setWindowBounds', { windowId: win.windowId, bounds: { ...HIDDEN_WINDOW } }).catch(
+        () => {},
+      )
+    const page = guardPage({
+      targetId,
+      sessionId,
+      send: <T extends Record<string, unknown> = Record<string, unknown>>(
+        method: string,
+        params?: Record<string, unknown>,
+        timeoutMs?: number,
+      ) => send<T>(method, params ?? {}, sessionId, timeoutMs),
+      navigate: (u: string) => send('Page.navigate', { url: u }, sessionId),
+      evaluate: async () => {
+        throw new Error("Dool2's browser does not evaluate in a page's main world")
+      },
+      close: () => send('Target.closeTarget', { targetId }),
+    })
+    const tabId = this.nextTabId++
+    const tab = await this.setUpTab(page, tabId, false)
+    tab.url = url
+    tab.openerTabId = openerTabId
+    await this.refresh(tab)
+    return tabId
+  }
   private watchEvents(b: CdpBrowserLike): void {
     this.unsubEvents?.()
     this.unsubEvents = b.onEvent?.((method, params, sessionId) => {
@@ -1074,8 +1408,24 @@ export class CdpBrowserCaller {
         this.onAttached(params, sessionId)
         return
       }
+      if (method === 'Target.targetCreated') {
+        this.onTargetCreated(params)
+        return
+      }
+      if (method === 'Target.detachedFromTarget' && !sessionId) {
+        // A page's own session ended: the page closed itself (a popup's window.close()) or crashed
+        this.onPageDetached(params)
+        return
+      }
+      if (method === 'Browser.downloadWillBegin' || method === 'Browser.downloadProgress') {
+        this.onDownload(method, params)
+        return
+      }
       if (!sessionId) return
-      if (method === 'Page.javascriptDialogOpening') this.onDialog(params, sessionId)
+      if (method === 'Page.frameNavigated' || method === 'Page.navigatedWithinDocument')
+        this.onNavigated(method, params, sessionId)
+      else if (method === 'Page.fileChooserOpened') this.onFileChooser(params, sessionId)
+      else if (method === 'Page.javascriptDialogOpening') this.onDialog(params, sessionId)
       else if (method === 'Page.screencastFrame') this.onScreencastFrameEvent(params, sessionId)
       else if (method === 'Target.detachedFromTarget') this.onDetached(params)
       else if (method === 'Network.requestWillBeSent' || method === 'Network.responseReceived')
@@ -1112,6 +1462,22 @@ export class CdpBrowserCaller {
     if (this.networkWanted) send?.('Network.enable', {}, 10_000).catch(() => {})
   }
 
+  /** A tab's page session went away without Dool2 closing it: forget the tab so later commands say it is gone */
+  private onPageDetached(params: Record<string, unknown>): void {
+    const sid = typeof params.sessionId === 'string' ? params.sessionId : ''
+    const tabId = sid ? this.bySession.get(sid) : undefined
+    if (tabId === undefined) return
+    // Every page detaches too when the whole browser closes (its idle close): kept aside so browserGone can still
+    // reopen it. If the browser is still running, the page really closed and the tab is gone.
+    const tab = this.tabs.get(tabId)
+    if (tab) this.detached.set(tabId, tab.url)
+    this.tabs.delete(tabId)
+    this.bySession.delete(sid)
+    for (const [s, t] of this.sessionTab) if (t === tabId) this.sessionTab.delete(s)
+    if (this.lastTabId === tabId) this.lastTabId = undefined
+    this.screencastState.delete(tabId)
+  }
+
   /** A child target went away: forget its session and any frame it drove, so a stale frame ref resolves to nothing */
   private onDetached(params: Record<string, unknown>): void {
     const childSession = typeof params.sessionId === 'string' ? params.sessionId : ''
@@ -1141,6 +1507,7 @@ export class CdpBrowserCaller {
       ...(typeof params.defaultPrompt === 'string' ? { defaultPrompt: params.defaultPrompt } : {}),
     }
     tab.dialogNotes = [...(tab.dialogNotes ?? []), dialog]
+    if (tab.log) tab.log.dialog = dialog
     // Dismiss (cancel) by default — a confirm that proceeds is a decision for the daemon's gate; a leave-page prompt is
     // accepted so navigation is not stuck
     const accept = type === 'beforeunload'
@@ -1318,6 +1685,8 @@ export class CdpBrowserCaller {
    */
   private browserGone(b: CdpBrowserLike): void {
     if (this.browser && this.browser !== b) return // a newer browser is already running
+    for (const [id, url] of this.detached) this.idleClosed.set(id, url)
+    this.detached.clear()
     for (const [id, tab] of this.tabs) this.idleClosed.set(id, tab.url)
     this.tabs.clear()
     this.bySession.clear()
@@ -1345,6 +1714,11 @@ export class CdpBrowserCaller {
   private async newTab(tabId: number): Promise<Tab> {
     const browser = await this.getBrowser()
     const page = guardPage(await browser.openPage('about:blank'))
+    return this.setUpTab(page, tabId, true)
+  }
+
+  /** Registers a page as tab `tabId` and turns on what Dool2 needs on it (dialogs, frames, hooks, file chooser) */
+  private async setUpTab(page: CdpPageLike, tabId: number, focus: boolean): Promise<Tab> {
     // Page is enabled so this caller hears javascript dialogs opening (Runtime stays off — sites can notice Runtime.enable)
     await page.send('Page.enable').catch(() => {})
     // Auto-attach (flatten) so each cross-origin child frame (OOPIF) gets its own session we can walk. Same-process
@@ -1354,13 +1728,29 @@ export class CdpBrowserCaller {
       .catch(() => {})
     // When a recorder is listening, enable the Network domain so this tab's internal API calls reach it (ADR 0046).
     if (this.networkWanted) await page.send('Network.enable').catch(() => {})
+    // Nothing pops up: print becomes a PDF and permission requests are noticed (page hooks), and a file chooser is
+    // intercepted (reported instead of shown). The hooks also run in the current document (runImmediately).
+    await page
+      .send('Page.addScriptToEvaluateOnNewDocument', {
+        source: mainHooks(this.hookEvent),
+        runImmediately: true,
+      })
+      .catch(() => {})
+    await page
+      .send('Page.addScriptToEvaluateOnNewDocument', {
+        source: isolatedHooks(this.hookEvent),
+        worldName: WORLD_NAME,
+        runImmediately: true,
+      })
+      .catch(() => {})
+    await page.send('Page.setInterceptFileChooserDialog', { enabled: true }).catch(() => {})
     const tab: Tab = { page, url: 'about:blank', title: '', frameSessions: new Map(), worlds: new Map() }
     this.tabs.set(tabId, tab)
     if (page.sessionId) {
       this.bySession.set(page.sessionId, tabId)
       this.sessionTab.set(page.sessionId, tabId)
     }
-    this.lastTabId = tabId
+    if (focus) this.lastTabId = tabId
     return tab
   }
 
@@ -2480,6 +2870,7 @@ export class CdpBrowserCaller {
   /** Closes the browser (daemon shutdown). Downloaded build and profile stay */
   async closeBrowser(): Promise<void> {
     this.idleClosed.clear()
+    this.detached.clear()
     this.reopenNotes.clear()
     this.tabs.clear()
     this.bySession.clear()
