@@ -159,3 +159,73 @@ describe('PhoneController (phone-side approval loop)', () => {
     expect(controller.state.outcome).toBe('handed-off')
   })
 })
+
+describe('a tab handed to the person (ADR 0056)', () => {
+  it('shows the hand-off, streams frames, sends input only while viewing, and Done gives the tab back', async () => {
+    const sent: unknown[] = []
+    let push: (f: { tabId: number; data?: string; end?: true }) => void = () => {}
+    let list = [
+      {
+        id: 'h1',
+        tabId: 7,
+        reason: 'Solve the robot check',
+        why: 'captcha' as const,
+        owner: 'handedToPerson' as const,
+      },
+    ]
+    const c = new PhoneController({ keystore: new InMemoryKeyStore() })
+    c.setHandoffTransport({
+      handoffs: async () => list,
+      watchHandoff: async (_tabId, onFrame) => {
+        push = onFrame
+        return async () => {}
+      },
+      handoffInput: async (tabId, input) => {
+        sent.push({ tabId, input })
+        return { ok: true }
+      },
+      handoffDone: async (tabId) => {
+        sent.push({ done: tabId })
+        list = []
+        return { ok: true }
+      },
+    })
+    expect((await c.tap(0.5, 0.5)).ok).toBe(false)
+    await c.refreshHandoffs()
+    expect(c.state.handoff?.reason).toBe('Solve the robot check')
+    await c.openHandoff(7)
+    push({ tabId: 7, data: 'QUJD' })
+    expect(c.state.viewing?.frame).toBe('data:image/jpeg;base64,QUJD')
+    await c.tap(1.5, 0.25)
+    await c.typeText('hello')
+    await c.key('Enter')
+    await c.scroll(1)
+    expect(sent).toEqual([
+      { tabId: 7, input: { action: 'tap', x: 1, y: 0.25 } },
+      { tabId: 7, input: { action: 'text', text: 'hello' } },
+      { tabId: 7, input: { action: 'key', key: 'Enter' } },
+      { tabId: 7, input: { action: 'scroll', dy: 1 } },
+    ])
+    expect(await c.finishHandoff()).toBe(true)
+    expect(sent.at(-1)).toEqual({ done: 7 })
+    expect(c.state.viewing).toBeUndefined()
+    expect(c.state.handoff).toBeUndefined()
+  })
+
+  it('a view whose hand-off ended elsewhere says so', async () => {
+    let list = [{ id: 'h1', tabId: 3, reason: 'Verify', why: 'identity' as const, owner: 'person' as const }]
+    const c = new PhoneController({ keystore: new InMemoryKeyStore() })
+    c.setHandoffTransport({
+      handoffs: async () => list,
+      watchHandoff: async () => async () => {},
+      handoffInput: async () => ({ ok: true }),
+      handoffDone: async () => ({ ok: true }),
+    })
+    await c.refreshHandoffs()
+    await c.openHandoff(3)
+    list = []
+    await c.refreshHandoffs()
+    expect(c.state.viewing?.ended).toBe(true)
+    expect((await c.typeText('x')).ok).toBe(false)
+  })
+})

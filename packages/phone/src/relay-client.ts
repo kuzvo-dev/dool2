@@ -19,7 +19,11 @@ import { type DeviceKeys, type Envelope, generateDevice, linkKey, open, seal } f
 import { LinkClient, type LinkOptions } from '@dool2/protocol/link'
 import {
   type Capability,
+  HANDOFF_FRAME_KIND,
+  type HandoffFrameMsg,
+  type HandoffInputReq,
   type PairingOffer,
+  type PairRpcHandoff,
   type PairRpcRequest,
   type PairRpcResponse,
   RELAY_RPC_KIND,
@@ -69,6 +73,8 @@ export class RelayPhoneClient implements DeviceRegistrar, ApprovalTransport {
   /** The scoped token the daemon issued at pairing. Opaque to the phone; carried on every later request. */
   #token: string | undefined
   #scope: Capability[] = []
+  /** tabId -> the viewer of that handed-over tab's live frames (one per tab). */
+  readonly #frameListeners = new Map<number, (frame: HandoffFrameMsg) => void>()
 
   constructor(opts: RelayPhoneClientOptions) {
     this.#offer = opts.offer
@@ -126,6 +132,16 @@ export class RelayPhoneClient implements DeviceRegistrar, ApprovalTransport {
   }
 
   async #onEnvelope(env: Envelope): Promise<void> {
+    if (env.kind === HANDOFF_FRAME_KIND && this.#key) {
+      let msg: HandoffFrameMsg
+      try {
+        msg = await open<HandoffFrameMsg>(this.#key, env)
+      } catch {
+        return
+      }
+      if (msg?.t === 'handoff-frame') this.#frameListeners.get(msg.tabId)?.(msg)
+      return
+    }
     if (env.kind !== RELAY_RPC_KIND || !this.#key) return
     let res: PairRpcResponse
     try {
@@ -227,8 +243,70 @@ export class RelayPhoneClient implements DeviceRegistrar, ApprovalTransport {
     return { ok: res.ok, reason: res.reason }
   }
 
+  /** The tabs Dool2 handed to the person now (ADR 0056): the phone shows each as a "do this yourself" card. */
+  async handoffs(): Promise<PairRpcHandoff[]> {
+    if (!this.#token) throw new Error('not paired')
+    const res = await this.#rpc((rid) => ({ rid, t: 'handoffs', token: this.#token as string }))
+    if (res.t !== 'handoffs' || !res.ok)
+      throw new Error(`handoffs failed: ${res.t === 'handoffs' ? res.reason : res.t}`)
+    return res.handoffs
+  }
+
+  /**
+   * Watch a handed-over tab live: frames (base64 JPEG) go to `onFrame`, and `{ end: true }` when the hand-off is over.
+   * Returns a stop function. Throws when the tab is not handed over.
+   */
+  async watchHandoff(tabId: number, onFrame: (frame: HandoffFrameMsg) => void): Promise<() => Promise<void>> {
+    if (!this.#token) throw new Error('not paired')
+    this.#frameListeners.set(tabId, onFrame)
+    const res = await this.#rpc((rid) => ({
+      rid,
+      t: 'handoff-watch',
+      token: this.#token as string,
+      tabId,
+      on: true,
+    }))
+    if (res.t !== 'handoff-watch' || !res.ok) {
+      this.#frameListeners.delete(tabId)
+      throw new Error(`watch failed: ${res.t === 'handoff-watch' ? res.reason : res.t}`)
+    }
+    return async () => {
+      if (this.#frameListeners.get(tabId) === onFrame) this.#frameListeners.delete(tabId)
+      await this.#rpc((rid) => ({
+        rid,
+        t: 'handoff-watch',
+        token: this.#token as string,
+        tabId,
+        on: false,
+      })).catch(() => undefined)
+    }
+  }
+
+  /** The person's tap / text / key / scroll on a handed-over tab. */
+  async handoffInput(tabId: number, input: HandoffInputReq['input']): Promise<RespondResult> {
+    if (!this.#token) return { ok: false, reason: 'not-paired' }
+    const res = await this.#rpc((rid) => ({
+      rid,
+      t: 'handoff-input',
+      token: this.#token as string,
+      tabId,
+      input,
+    }))
+    if (res.t !== 'handoff-input') return { ok: false, reason: 'bad-response' }
+    return { ok: res.ok, ...(res.reason !== undefined ? { reason: res.reason } : {}) }
+  }
+
+  /** The person pressed Done: the tab goes back to Dool2 and its turn continues. */
+  async handoffDone(tabId: number): Promise<RespondResult> {
+    if (!this.#token) return { ok: false, reason: 'not-paired' }
+    const res = await this.#rpc((rid) => ({ rid, t: 'handoff-done', token: this.#token as string, tabId }))
+    if (res.t !== 'handoff-done') return { ok: false, reason: 'bad-response' }
+    return { ok: res.ok, ...(res.reason !== undefined ? { reason: res.reason } : {}) }
+  }
+
   /** Close the relay connection. */
   close(): void {
+    this.#frameListeners.clear()
     this.#link?.stop()
     for (const w of this.#waiters.values()) clearTimeout(w.timer)
     this.#waiters.clear()

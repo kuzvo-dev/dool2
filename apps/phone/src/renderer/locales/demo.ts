@@ -52,3 +52,42 @@ export async function demoCard(lang: Lang): Promise<PendingCard> {
     rows: copy.rows,
   }
 }
+
+/** A seeded hand-off for the smoke screenshot: a generic sign-in page with a robot check, drawn as an SVG still. */
+const HANDOFF_COPY: Record<Lang, { reason: string; heading: string; check: string; button: string }> = {
+  ko: {
+    reason: '로봇이 아닌지 확인하는 단계예요. 체크 칸을 눌러 주세요.',
+    heading: '로그인',
+    check: '로봇이 아닙니다',
+    button: '다음',
+  },
+  en: {
+    reason: "This step checks you're not a robot. Please tap the check box.",
+    heading: 'Sign in',
+    check: "I'm not a robot",
+    button: 'Next',
+  },
+}
+
+export function demoHandoff(lang: Lang): {
+  handoff: { id: string; tabId: number; reason: string; why: 'captcha'; owner: 'handedToPerson' }
+  frame: string
+} {
+  const c = HANDOFF_COPY[lang]
+  const svg = `<svg xmlns="http://www.w3.org/2000/svg" width="360" height="560" viewBox="0 0 360 560">
+<rect width="360" height="560" fill="#ffffff"/>
+<rect x="0" y="0" width="360" height="48" fill="#f0f2f5"/>
+<text x="24" y="112" font-family="sans-serif" font-size="24" font-weight="700" fill="#111214">${c.heading}</text>
+<rect x="24" y="140" width="312" height="44" rx="8" fill="none" stroke="#8b9099"/>
+<rect x="24" y="200" width="312" height="44" rx="8" fill="none" stroke="#8b9099"/>
+<rect x="24" y="276" width="312" height="76" rx="6" fill="#f9f9f9" stroke="#d3d3d3"/>
+<rect x="44" y="300" width="28" height="28" rx="3" fill="#ffffff" stroke="#8b9099" stroke-width="2"/>
+<text x="88" y="320" font-family="sans-serif" font-size="16" fill="#111214">${c.check}</text>
+<rect x="24" y="384" width="312" height="48" rx="10" fill="#111214"/>
+<text x="180" y="414" text-anchor="middle" font-family="sans-serif" font-size="16" font-weight="700" fill="#ffffff">${c.button}</text>
+</svg>`
+  return {
+    handoff: { id: 'h1', tabId: 1, reason: c.reason, why: 'captcha', owner: 'handedToPerson' },
+    frame: `data:image/svg+xml;charset=utf-8,${encodeURIComponent(svg)}`,
+  }
+}

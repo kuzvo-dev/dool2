@@ -10,6 +10,9 @@ Screens (design source: [`docs/design/screens/src/MApprove.dc.html`](../../docs/
 - **Pair** (`?screen=pair`): enter the PC address + connect code, then `pairDevice` over `DaemonHttpClient` (`POST /pair`).
   Only the device **public** key goes on the wire; the private key never leaves the keystore.
 - **Home**: the Dool2 character + a status line (a "waiting for approval" dot when a card is pending).
+- **Hand-off** (`?screen=handoff` for the demo): a tab Dool2 handed over for a CAPTCHA or an identity check (ADR 0056)
+  shows as a "do this yourself" card; "Open the screen" streams that PC tab live over the relay, taps / typing / keys /
+  scrolls go into that tab only, and "Done" gives it back so Dool2 carries on.
 - **Approval sheet**: the pending card as a bottom sheet — the amount headline, the detail rows, a black Face-ID primary
   that **signs** the card's envelope hash with the device key and `POST /approve`s it, a decline that signs nothing, and a
   do-it-myself hand-off. Footer: "neither Dool2 nor we can see your card number".
@@ -34,7 +37,7 @@ so the whole approval screen renders with no live daemon. This is also what the 
 pnpm --filter @dool2/phone-app build       # esbuild bundle + @dool2/ui assets -> dist/renderer
 pnpm --filter @dool2/phone-app typecheck
 pnpm --filter @dool2/phone-app test        # vitest: pairing/sign/reject wire contract + WebCrypto signatures
-pnpm --filter @dool2/phone-app smoke        # -> out/smoke.png (approval sheet); DOOL2_SMOKE_SCREEN=pair -> out/smoke-pair.png
+pnpm --filter @dool2/phone-app smoke        # -> out/smoke.png (approval sheet); DOOL2_SMOKE_SCREEN=pair -> out/smoke-pair.png, =handoff -> out/smoke-handoff.png
 ```
 
 The app's own `style.css` holds only the phone layout; every colour, corner and shadow is a `@dool2/ui` token, so the
