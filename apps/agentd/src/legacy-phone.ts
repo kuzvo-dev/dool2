@@ -8,8 +8,8 @@
 // phone-first LOGIN sheets and the VAULT (vault/profile) — the "Dool2 does it, the person only logs in" flow (ADR
 // 0011/0014/0041/0047). Secrets the user types on the phone go phone->vault only; the AI sees only masked summaries.
 // The remote screen (`screen`/`remote`) serves only a tab handed to the person for a CAPTCHA or an identity check
-// (ADR 0056, handoff.ts). Still out of scope (a later PR): `life`, `push` (FCM) and `sms`; a tab that sends one of
-// those stays empty for now.
+// (ADR 0056, handoff.ts). Store app notifications (`app-push`, ADR 0080)
+// are generic wake-ups sealed with the phone's own key (app-push.ts).
 //
 // Chat core: a `conversation` request is answered with the current ConversationState (history + busy + queued), and an
 // `ask` runs one v2 engine turn (Agentd.send) whose events are mapped to the v1 `stream` shape the app renders so the
@@ -74,6 +74,7 @@ import {
 } from '@dool2/protocol/link'
 import { appNote, codeHandLabel, workStatus } from '@dool2/protocol/rich'
 import type { Agentd, AgentdEvent, ApprovalCard, StopSummary } from './agentd.js'
+import { type PushKind, type PushSender, sendAppPush, validAppPush } from './app-push.js'
 import { type PhoneCopy, phoneCopy } from './locales/phone.js'
 import { type DaemonStore, type StoredPhone, WriteThroughMap, WriteThroughSet } from './store.js'
 import type { InMemoryVault } from './vault.js'
@@ -140,6 +141,8 @@ export const REMOTE_OPERATIONS: Readonly<Record<string, 'paired' | 'signed'>> = 
   'conversation-accept': 'paired',
   'conversation-continue': 'paired',
   'use-agent': 'paired',
+  // The store app's notification address (ADR 0042/0080): a token and the phone's own key, nothing to act on.
+  'app-push': 'paired',
   // A card that asks the person (ADR 0063): an answer is the person's words, not a signature; the gate still decides.
   'card-answer': 'paired',
   connections: 'paired',
@@ -180,6 +183,8 @@ interface LegacyPhone {
   approveKeys?: { plain: string; pay?: string }
   /** Whether a money approval must use the `pay` key (true once a pay key is registered). */
   payConfirm?: boolean
+  /** The store app's notification address (ADR 0042/0080). */
+  appPush?: { token: string; key: string }
 }
 
 /**
@@ -240,6 +245,11 @@ export interface LegacyPhoneLinkOptions {
    * back on every change, so a pairing and a connection survive a restart. Omitted => in memory only.
    */
   store?: Pick<DaemonStore, 'phones' | 'savePhone' | 'deletePhone' | 'connected' | 'setConnected'>
+  /**
+   * Hands one sealed wake-up to the relay's /push (ADR 0080). Defaults to the official relay; tests inject a fake.
+   * The notification carries only a generic line per kind; the content is fetched over the link once the app opens.
+   */
+  pushSender?: PushSender
 }
 
 /**
@@ -262,6 +272,9 @@ export class LegacyPhoneLink {
   readonly #requestTtlMs: number
   readonly #now: () => number
   readonly #log: (line: string) => void
+  readonly #pushSender: PushSender
+  /** Things a wake-up was already sent for (approval hashes, card ids…), so a repeat announce does not buzz twice. */
+  readonly #pushed = new Set<string>()
 
   /** The v1 paired phones (public keys only). Written through to the daemon store when one is given. */
   readonly #phones: Map<string, LegacyPhone>
@@ -365,6 +378,7 @@ export class LegacyPhoneLink {
     this.#requestTtlMs = opts.requestTtlMs ?? REQUEST_TTL_MS
     this.#now = opts.now ?? Date.now
     this.#log = opts.log ?? (() => {})
+    this.#pushSender = opts.pushSender ?? ((reg, msg) => sendAppPush(reg, msg))
     // Wire the phone-first login seam: when the engine's vault bridge needs a login it does not hold, it asks the
     // phone through this link (a login sheet) WITHOUT waiting, and the phone's reply goes straight into this same
     // vault; then a follow-up turn does the fill (see #askLoginForTurn). The vault bridge reads the requester off the
@@ -381,7 +395,9 @@ export class LegacyPhoneLink {
     })
     // Cards that ask the person (ADR 0063): every open card goes to the installed app as it opens or closes.
     this.#agentd.onAsksChanged(() => {
-      void this.#broadcast({ kind: 'ask-cards', cards: this.#agentd.asks() })
+      const cards = this.#agentd.asks()
+      void this.#broadcast({ kind: 'ask-cards', cards })
+      for (const card of cards) this.#wake('ask', `ask:${card.id}`, '#t=main')
     })
     // Lost-phone recovery (ADR 0065): the forgotten phone is no longer paired here either.
     this.#agentd.onDeviceForgotten(() => {
@@ -395,6 +411,7 @@ export class LegacyPhoneLink {
       const record: HandoffRecord = { kind: 'handoff', tabId: change.view.tabId, reason: change.view.reason }
       const message = this.#addMessage('tool', JSON.stringify(record))
       void this.#broadcastStream({ type: 'saved', message })
+      this.#wake('handoff', `handoff:${change.view.tabId}:${message.id}`, '#t=main')
     })
   }
 
@@ -458,10 +475,12 @@ export class LegacyPhoneLink {
     if (this.#phones.size === 0 || !text.trim()) return
     const message = this.#addMessage('assistant', text.trim())
     await this.#broadcastStream({ type: 'saved', message })
+    this.#wake('note', `note:${message.id}`, '#t=main')
   }
 
   async announceApproval(card: ApprovalCard): Promise<void> {
     const view = this.#viewFor(card)
+    this.#wake('approval', `approval:${card.hash}`, `#a=${card.hash}`)
     await Promise.all(
       [...this.#phones.values()].map((phone) => this.#send2(phone, { kind: 'approval', approval: view })),
     )
@@ -556,6 +575,8 @@ export class LegacyPhoneLink {
         // continue here. Re-broadcast the current status so the app stays consistent; a later PR wires the real
         // lifecycle if v2 grows one.
         return this.#broadcastStatus()
+      case 'app-push':
+        return this.#receiveAppPush(phone, msg)
       case 'use-agent':
         // The v2 daemon runs the single brain it was constructed with; switching the AI is not wired yet. Acknowledge
         // with the current state (the app expects a `state` reply) so the picker does not hang. (A later PR.)
@@ -605,8 +626,6 @@ export class LegacyPhoneLink {
         return this.#sendScreen(phone, Number(msg.tabId))
       case 'remote':
         return this.#receiveRemote(phone, msg)
-      // `push` (FCM) and `sms` stay out of scope; ignore them quietly so the shipped app's reconnect fetches do not
-      // error. (Later PRs wire them.)
       default:
         return
     }
@@ -769,6 +788,7 @@ export class LegacyPhoneLink {
       if (answer) {
         const assistant = this.#addMessage('assistant', answer)
         await this.#broadcastStream({ type: 'saved', message: assistant })
+        this.#wake('done', `done:${assistant.id}`, '#t=main')
       }
       await this.#broadcastStream({ type: 'end' })
       this.#busy = false
@@ -1143,6 +1163,7 @@ export class LegacyPhoneLink {
     if (typeof timer === 'object' && 'unref' in timer) timer.unref()
     this.#pendingLogins.set(id, { view, resolve, timer, ...(turn ? { turn } : {}) })
     void this.#broadcast({ kind: 'login-request', request: view })
+    this.#wake('login', `login:${id}`, '#t=main')
     void this.#broadcastState()
   }
 
@@ -1171,6 +1192,7 @@ export class LegacyPhoneLink {
       if (typeof timer === 'object' && 'unref' in timer) timer.unref()
       this.#pendingInfos.set(id, { view, resolve, timer, ...(turn ? { turn } : {}) })
       void this.#broadcast({ kind: 'info-request', request: view })
+      this.#wake('info', `info:${id}`, '#t=main')
       void this.#broadcastState()
     })
   }
@@ -1493,6 +1515,7 @@ export class LegacyPhoneLink {
     })
     this.#log(`v1 device change asked: ${name} (${env.from.slice(0, 8)}…)`)
     for (const p of deciders) void this.#send2(p, { kind: 'device-change-request', request: view })
+    this.#wake('device', `device:${id}`, '#t=main', deciders)
     return true
   }
 
@@ -1545,6 +1568,42 @@ export class LegacyPhoneLink {
     this.#log(`v1 device changed to ${next.name} (${next.id.slice(0, 8)}…)`)
     await this.#send2(next, { kind: 'paired', pcName: this.#pcName })
     return this.#sendState(next)
+  }
+
+  // --- store app notifications (ADR 0042/0080) ---------------------------------------------------------------------
+
+  /** `app-push`: save (or, with null, forget) this phone's FCM token and notification key, then resend the state. */
+  async #receiveAppPush(phone: LegacyPhone, msg: Extract<PhoneToPc, { kind: 'app-push' }>): Promise<void> {
+    if (msg.reg && !validAppPush(msg.reg)) return this.#sendState(phone)
+    if (msg.reg) phone.appPush = { token: msg.reg.token, key: msg.reg.key }
+    else delete phone.appPush
+    this.#store?.savePhone(phone satisfies StoredPhone)
+    this.#log(`v1 phone notifications ${phone.appPush ? 'on' : 'off'}: ${phone.name}`)
+    return this.#sendState(phone)
+  }
+
+  /**
+   * Wake the phones that turned notifications on (ADR 0080). The wake-up is one generic line per kind plus where to
+   * open, sealed with the phone's own key; nothing about the action itself. `once` dedupes repeats of the same thing.
+   * A token FCM no longer knows is forgotten. Never blocks the caller.
+   */
+  #wake(kind: PushKind, once: string, url: string, to: LegacyPhone[] = [...this.#phones.values()]): void {
+    if (this.#pushed.has(once)) return
+    this.#pushed.add(once)
+    if (this.#pushed.size > 2_000) this.#pushed.clear()
+    const { title, body } = this.#copy.push[kind]
+    for (const phone of to) {
+      const reg = phone.appPush
+      if (!reg) continue
+      void this.#pushSender(reg, { title, body, tag: kind === 'approval' ? url.slice(3, 40) : kind, url })
+        .then((r) => {
+          if (r !== 'gone' || phone.appPush !== reg) return
+          delete phone.appPush
+          this.#store?.savePhone(phone satisfies StoredPhone)
+          this.#log(`v1 phone notification address gone: ${phone.name}`)
+        })
+        .catch(() => {})
+    }
   }
 
   // --- broadcasting --------------------------------------------------------------------------------------------------
@@ -1727,6 +1786,7 @@ export class LegacyPhoneLink {
       ...(logins.length ? { logins } : {}),
       ...(infos.length ? { infos } : {}),
       approveKeys: Boolean(phone.approveKeys),
+      appPush: Boolean(phone.appPush),
       payKey: Boolean(phone.approveKeys?.pay),
       payConfirm: Boolean(phone.approveKeys?.pay && phone.payConfirm !== false),
       ...this.#spendingState(),

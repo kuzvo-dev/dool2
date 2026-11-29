@@ -80,6 +80,7 @@ We record decisions that affect the structure of the project, together with why 
 | [0077](0077-resident-codex-brain.md) | The Codex brain keeps one `codex app-server` thread per conversation segment: steering, stop, usage, sub-agents and prewarm; `exec --json` stays the fallback | Accepted |
 | [0078](0078-codex-lockdown.md) | Codex offers only Dool2's tools (Dool2's copy of its model catalog, more switches off) and loads none of the person's own hooks, skills, instructions or MCP servers | Accepted |
 | [0079](0079-store-app-chip-signed-changes.md) | The store app signs the spending cap and a hand-over to a new phone with its chip key (v1-compat link) | Accepted |
+| [0080](0080-store-app-wake-ups.md) | Store app notifications on v2 are generic wake-ups sealed with the phone's key | Accepted |
 
 ## How to write a new decision
 

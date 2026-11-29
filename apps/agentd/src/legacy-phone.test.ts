@@ -172,6 +172,16 @@ class V1Phone {
     await this.up('card-answer', { kind: 'card-answer', ...body })
   }
 
+  /** Turn store app notifications on (or off with null), as the app's settings row does (ADR 0080). */
+  async appPush(reg: { token: string; key: string } | null): Promise<void> {
+    await this.up('app-push', { kind: 'app-push', reg })
+  }
+
+  /** Send any allowed v1 message (the other screens' requests). */
+  async raw(body: PhoneToPc): Promise<void> {
+    await this.up(body.kind, body)
+  }
+
   async cancel(): Promise<void> {
     await this.up('conversation-cancel', { kind: 'conversation-cancel' })
   }
@@ -278,6 +288,7 @@ async function setup(
   brain: Brain = clickBrain('e2'),
   extra: Partial<ConstructorParameters<typeof Agentd>[0]> = {},
   now?: () => number,
+  linkExtra: Partial<ConstructorParameters<typeof LegacyPhoneLink>[0]> = {},
 ): Promise<Harness> {
   const pc = await generateDevice(true)
   const bridges = payBridges()
@@ -289,6 +300,7 @@ async function setup(
     relayUrl: 'https://relay.example.com',
     pcName: 'Dool2 PC',
     ...(now ? { now } : {}),
+    ...linkExtra,
     send: (env) => phone.deliver(env),
   })
   const phone = new V1Phone(link, pc.id, pc.boxPub)
@@ -1115,5 +1127,73 @@ describe('approval cards carry the recipient and its warning (ADR 0060)', () => 
     expect(view.recipientWarning).toBe('page-only')
     expect(view.summary && view.what.endsWith(view.summary)).toBe(true)
     expect(view.what.length).toBeGreaterThan(view.summary?.length ?? 0)
+  })
+})
+
+describe('store app notifications are generic wake-ups (ADR 0080)', () => {
+  const key = Buffer.alloc(32, 7).toString('base64url')
+  const reg = { token: 'fcm-token-'.padEnd(40, 'x'), key }
+
+  async function withPush(brain: Brain = clickBrain('e2')) {
+    const sent: { token: string; title: string; body: string; url?: string }[] = []
+    let answer: 'sent' | 'gone' = 'sent'
+    const h = await setup(brain, {}, undefined, {
+      pushSender: async (r, msg) => {
+        sent.push({ token: r.token, title: msg.title, body: msg.body, ...(msg.url ? { url: msg.url } : {}) })
+        return answer
+      },
+    })
+    return { h, sent, gone: () => (answer = 'gone') }
+  }
+
+  it('saves the address, says so in state, and wakes the phone for an approval without its content', async () => {
+    const { h, sent } = await withPush()
+    await h.phone.pair()
+    await h.phone.registerApproveKeys()
+    await h.phone.appPush(reg)
+    const state = (await h.phone.received()).filter(
+      (m): m is Extract<PcToPhone, { kind: 'state' }> => m.kind === 'state',
+    )
+    expect(state.at(-1)?.appPush).toBe(true)
+    const res = await h.agentd.send('pay for the order')
+    const card = res.approvalsNeeded[0]
+    if (!card) throw new Error('expected a card')
+    await h.link.announceApproval(card)
+    await h.link.announceApproval(card) // a repeat announce does not buzz twice
+    expect(sent).toHaveLength(1)
+    expect(sent[0]?.url).toBe(`#a=${card.hash}`)
+    expect(sent[0]?.title).toBe('승인이 필요해요')
+    const text = JSON.stringify(sent)
+    expect(text).not.toContain('Pay 50,000')
+    expect(text).not.toContain('50000')
+    expect(text).not.toContain('shop.example.com')
+  })
+
+  it('wakes for a finished answer and a proactive note, never with the text', async () => {
+    const { h, sent } = await withPush(textBrain('Your parcel is at the door.'))
+    await h.phone.pair()
+    await h.phone.appPush(reg)
+    await h.phone.ask('where is my parcel?')
+    await h.link.announceNote('Rain tomorrow, take an umbrella.')
+    expect(sent.map((s) => s.title)).toEqual(['두리가 일을 마쳤어요', '두리가 알려 드려요'])
+    expect(JSON.stringify(sent)).not.toMatch(/parcel|umbrella/)
+  })
+
+  it('refuses a bad address, forgets one FCM no longer knows, and stays quiet once turned off', async () => {
+    const { h, sent, gone } = await withPush(textBrain('ok'))
+    await h.phone.pair()
+    await h.phone.appPush({ token: 'short', key: 'nope' })
+    await h.link.announceNote('one')
+    expect(sent).toHaveLength(0)
+    await h.phone.appPush(reg)
+    gone()
+    await h.link.announceNote('two')
+    await new Promise((r) => setTimeout(r, 0))
+    await h.link.announceNote('three')
+    expect(sent).toHaveLength(1)
+    await h.phone.appPush(reg)
+    await h.phone.appPush(null)
+    await h.link.announceNote('four')
+    expect(sent).toHaveLength(1)
   })
 })

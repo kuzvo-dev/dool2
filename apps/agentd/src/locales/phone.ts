@@ -5,6 +5,7 @@
 
 import type { Lang } from '@dool2/i18n'
 import type { StopSummary } from '../agentd.js'
+import type { PushKind } from '../app-push.js'
 
 export interface PhoneCopy {
   /** Social (one-tap) connect is not wired yet; ask the user to connect with an id/password instead. */
@@ -56,6 +57,8 @@ export interface PhoneCopy {
   deviceKept: string
   /** The device-change request is gone (expired or already answered). */
   deviceExpired: string
+  /** The generic wake-up line per notification kind (ADR 0080): never a label, amount, site or answer. */
+  push: Record<PushKind, { title: string; body: string }>
 }
 
 const ko: PhoneCopy = {
@@ -94,6 +97,16 @@ const ko: PhoneCopy = {
   deviceMoved: (name) => `이제 ${name}에서 승인해요. 이 폰의 연결은 풀렸어요.`,
   deviceKept: '새 폰 연결을 거절했어요. 이 폰에서 계속 승인해요.',
   deviceExpired: '새 폰 연결 요청이 지났어요. 새 폰에서 QR을 다시 찍어 주세요.',
+  push: {
+    approval: { title: '승인이 필요해요', body: '두리가 기다리고 있어요. 열어서 확인해 주세요.' },
+    ask: { title: '두리가 여쭤봐요', body: '열어서 답해 주세요.' },
+    login: { title: '로그인이 필요해요', body: '열어서 로그인해 주세요.' },
+    info: { title: '입력이 필요해요', body: '열어서 알려 주세요.' },
+    handoff: { title: '직접 해 주세요', body: '두리가 할 수 없는 단계예요. 열어서 해 주세요.' },
+    device: { title: '새 폰을 연결할까요?', body: '열어서 확인해 주세요.' },
+    note: { title: '두리가 알려 드려요', body: '열어서 확인해 주세요.' },
+    done: { title: '두리가 일을 마쳤어요', body: '열어서 결과를 확인해 주세요.' },
+  },
 }
 
 const en: PhoneCopy = {
@@ -133,6 +146,16 @@ const en: PhoneCopy = {
   deviceMoved: (name) => `Approvals now go to ${name}. This phone is no longer connected.`,
   deviceKept: 'You turned down the new phone. Approvals stay on this phone.',
   deviceExpired: 'That new-phone request has expired. Scan the QR again on the new phone.',
+  push: {
+    approval: { title: 'Approval needed', body: 'Dool2 is waiting. Open to check.' },
+    ask: { title: 'Dool2 has a question', body: 'Open to answer.' },
+    login: { title: 'Sign-in needed', body: 'Open to sign in.' },
+    info: { title: 'Dool2 needs something', body: 'Open to fill it in.' },
+    handoff: { title: 'Please do this step', body: "Dool2 can't do this part. Open to do it." },
+    device: { title: 'Connect a new phone?', body: 'Open to check.' },
+    note: { title: 'News from Dool2', body: 'Open to see it.' },
+    done: { title: 'Dool2 finished', body: 'Open to see the result.' },
+  },
 }
 
 /** "Stopped: a, b, c" from the parts that were not zero; empty when nothing was running. */
