@@ -7,7 +7,7 @@ export {
   CODEX_EXEC_FLAGS,
   CODEX_LOCKDOWN_FLAGS,
 } from './args.js'
-export { CODEX_BRAIN_EXPERIMENTAL, codexLoggedIn, createCodexBrain } from './brain.js'
+export { codexLoggedIn, createCodexBrain } from './brain.js'
 export { type CodexParserOptions, type CodexPolicyViolation, makeCodexParser } from './parse.js'
 export { ResidentCodex } from './resident.js'
 export { JsonRpcClient, RpcError } from './rpc.js'

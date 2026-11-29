@@ -21,8 +21,10 @@ export const MODEL_PROFILES: Record<string, Partial<ModelProfile>> = {
   // Claude Code: 200K-token window; it takes a model per run, and `haiku` answers short judging prompts in seconds
   // (v1 ADR 0037 measured the judge on the chosen model at 10-20 s).
   claude: { contextWindow: 200_000, smallModel: 'haiku' },
-  // Codex: at least a 272K-token input window. Its small model is the catalog's fast one in the version v1 pinned
-  // (v1 ADR 0037); a side job that fails on it is retried once on the chosen model, so a newer catalog cannot break it.
+  // Codex: at least a 272K-token input window. Its small model is the catalog's fast one: `gpt-6-luna` ("Fast and
+  // affordable model for easier tasks") is listed by codex-cli 0.172.0's `model/list` and `debug models`, as it was in
+  // the version v1 pinned (v1 ADR 0037). A side job that fails on it is retried once on the chosen model, so a newer
+  // catalog cannot break it.
   codex: { contextWindow: 272_000, smallModel: 'gpt-6-luna' },
   // The API-key brain defaults to Anthropic. The small model is keyed by the model the user chose, inside the same
   // provider (their key works for it).
