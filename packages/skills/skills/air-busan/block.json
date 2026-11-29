@@ -1,0 +1,7 @@
+{
+  "loginMarkers": [
+    "로그인 후 조회 가능합니다",
+    "회원 로그인|ID 저장"
+  ],
+  "minIntervalSec": 3600
+}

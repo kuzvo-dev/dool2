@@ -1,0 +1,20 @@
+{
+  "paths": [
+    {
+      "name": "search_found",
+      "url": "https://www.yeogi.com/domestic-accommodations?keyword={{keyword|url}}&checkIn={{checkin}}&checkOut={{checkout}}&personal={{people}}",
+      "method": "GET",
+      "embedded": "script#__NEXT_DATA__",
+      "pick": "props.pageProps.domesticList.body.items",
+      "notes": "JSON embedded in the page HTML; read by v1 tool search"
+    },
+    {
+      "name": "rooms_info",
+      "url": "https://www.yeogi.com/domestic-accommodations/{{stay_id|digits}}?checkIn={{checkin}}&checkOut={{checkout}}&personal={{people}}",
+      "method": "GET",
+      "embedded": "script#__NEXT_DATA__",
+      "pick": "props.pageProps.accommodationInfo",
+      "notes": "JSON embedded in the page HTML; read by v1 tool rooms"
+    }
+  ]
+}

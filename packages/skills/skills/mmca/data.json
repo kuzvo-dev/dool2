@@ -1,0 +1,10 @@
+{
+  "paths": [
+    {
+      "name": "exhibitions_found",
+      "url": "https://mmca.go.kr/exhibitions/AjaxExhibitionList.do",
+      "method": "GET",
+      "notes": "the page loads this itself (response URL regex //exhibitions/AjaxExhibitionList\\.do/); try page.fetch on it with the page's own query"
+    }
+  ]
+}
