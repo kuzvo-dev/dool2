@@ -1,0 +1,140 @@
+// Store-app (Capacitor) only: official relay, scanning the QR on the PC screen, opening links, the back button.
+// All of it is off in a browser. The app code ships inside the app, so a server cannot swap it (ADR 0012 addendum).
+
+import { App } from '@capacitor/app'
+import { Capacitor, registerPlugin } from '@capacitor/core'
+import { BarcodeFormat, BarcodeScanner } from '@capacitor-mlkit/barcode-scanning'
+import { OFFICIAL_RELAY } from '@dool2/protocol/link'
+import { lang } from './lang.js'
+import { nativeText } from './locales/native.js'
+
+export const isNative = () => Capacitor.isNativePlatform()
+
+/** When the invite has no relay address: the official relay in the app, the page origin in a browser */
+export const defaultRelay = () => (isNative() ? OFFICIAL_RELAY : location.origin)
+
+/** Pulls the pairing invite (#p=…) out of a URL or QR content */
+export const inviteFrom = (text: string) => /#p=([\w-]+)/.exec(text)?.[1]
+
+/**
+ * Scans the QR on the PC screen. Uses Google's code scanner, so no separate camera permission is asked.
+ * Returns the scanned content (a URL), or undefined if cancelled
+ */
+export async function scanQr(): Promise<string | undefined> {
+  const { available } = await BarcodeScanner.isGoogleBarcodeScannerModuleAvailable()
+  if (!available) {
+    await BarcodeScanner.installGoogleBarcodeScannerModule()
+    throw new Error(nativeText(lang).scannerInstalling)
+  }
+  try {
+    const { barcodes } = await BarcodeScanner.scan({ formats: [BarcodeFormat.QrCode] })
+    return barcodes[0]?.rawValue
+  } catch (e) {
+    if (/cancel/i.test(String((e as Error).message))) return undefined
+    throw e
+  }
+}
+
+/** Invites already used (Android hands over the first link again on relaunch, so the same invite is not paired twice) */
+const USED = 'dool2-used-invites'
+function used(): string[] {
+  try {
+    return JSON.parse(localStorage.getItem(USED) ?? '[]') as string[]
+  } catch {
+    return []
+  }
+}
+/** If the invite is new, marks it as used and returns true */
+export function claimInvite(invite: string): boolean {
+  const list = used()
+  if (list.includes(invite)) return false
+  localStorage.setItem(USED, JSON.stringify([...list, invite].slice(-10)))
+  return true
+}
+
+/** The invite when the app was launched from a pairing link (dool2://pair#p=…); none if already used */
+export async function launchInvite(): Promise<string | undefined> {
+  if (!isNative()) return undefined
+  const url = (await App.getLaunchUrl())?.url
+  const invite = url ? inviteFrom(url) : undefined
+  return invite && claimInvite(invite) ? invite : undefined
+}
+
+/** Opening from a link outside the app (https://…#p=…), and the Android back button */
+export function listenNative(on: { open(url: string): void; back(): boolean }) {
+  if (!isNative()) return
+  void App.addListener('appUrlOpen', (e) => {
+    // The launch link can arrive again as an event, or when the screen wakes: skip invites already used
+    const invite = inviteFrom(e.url)
+    if (invite && claimInvite(invite)) on.open(e.url)
+  })
+  void App.addListener('backButton', () => {
+    if (!on.back()) void App.minimizeApp()
+  })
+}
+
+/** Phone lock check (fingerprint, face, PIN) before showing vault passwords (ADR 0026) */
+const DeviceAuth = registerPlugin<{
+  confirm(o: { title: string; subtitle?: string }): Promise<{ ok: boolean; reason?: string }>
+}>('DeviceAuth')
+
+/** ok · no-lock (phone has no screen lock) · cancel · web (not the app, cannot verify, so show nothing) */
+export async function confirmDevice(
+  title: string,
+  subtitle?: string,
+): Promise<'ok' | 'no-lock' | 'cancel' | 'web'> {
+  if (!isNative()) return 'web'
+  try {
+    const r = await DeviceAuth.confirm({ title, ...(subtitle ? { subtitle } : {}) })
+    return r.ok ? 'ok' : r.reason === 'no-lock' ? 'no-lock' : 'cancel'
+  } catch {
+    // Older app (no plugin)
+    return 'web'
+  }
+}
+
+/** Approval keys in the security chip (ADR 0043, ApproveKeyPlugin.java) */
+const ApproveKey = registerPlugin<{
+  keys(): Promise<{ plain: string; pay?: string; lock: boolean }>
+  sign(o: {
+    key: 'pay' | 'plain'
+    text: string
+    title?: string
+    subtitle?: string
+  }): Promise<{ sig?: string; cancel?: boolean; reason?: string }>
+}>('ApproveKey')
+
+/** This phone's chip public keys (made the first time); undefined in the web and older apps */
+export async function approveKeys(): Promise<{ plain: string; pay?: string } | undefined> {
+  if (!isNative()) return undefined
+  try {
+    const k = await ApproveKey.keys()
+    return { plain: k.plain, ...(k.pay ? { pay: k.pay } : {}) }
+  } catch {
+    return undefined
+  }
+}
+
+/** Signs with a chip key. 'pay' shows the phone lock first; 'cancel' if the person backed out */
+export async function approveSign(
+  key: 'pay' | 'plain',
+  text: string,
+  title: string,
+  subtitle?: string,
+): Promise<string | 'cancel' | undefined> {
+  try {
+    const r = await ApproveKey.sign({ key, text, title, ...(subtitle ? { subtitle } : {}) })
+    return r.sig ?? (r.cancel ? 'cancel' : undefined)
+  } catch {
+    return undefined
+  }
+}
+
+/** Phone haptics (HapticsPlugin.java); a short buzz in a browser */
+export type HapticKind = 'tick' | 'key' | 'long' | 'confirm' | 'reject'
+const Haptics = registerPlugin<{ tap(o: { kind: HapticKind }): Promise<void> }>('Haptics')
+const BUZZ: Record<HapticKind, number> = { tick: 6, key: 8, long: 10, confirm: 18, reject: 24 }
+export function haptic(kind: HapticKind) {
+  if (isNative()) void Haptics.tap({ kind }).catch(() => navigator.vibrate?.(BUZZ[kind]))
+  else navigator.vibrate?.(BUZZ[kind])
+}

@@ -1,44 +1,65 @@
-# @dool2/phone-app — the Dool2 phone app (v2)
+# @dool2/phone-app — the Dool2 phone app (Android, store app)
 
-A small web app (plain TypeScript + [`@dool2/ui`](../../packages/ui/README.md), no framework) that is the human end of the
-approval loop (ADR 0043, 0047). It pairs with the PC over the daemon's local HTTP and signs payment/send approvals with
-the phone's device key — visibly.
-
-Screens (design source: [`docs/design/screens/src/MApprove.dc.html`](../../docs/design/screens/src/MApprove.dc.html),
-`docs/design/screens/m-approve-light.png`):
-
-- **Pair** (`?screen=pair`): enter the PC address + connect code, then `pairDevice` over `DaemonHttpClient` (`POST /pair`).
-  Only the device **public** key goes on the wire; the private key never leaves the keystore.
-- **Home**: the Dool2 character + a status line (a "waiting for approval" dot when a card is pending).
-- **Hand-off** (`?screen=handoff` for the demo): a tab Dool2 handed over for a CAPTCHA or an identity check (ADR 0056)
-  shows as a "do this yourself" card; "Open the screen" streams that PC tab live over the relay, taps / typing / keys /
-  scrolls go into that tab only, and "Done" gives it back so Dool2 carries on.
-- **Approval sheet**: the pending card as a bottom sheet — the amount headline, the detail rows, a black Face-ID primary
-  that **signs** the card's envelope hash with the device key and `POST /approve`s it, a decline that signs nothing, and a
-  do-it-myself hand-off. Footer: "neither Dool2 nor we can see your card number".
-
-## How signing works
-
-The device key lives in a WebCrypto Ed25519 keypair ([`lib/webcrypto.ts`](src/lib/webcrypto.ts)), created
-non-extractable — the browser can sign with it but this app can never read the private bytes (the native iOS/Android
-shell will later back the same `KeyStore` seam with the Secure Enclave / StrongBox). The phone signs the **envelope hash**
-(sha256 of the canonical envelope, computed with WebCrypto so the phone and daemon agree on the bytes), so a signature is
-bound to that exact action. Only the signature + the public key ever cross the wire; no secret (card number, password) is
-ever in the card — it carries masked display text only.
-
-## Offline / demo mode
-
-With no stored connection the app runs offline with a seeded, **generic** pending card (a train booking, no brand names),
-so the whole approval screen renders with no live daemon. This is also what the smoke screenshot captures.
-
-## Build, test, smoke
+The phone app people install from the store (`com.dool2.app`, Capacitor). It talks to Dool2 on the person's own PC
+through the relay with end-to-end encryption ([ADR 0012](../../docs/decisions/0012-phone-link.md)); the v2 PC serves it
+through the v1-compatible link in [`apps/agentd/src/legacy-phone.ts`](../../apps/agentd/src/legacy-phone.ts). The app
+sends only the operations that link allows (`PC_OPERATIONS` in `src/app/core.ts` mirrors `REMOTE_OPERATIONS`).
 
 ```bash
-pnpm --filter @dool2/phone-app build       # esbuild bundle + @dool2/ui assets -> dist/renderer
+pnpm turbo run build --filter=@dool2/phone-app   # → apps/phone/dist (also served by the relay at /app/)
 pnpm --filter @dool2/phone-app typecheck
-pnpm --filter @dool2/phone-app test        # vitest: pairing/sign/reject wire contract + WebCrypto signatures
-pnpm --filter @dool2/phone-app smoke        # -> out/smoke.png (approval sheet); DOOL2_SMOKE_SCREEN=pair -> out/smoke-pair.png, =handoff -> out/smoke-handoff.png
+pnpm --filter @dool2/phone-app test
 ```
 
-The app's own `style.css` holds only the phone layout; every colour, corner and shadow is a `@dool2/ui` token, so the
-phone reads as the same product as the desktop app.
+## Screens
+
+1. **Connect**: in the PC app open My Dool2 → Connect your phone and scan the QR with [Scan QR]. The same 6-digit
+   code shows on the phone and the PC; confirm on the PC.
+2. **Chat**: one conversation. A message sent while Dool2 works steers the running turn; the work line under it says
+   what Dool2 is doing now. Routine and proactive results arrive as Dool2's messages.
+3. **Approvals**: payment and sending cards are signed with keys in the phone's security chip (ADR 0043); payments
+   ask for the phone lock first.
+4. **Sign-in sheets**: when a task needs a login Dool2 does not have, the ID and password go from the phone straight
+   into the PC vault (the AI never sees them).
+5. **Remote screen**: a tab Dool2 handed over for a CAPTCHA or an identity check (ADR 0056) is shown live; taps,
+   typing and scrolling go into that tab only, and [Done] gives it back.
+6. **Settings** (menu): payment check, theme, language, the AI (picked on the PC, ADR 0067), the PC link, the vault
+   (masked list) and my info.
+7. **Look around without a PC**: a pretend PC in the app answers, for store review (`src/app/review.ts`). Long press an
+   answer → Report this answer posts it to the Dool2 team (`dool2.com/api/report`).
+
+## What it guarantees
+
+- This phone's link key is created as non-extractable and kept in IndexedDB; approval keys stay in the Android
+  Keystore (StrongBox when the phone has it).
+- Only the PC and this phone can open what is exchanged. The relay passes ciphertext only.
+- No SMS, contacts or notification permission: the app asks for nothing but the network and, for payments, the phone
+  lock.
+
+## Android builds
+
+```bash
+pnpm turbo run build --filter=@dool2/phone-app && (cd apps/phone && pnpm exec cap sync android)
+cd apps/phone/android
+./gradlew assembleDebug                      # test APK (debug key)
+```
+
+Needs JDK 21 and the Android SDK (`ANDROID_HOME`). Every pull request that touches the phone app builds the debug APK
+in CI (`.github/workflows/android.yml`).
+
+**Smoke screenshots** (a running emulator or a phone with USB debugging): `scripts/smoke-android.sh` installs the debug
+APK, opens the demo and saves screenshots to `apps/phone/out/` (demo data only).
+
+**Release** (Google Play): Actions tab → **Android** → Run workflow with a `version_code` higher than the last upload
+and a `version_name`. It builds the AAB and APK signed with the upload key (repo secrets `ANDROID_KEYSTORE_B64`,
+`ANDROID_KEYSTORE_PASSWORD`) and attaches them to the run. Play re-signs the AAB for users (Play App Signing).
+Locally:
+
+```bash
+DOOL2_ANDROID_KEYSTORE=<upload.jks> DOOL2_ANDROID_KEYSTORE_PASSWORD=<password> \
+  ./gradlew bundleRelease assembleRelease -PversionCode=77 -PversionName=0.3.0
+```
+
+The defaults in `android/app/build.gradle` are the current release (versionName 0.3.0, versionCode 77). A phone with the
+debug-signed test app cannot update to a release-signed one (different signature): uninstall first, which also drops
+the PC pairing.
