@@ -125,8 +125,20 @@ export function icon(name: IconName, cls = 'i'): SVGSVGElement {
   return svg
 }
 
-/** Doori's look: the default one (the v2 PC has no dressed-up look to send) */
-const dooriLookNow: DooriLook = {}
+/**
+ * The look the person dressed Doori in on this phone (My Doori, kept on the phone only). Every Doori on screen is
+ * redrawn when it changes, so the header, cards and sheets match at once
+ */
+let dooriLookNow: DooriLook = {}
+export function setDooriLook(look: DooriLook | undefined) {
+  const next = look ?? {}
+  if (JSON.stringify(next) === JSON.stringify(dooriLookNow)) return
+  dooriLookNow = next
+  for (const el of document.querySelectorAll<HTMLElement>('span.doori')) drawInto(el)
+}
+export function dooriLook(): DooriLook {
+  return dooriLookNow
+}
 const MOODS = ['thinking', 'working', 'asking', 'done', 'sleeping'] as const
 function drawInto(el: HTMLElement) {
   const mood = MOODS.find((m) => el.classList.contains(m)) ?? 'idle'

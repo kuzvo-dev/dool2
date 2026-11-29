@@ -4,11 +4,13 @@
 
 import { linkKey, pairCode } from '@dool2/protocol/e2e'
 import { mark, st } from './app/core.js'
+import { loadDooriLook } from './app/doori-maker.js'
 import { connect } from './app/link.js'
 import { goBack, startPairing } from './app/pairing.js'
 import { openPending, pushVars } from './app/push.js'
 import { startResync } from './app/resync.js'
 import { pillStop, render, renderTabs } from './app/shell.js'
+import { setDooriLook } from './dom.js'
 import { lang } from './lang.js'
 import { swText } from './locales/sw.js'
 import { inviteFrom, isNative, launchInvite, listenNative, onPushOpen } from './native.js'
@@ -55,6 +57,8 @@ async function main() {
   document.addEventListener('visibilitychange', () => mark(`app ${document.visibilityState}`))
   mark('app started')
   document.documentElement.dataset.theme = 'auto'
+  // My Doori (ADR 0083): the look dressed on this phone
+  setDooriLook(loadDooriLook())
   if (!globalThis.crypto?.subtle || !('indexedDB' in window)) {
     st.screen = { name: 'unsupported' }
     return render()
