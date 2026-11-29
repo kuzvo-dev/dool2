@@ -3,33 +3,102 @@
 // API-key path: it sends only `x-api-key` and the public `anthropic-version`, never a Claude Code client id or a
 // claude-cli user agent — it does not impersonate the official CLI.
 
-import type { ToolCall, ToolName, ToolSpec, TurnEvent, TurnInput } from '@dool2/core'
+import {
+  type ToolCall,
+  type ToolName,
+  type ToolSpec,
+  type TurnErrorReason,
+  type TurnEvent,
+  type TurnInput,
+  toolInputSchema,
+} from '@dool2/core'
 import type { BuildRequestArgs, Provider, ProviderRequest } from '../types.js'
 
 const ANTHROPIC_VERSION = '2023-06-01'
 
+type Block =
+  | { type: 'text'; text: string }
+  | { type: 'tool_use'; id: string; name: string; input: unknown }
+  | { type: 'tool_result'; tool_use_id: string; content: string; is_error?: boolean }
+
 interface WireMessage {
   role: 'user' | 'assistant'
-  content: string
+  content: Block[]
 }
 
-/** Map our plain transcript to Anthropic's. Tool results ride as user turns; consecutive same-role turns merge. */
-function toWireMessages(input: TurnInput): WireMessage[] {
+const isObj = (v: unknown): v is Record<string, unknown> =>
+  typeof v === 'object' && v !== null && !Array.isArray(v)
+
+/**
+ * Map our transcript to Anthropic's content blocks, so the model sees its own tool calls and their results:
+ *   - an assistant entry becomes text + `tool_use` blocks (from `toolCalls`);
+ *   - a tool entry becomes a `tool_result` block in the next user turn, paired by `toolCallId` (or, without an id, the
+ *     oldest call still waiting for a result);
+ *   - a call that never got a result is closed with an error result, since the API refuses an unanswered `tool_use`;
+ *   - a tool entry with no call to pair with (a transcript without call ids) falls back to labelled plain text.
+ * Consecutive same-role turns merge, and inside a user turn the `tool_result` blocks come first, as the API requires.
+ */
+export function toWireMessages(input: TurnInput): WireMessage[] {
   const out: WireMessage[] = []
-  for (const m of input.messages) {
-    const role: 'user' | 'assistant' = m.role === 'assistant' ? 'assistant' : 'user'
+  let open: string[] = []
+  const push = (role: WireMessage['role'], blocks: Block[]): void => {
+    if (!blocks.length) return
     const last = out.at(-1)
-    if (last && last.role === role) last.content += `\n\n${m.content}`
-    else out.push({ role, content: m.content })
+    if (last && last.role === role) last.content.push(...blocks)
+    else out.push({ role, content: blocks })
+    if (role === 'user') {
+      const msg = out.at(-1) as WireMessage
+      msg.content = [
+        ...msg.content.filter((b) => b.type === 'tool_result'),
+        ...msg.content.filter((b) => b.type !== 'tool_result'),
+      ]
+    }
   }
+  const closeOpen = (): void => {
+    push(
+      'user',
+      open.map((id) => ({ type: 'tool_result', tool_use_id: id, content: 'No result.', is_error: true })),
+    )
+    open = []
+  }
+  for (const m of input.messages) {
+    if (m.role === 'assistant') {
+      closeOpen()
+      const blocks: Block[] = m.content ? [{ type: 'text', text: m.content }] : []
+      for (const c of m.toolCalls ?? []) {
+        blocks.push({ type: 'tool_use', id: c.id, name: c.name, input: isObj(c.args) ? c.args : {} })
+        open.push(c.id)
+      }
+      push('assistant', blocks)
+    } else if (m.role === 'tool') {
+      const id = m.toolCallId ? (open.includes(m.toolCallId) ? m.toolCallId : undefined) : open[0]
+      if (id) {
+        open = open.filter((o) => o !== id)
+        push('user', [
+          {
+            type: 'tool_result',
+            tool_use_id: id,
+            content: m.content || 'Empty result.',
+            ...(m.isError ? { is_error: true } : {}),
+          },
+        ])
+      } else if (m.content) {
+        push('user', [{ type: 'text', text: `Tool result:\n${m.content}` }])
+      }
+    } else if (m.content) {
+      push('user', [{ type: 'text', text: m.content }])
+    }
+  }
+  closeOpen()
   return out
 }
 
+/** Declare each tool with its real argument schema (@dool2/core TOOL_INPUT_SCHEMAS). */
 function toWireTools(tools: ToolSpec[]): unknown[] {
   return tools.map((t) => ({
     name: t.name,
     description: t.description,
-    input_schema: { type: 'object', additionalProperties: true },
+    input_schema: toolInputSchema(t.name),
   }))
 }
 
@@ -63,7 +132,12 @@ interface AnthropicEvent {
     partial_json?: string
     stop_reason?: string
   }
-  error?: { message?: string }
+  error?: { type?: string; message?: string }
+}
+
+/** An in-stream error event's cause. */
+function streamErrorReason(type: string | undefined): TurnErrorReason {
+  return type === 'rate_limit_error' ? 'rate_limit' : type === 'authentication_error' ? 'auth' : 'provider'
 }
 
 interface PendingTool {
@@ -85,7 +159,7 @@ function parseArgs(json: string): unknown {
 async function* parseStream(events: AsyncIterable<unknown>): AsyncGenerator<TurnEvent> {
   let pending: PendingTool | undefined
   let toolCalls = 0
-  let errored = false
+  let errored: TurnErrorReason | undefined
 
   for await (const raw of events) {
     const e = raw as AnthropicEvent
@@ -118,7 +192,7 @@ async function* parseStream(events: AsyncIterable<unknown>): AsyncGenerator<Turn
         break
       }
       case 'error': {
-        errored = true
+        errored = streamErrorReason(e.error?.type)
         break
       }
       default:
@@ -126,7 +200,7 @@ async function* parseStream(events: AsyncIterable<unknown>): AsyncGenerator<Turn
     }
   }
 
-  if (errored) yield { kind: 'turn_end', stop: 'error' }
+  if (errored) yield { kind: 'turn_end', stop: 'error', reason: errored }
   else yield { kind: 'turn_end', stop: toolCalls > 0 ? 'tool' : 'done' }
 }
 

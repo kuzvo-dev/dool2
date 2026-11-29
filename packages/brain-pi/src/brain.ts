@@ -5,16 +5,37 @@
 // logged. This is NOT the official-CLI path — no claude-cli user agent, no Claude Code client id.
 
 import type { Brain } from '@dool2/brains'
-import type { RunHandle, TurnEvent, TurnInput } from '@dool2/core'
+import type { RunHandle, TurnErrorReason, TurnEvent, TurnInput } from '@dool2/core'
 import { TOOLS } from '@dool2/core'
+import { piErrorText } from './locales/errors.js'
 import { anthropicProvider } from './providers/anthropic.js'
 import { openaiProvider } from './providers/openai.js'
-import { fetchWithRetry } from './retry.js'
+import { classifyFailure, fetchWithRetry, retryAfterMs } from './retry.js'
 import { parseSSE } from './sse.js'
 import type { PiBrainOptions, Provider } from './types.js'
 
 function pickProvider(name: PiBrainOptions['provider']): Provider {
   return name === 'openai' ? openaiProvider : anthropicProvider
+}
+
+/**
+ * End a turn in error. For a cause the user can act on (rate limit, quota, key), first say so in a short note in the
+ * user's language, so they hear it at once instead of waiting on silent retries.
+ */
+function failTurn(reason: TurnErrorReason, lang: 'ko' | 'en', retryAfterSec?: number): TurnEvent[] {
+  const copy = piErrorText[lang]
+  const note =
+    reason === 'rate_limit'
+      ? copy.rateLimit(retryAfterSec)
+      : reason === 'quota'
+        ? copy.quota
+        : reason === 'auth'
+          ? copy.auth
+          : undefined
+  return [
+    ...(note ? [{ kind: 'text', text: note } as const] : []),
+    { kind: 'turn_end', stop: 'error', reason },
+  ]
 }
 
 export function createPiBrain(opts: PiBrainOptions): Brain {
@@ -23,6 +44,7 @@ export function createPiBrain(opts: PiBrainOptions): Brain {
   const baseUrl = opts.baseUrl ?? provider.defaultBaseUrl
   const tools = opts.tools ?? TOOLS
   const maxTokens = opts.maxTokens ?? 4096
+  const lang = opts.lang ?? 'ko'
 
   return {
     id: 'pi',
@@ -49,16 +71,22 @@ export function createPiBrain(opts: PiBrainOptions): Brain {
           res = await fetchWithRetry(fetchImpl, req, controller.signal, opts.retry)
         } catch {
           // Network error after the retries are spent.
-          yield { kind: 'turn_end', stop: 'error' }
+          yield { kind: 'turn_end', stop: 'error', reason: 'network' }
           return
         }
         if (!res.ok || !res.body) {
-          // Auth/quota (401/403) and other non-retryable statuses land here, as do exhausted retries.
+          // Rate limit / quota / auth and other non-retryable statuses land here, as do exhausted retries.
+          const reason = res.ok ? 'provider' : await classifyFailure(res)
+          const wait = retryAfterMs(res.headers)
           await res.body?.cancel().catch(() => {})
-          yield { kind: 'turn_end', stop: 'error' }
+          yield* failTurn(reason, lang, wait !== undefined ? Math.ceil(wait / 1000) : undefined)
           return
         }
-        yield* provider.parseStream(parseSSE(res.body))
+        for await (const ev of provider.parseStream(parseSSE(res.body))) {
+          // A refusal that arrives inside the stream (e.g. a rate-limit error event) is told to the user the same way.
+          if (ev.kind === 'turn_end' && ev.stop === 'error' && ev.reason) yield* failTurn(ev.reason, lang)
+          else yield ev
+        }
       } catch {
         yield { kind: 'turn_end', stop: 'error' }
       } finally {

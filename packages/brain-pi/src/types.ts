@@ -9,7 +9,11 @@ export type ProviderName = 'anthropic' | 'openai'
 export interface RetryOptions {
   retries?: number
   baseDelayMs?: number
+  /** The longest provider-requested wait (Retry-After) worth sitting through; longer ones end the turn at once. */
+  maxRetryAfterMs?: number
   sleep?: (ms: number) => Promise<void>
+  /** Clock for HTTP-date Retry-After values. */
+  now?: () => number
 }
 
 export interface PiBrainOptions {
@@ -29,6 +33,8 @@ export interface PiBrainOptions {
   maxTokens?: number
   /** Transient-error retry behaviour. */
   retry?: RetryOptions
+  /** Language of the short note shown when the provider refuses for a reason the user can act on. Defaults to 'ko'. */
+  lang?: 'ko' | 'en'
 }
 
 export interface ProviderRequest {
