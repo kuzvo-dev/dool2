@@ -309,6 +309,8 @@ interface Tab {
   fileChooser?: { mode: string; backendNodeId?: number }
   /** The tab that opened this one (a popup adopted from window.open / target=_blank) */
   openerTabId?: number
+  /** The top document (loaderId) that has drawn a frame, so pointer input can land on it (see waitFirstFrame) */
+  paintedLoader?: string
 }
 
 /** What an acting command saw happen, collected from DevTools events while it ran */
@@ -2513,6 +2515,7 @@ export class CdpBrowserCaller {
         8_000,
       ).catch(() => ({ w: 0, h: 0 }))
       if (!vp.w || !vp.h) throw new Error('Could not read the tab size to place that point click.')
+      await this.waitFirstFrame(tab)
       await this.dispatchClick(tab.page, (px / 1000) * vp.w, (py / 1000) * vp.h, t)
       await this.settle(tab)
       return { url: tab.url }
@@ -2524,6 +2527,7 @@ export class CdpBrowserCaller {
     const delivered = (prep.w ?? 0) > 0 && (prep.h ?? 0) > 0
     // The frame-relative centre becomes a top-level click point by adding the frame's viewport offset (0 for the top
     // document); the mouse event is always dispatched on the page session, which routes to whichever frame is hit.
+    await this.waitFirstFrame(tab)
     await this.dispatchClick(tab.page, prep.x + loc.offsetX, prep.y + loc.offsetY, t)
     await this.settle(tab)
     return { url: tab.url, ...(delivered ? {} : { delivered: false }), ...(note ? { note } : {}) }
@@ -2593,6 +2597,7 @@ export class CdpBrowserCaller {
     const x = Number(args.x)
     const y = Number(args.y)
     if (!Number.isFinite(x) || !Number.isFinite(y)) throw new Error('input tap needs x and y in pixels.')
+    await this.waitFirstFrame(tab)
     await this.dispatchClick(tab.page, x, y, timeoutMs ?? 20_000)
     await this.settle(tab)
     return { url: tab.url }
@@ -2633,6 +2638,7 @@ export class CdpBrowserCaller {
     const { loc, prep, note } = await this.locate(tab, ref, 'hover', t)
     if (typeof prep.x !== 'number' || typeof prep.y !== 'number')
       throw new Error(`Could not read where ${ref} is on the page; take a new snapshot.`)
+    await this.waitFirstFrame(tab)
     await tab.page.send(
       'Input.dispatchMouseEvent',
       { type: 'mouseMoved', x: prep.x + loc.offsetX, y: prep.y + loc.offsetY, button: 'none', buttons: 0 },
@@ -2831,6 +2837,27 @@ export class CdpBrowserCaller {
       }
     }
     return out
+  }
+
+  /**
+   * Pointer input reaches a document only once it has drawn a frame: before that the browser has nothing to hit-test
+   * against and drops the mouse event without an error, so a click right after a page loaded could silently do nothing
+   * (seen on a slow machine). Once per top document: a document that already reports its first paint goes ahead at
+   * once; one that does not yet waits two animation frames (the first frame is then drawn). A tab that draws no frames
+   * (hidden) gives up after a second and the click goes ahead as before.
+   */
+  private async waitFirstFrame(tab: Tab): Promise<void> {
+    const frameId = await this.topFrameId(tab, 8_000).catch(() => undefined)
+    const loader = frameId
+      ? await this.loaderOf((m, p, t) => tab.page.send(m, p, t), frameId, 8_000).catch(() => undefined)
+      : undefined
+    if (loader && tab.paintedLoader === loader) return
+    const drawn = await this.evalTop<boolean>(
+      tab,
+      `performance.getEntriesByType('paint').length > 0 || new Promise((r) => requestAnimationFrame(() => requestAnimationFrame(() => r(true))))`,
+      1_000,
+    ).catch(() => false)
+    if (drawn && loader) tab.paintedLoader = loader
   }
 
   /** mouseMoved → mousePressed → mouseReleased (left), the way a real click lands */
