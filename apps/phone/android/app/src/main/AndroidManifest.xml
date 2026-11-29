@@ -44,6 +44,16 @@
             </intent-filter>
         </service>
 
+        <!-- Library files handed to another app from the share sheet (ADR 0081): only the app cache's share folder -->
+        <provider
+            android:name="androidx.core.content.FileProvider"
+            android:authorities="${applicationId}.fileprovider"
+            android:exported="false"
+            android:grantUriPermissions="true">
+            <meta-data
+                android:name="android.support.FILE_PROVIDER_PATHS"
+                android:resource="@xml/file_paths" />
+        </provider>
     </application>
 
     <!-- Permissions -->

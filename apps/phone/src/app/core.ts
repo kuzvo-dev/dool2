@@ -5,6 +5,7 @@ import type {
   ConnectStep,
   DeviceChangeView,
   InfoRequestView,
+  LifeState,
   LoginRequestView,
   PanelView,
   PcHealth,
@@ -23,6 +24,7 @@ import { approvalText } from '../locales/main-b-approval.js'
 import { chatText } from '../locales/main-b-chat.js'
 import { shellText } from '../locales/main-b-shell.js'
 import { mainCCards } from '../locales/main-c-cards.js'
+import { mainCFeed } from '../locales/main-c-feed.js'
 import { mainCSettings } from '../locales/main-c-settings.js'
 import type { Shot } from '../remote.js'
 import { type Saved, save } from '../store.js'
@@ -33,8 +35,8 @@ export const app = document.getElementById('app') as HTMLElement
 export const APP_VERSION = '0.3.0'
 
 // ── State ──
-/** The chat plus the settings page opened from the menu */
-export type Tab = 'chat' | 'connect' | 'settings'
+/** The chat, the Feed / Ideas / Goals / Library tabs (ADR 0081), connections and settings, all opened from the menu */
+export type Tab = 'chat' | 'feed' | 'ideas' | 'goals' | 'library' | 'connect' | 'settings'
 export type Screen =
   | { name: 'intro' }
   | { name: 'unsupported' }
@@ -54,6 +56,9 @@ export type Overlay =
   | { kind: 'info'; id: string }
   /** Connect a service: ID and password -> Dool2 logs in for you */
   | { kind: 'connect'; id: string }
+  /** A routine's detail (Goals tab) and a library item's detail (Library tab) */
+  | { kind: 'goal'; id: string }
+  | { kind: 'item'; id: string }
   /** On long-press of a reply: save to library, copy, report */
   | { kind: 'msg'; id: string }
   /** Report an AI answer to the Dool2 team (store AI-content policy) */
@@ -168,6 +173,14 @@ export const st: {
   /** Working screen: live view of the tab shown in the chat while Dool2 works on the web */
   work: { tabId?: number; web: boolean; shot?: string; url?: string }
   opening?: string
+  /** Feed, Ideas, Goals and Library (from the PC's life record, ADR 0081) */
+  life?: LifeState
+  /** Ideas tab: the chosen category ('all' = everything) and the search text */
+  ideaCat: string
+  ideaQuery: string
+  /** Idea to send right after connecting (when an idea for an unconnected service was tapped) */
+  afterConnect?: { id: string; text: string; at: number }
+  librarySeg: 'made' | 'media'
   draft: string
   /** A photo picked for the next message (JPEG base64, ≤ 300 KB, ADR 0084) */
   attach?: string
@@ -225,6 +238,9 @@ export const st: {
   needCreds: new Set(),
   connectFails: new Map(),
   work: { web: false },
+  ideaCat: 'all',
+  ideaQuery: '',
+  librarySeg: 'made',
   draft: '',
 }
 export const coreVars = { pendingSeq: 0 }
@@ -290,6 +306,12 @@ export const PC_OPERATIONS: ReadonlySet<string> = new Set([
   'reset',
   'rename-pc',
   'report',
+  // The Feed / Ideas / Goals / Library tabs and saving their files (ADR 0081)
+  'life',
+  'life-page',
+  'life-item',
+  'life-action',
+  'file-chunk',
 ])
 
 /** The first message once the relay is ready (and again after every turn): the PC answers with its state */
@@ -339,3 +361,4 @@ export const openEarlier = new Set<string>()
 export const tAppr = approvalText(lang)
 export const mCards = mainCCards(lang)
 export const mSet = mainCSettings(lang)
+export const mFeed = mainCFeed(lang)

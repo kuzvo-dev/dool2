@@ -10,6 +10,7 @@ import type {
   ApprovalView,
   AskCardWire,
   ConversationState,
+  LifeState,
   PcToPhone,
   PhoneToPc,
   StepDetail,
@@ -312,6 +313,49 @@ async function playWork(steps: DemoStep[]): Promise<WorkRecordMessage | undefine
   }
 }
 
+/** The demo's Feed, Goals and Library (ADR 0081): sample data only, no real company names */
+let demoRoutineOn = true
+function demoLife(act?: Extract<PhoneToPc, { kind: 'life-action' }>): LifeState {
+  if (act?.action === 'routine-toggle') demoRoutineOn = act.on
+  const now = Date.now()
+  const iso = (ago: number) => new Date(now - ago).toISOString()
+  return {
+    routines: [
+      {
+        id: 'demo-r1',
+        title: tReview.demoRoutine,
+        prompt: tReview.demoRoutine,
+        schedule: { kind: 'daily', time: '08:00' },
+        enabled: demoRoutineOn,
+        createdAt: iso(7 * 86_400_000),
+        target: 'feed',
+      },
+    ],
+    library: [
+      {
+        id: 'demo-l1',
+        kind: 'note',
+        title: tReview.demoNote,
+        body: tReview.demoNoteBody,
+        savedAt: iso(3_600_000),
+      },
+    ],
+    libraryCount: { made: 1, files: 0 },
+    memory: [],
+    feed: [
+      {
+        id: 'demo-f1',
+        kind: 'suggest',
+        title: tReview.demoFeedParcel,
+        body: tReview.demoFeedParcelBody,
+        at: iso(600_000),
+      },
+      { id: 'demo-f2', kind: 'done', title: tReview.demoFeedDone, at: iso(86_400_000) },
+    ],
+    feedDays: [...new Array<number>(58).fill(0), 1, 0],
+  }
+}
+
 /** The pretend PC: answers a few kinds of message the way a real PC would */
 function reply(body: PhoneToPc) {
   const later = (f: () => void, ms = 900) => setTimeout(() => void Promise.resolve(f()).then(render), ms)
@@ -359,6 +403,13 @@ function reply(body: PhoneToPc) {
         await handle({ kind: 'stream', threadId: 'demo', event: { type: 'end' } } as PcToPhone)
         await handle(conv())
       }, 600)
+      return
+    case 'life':
+    case 'life-action':
+      later(
+        () => handle({ kind: 'life', state: demoLife(body.kind === 'life-action' ? body : undefined) }),
+        300,
+      )
       return
     case 'profile-get':
       later(() => handle({ kind: 'profile', have: {}, missing: [], payChoices: {} }), 300)

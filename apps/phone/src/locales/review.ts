@@ -29,6 +29,12 @@ const catalog = messages({
     demoGeneric:
       '체험에서는 정해진 답만 해요. PC에 두리를 설치하고 연결하면 예약·장보기·택배·서류 같은 일을 진짜로 맡길 수 있어요.',
     demoApproved: '체험이라 실제로 결제하지는 않았어요. 진짜 PC에서는 승인하신 그 버튼 하나만 두리가 눌러요.',
+    demoFeedParcel: '오늘 택배가 도착해요',
+    demoFeedParcelBody: 'parcel.example에서 본 주문이 오늘 오후에 도착한대요.',
+    demoFeedDone: '사과 1박스 주문 확인',
+    demoRoutine: '매일 아침 8시에 날씨 알려 줘',
+    demoNote: '이번 달 장보기 목록',
+    demoNoteBody: '사과, 우유, 달걀, 휴지',
     consentTitle: '두리가 일하는 방식',
     consentBody1: '부탁하신 말은 이 폰에서 내 PC로 암호화되어 가요. 중계 서버도 내용을 볼 수 없어요.',
     consentBody2:
@@ -48,6 +54,12 @@ const catalog = messages({
   en: {
     tryDemo: 'Look around without a PC',
     demoPc: 'Demo PC',
+    demoFeedParcel: 'Your parcel arrives today',
+    demoFeedParcelBody: 'The order seen on parcel.example arrives this afternoon.',
+    demoFeedDone: 'Checked the apple box order',
+    demoRoutine: 'Tell me the weather every morning at 8',
+    demoNote: 'Groceries this month',
+    demoNoteBody: 'Apples, milk, eggs, tissues',
     demoBar: 'Demo · a pretend PC answers',
     demoExit: 'Leave',
     demoHello:

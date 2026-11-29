@@ -4,6 +4,7 @@ import type { TaskView } from '@dool2/protocol'
 import { doori, h, icon } from '../dom.js'
 import { matchTextBox, recentTalk, ghostRest as suggestRest } from '../ghost.js'
 import { lang } from '../lang.js'
+import { feedView, goalsView, libraryView } from '../life-views.js'
 import { mainWork } from '../locales/main-a-work.js'
 import { mdSide } from '../locales/main-d-side.js'
 import { acceptGhost, playFlip, playSeg, springTo } from '../motion.js'
@@ -16,6 +17,8 @@ import { dayAtTop, syncChat } from './chat.js'
 import { connectView } from './connect-page.js'
 import { app, mark, type Overlay, type Screen, send, st, type Tab, tShell } from './core.js'
 import { pendingApprovals, pendingLogins } from './decide.js'
+import { ideasView } from './ideas.js'
+import { lifeCtx } from './lists.js'
 import { renderOverlay } from './overlays.js'
 import { introView, pairingView, unsupportedView } from './pairing.js'
 import { pullToRefresh } from './resync.js'
@@ -324,7 +327,7 @@ export function autosize(t: HTMLTextAreaElement) {
   if (h0 && Math.abs(h1 - h0) > 1) springTo(t, [{ height: `${h0}px` }, { height: `${h1}px` }], 'field')
 }
 
-const TAB_ORDER: Tab[] = ['chat', 'connect', 'settings']
+const TAB_ORDER: Tab[] = ['chat', 'feed', 'ideas', 'goals', 'library', 'connect', 'settings']
 
 export function setTab(tab: Tab) {
   const from = TAB_ORDER.indexOf(st.tab)
@@ -565,7 +568,19 @@ function renderPage() {
       })
     return
   }
-  const view = st.tab === 'connect' ? connectView() : settingsView()
+  const ctx = lifeCtx()
+  const view =
+    st.tab === 'feed'
+      ? feedView(ctx)
+      : st.tab === 'ideas'
+        ? ideasView()
+        : st.tab === 'goals'
+          ? goalsView(ctx)
+          : st.tab === 'library'
+            ? libraryView(ctx)
+            : st.tab === 'connect'
+              ? connectView()
+              : settingsView()
   // Do not touch it if the shape is unchanged. Re-inserting the whole tab on every news item from the PC
   // makes the picture flicker and drops the cursor and keyboard of text typed in the search box
   const drawn = `${st.tab}\n${view.outerHTML}`

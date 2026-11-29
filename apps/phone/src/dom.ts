@@ -1,6 +1,8 @@
 // Drawing helpers: building elements, line icons, Dool2 replies (paragraphs, lists, bold)
 import { type DooriLook, drawDoori } from '@dool2/protocol/doori-look'
 import { type Inline, richBlocks } from '@dool2/protocol/rich'
+import { lang } from './lang.js'
+import { domText } from './locales/dom.js'
 import { rememberSeg } from './motion.js'
 
 type Child = Node | string | false | undefined | null
@@ -182,14 +184,36 @@ export function liveDoori(slot: string, mood: string, size: number): HTMLElement
   return el
 }
 
+/** When a PC file link in a reply is tapped (set by lists.ts: fetch from the PC and save on the phone) */
+let fileOpener: (path: string, name: string) => void = () => {}
+export function setFileOpener(fn: (path: string, name: string) => void) {
+  fileOpener = fn
+}
+
 /** Dool2 reply: draws only paragraphs, lists and **bold** (never parsed as HTML) */
 export function rich(text: string): DocumentFragment {
   const f = document.createDocumentFragment()
   const spans = (parent: HTMLElement, parts: Inline[]) => {
     for (const part of parts) {
-      // A file on the PC shows as its name: the v2 PC does not send files to the phone
-      if (part.file) parent.append(h('span', { class: 'rich-file', text: part.text }))
-      else if (part.href) {
+      const file = part.file
+      if (file) {
+        // A file in Dool2's folder on the PC: tapping fetches it from the PC and saves it on the phone (ADR 0081)
+        parent.append(
+          h(
+            'button',
+            {
+              class: 'rich-file',
+              label: domText(lang).saveToPhone(part.text),
+              onclick: (e) => {
+                e.stopPropagation()
+                fileOpener(file, part.text)
+              },
+            },
+            icon('download'),
+            h('span', { text: part.text }),
+          ),
+        )
+      } else if (part.href) {
         const a = h('a', { class: part.src ? 'rich-src' : 'rich-link', text: part.text }) as HTMLAnchorElement
         a.href = part.href
         a.target = '_blank'
@@ -259,6 +283,13 @@ export function rich(text: string): DocumentFragment {
 }
 
 /** Today: the time ("10:03 AM"); otherwise the short date ("11/14") */
+export function shortTime(iso: string) {
+  const d = new Date(iso)
+  return new Date().toDateString() === d.toDateString()
+    ? d.toLocaleTimeString(lang, { hour: 'numeric', minute: '2-digit' })
+    : d.toLocaleDateString(lang, { month: 'numeric', day: 'numeric' })
+}
+
 /** Segmented (.seg) button: the chosen one has aria-pressed */
 export function segBtn(on: boolean, props: { text: string; onclick: () => void }) {
   const b: HTMLButtonElement = h('button', {

@@ -14,6 +14,7 @@ import { gotAsks } from './ask-cards.js'
 import { hello, mark, send, st } from './core.js'
 import { syncApproveKeys } from './decide.js'
 import { deviceVars } from './device-change.js'
+import { activityPager, feedPager, fileChunkWaits, fullItems, libPagers, takeLife } from './lists.js'
 import { openPending, syncAppPush } from './push.js'
 import { resyncVars } from './resync.js'
 import { openOverlay, remoteUi, render, renderSoon, shellVars, toast } from './shell.js'
@@ -88,6 +89,7 @@ export function connect() {
         hello()
         void send({ kind: 'conversation' })
         void send({ kind: 'connections' })
+        void send({ kind: 'life' })
       }
       render()
     },
@@ -124,6 +126,7 @@ export async function handle(msg: PcToPhone) {
       // Fetch the same things as on reconnect (so the chat and the connections do not look empty)
       void send({ kind: 'conversation' })
       void send({ kind: 'connections' })
+      void send({ kind: 'life' })
       break
     case 'pair-rejected':
       if (st.screen.name === 'pairing') st.screen = { ...st.screen, rejected: true }
@@ -371,6 +374,20 @@ export async function handle(msg: PcToPhone) {
       if (remoteUi?.tabId === msg.tabId) remoteUi.setForm(msg.form, msg.error)
       return
     }
+    case 'life':
+      takeLife(msg.state)
+      break
+    case 'life-page':
+      // Next page of the requested list (without before, the first page again)
+      if (msg.list === 'library') libPagers[msg.tab === 'files' ? 'files' : 'made'].take(msg.before, msg)
+      else (msg.kinds?.length ? activityPager : feedPager).take(msg.before, msg)
+      break
+    case 'life-item':
+      if (msg.item) fullItems.set(msg.id, msg.item)
+      break
+    case 'file-chunk':
+      fileChunkWaits.get(`${msg.id}:${msg.offset}`)?.(msg)
+      break
     case 'connections': {
       st.services = msg.services
       // If the PC confirms the login while logging in on the remote screen, go back to that service

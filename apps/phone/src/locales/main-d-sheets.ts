@@ -11,6 +11,8 @@ const catalog = messages({
     // message sheet
     copy: '복사',
     copied: '복사했어요',
+    saveToLibrary: '보관함에 남기기',
+    savedToLibrary: '보관함에 남겼어요',
     copyFailed: '복사하지 못했어요',
     close: '닫기',
     // Dool2 panel
@@ -53,6 +55,8 @@ const catalog = messages({
     register: 'Add',
     copy: 'Copy',
     copied: 'Copied',
+    saveToLibrary: 'Save to library',
+    savedToLibrary: 'Saved to library',
     copyFailed: 'Couldn’t copy',
     close: 'Close',
     viewScreen: 'View Dool2’s screen',
