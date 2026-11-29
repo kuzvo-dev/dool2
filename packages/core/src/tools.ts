@@ -117,9 +117,29 @@ export const TOOL_INPUT_SCHEMAS: Record<ToolName, ToolInputSchema> = {
   task: {
     type: 'object',
     properties: {
-      title: { type: 'string', description: 'A short title for the background task or subagent.' },
+      op: {
+        type: 'string',
+        enum: ['start', 'cancel'],
+        description: 'start (default) or cancel a background task.',
+      },
+      kind: {
+        type: 'string',
+        enum: ['explore', 'work'],
+        description:
+          'explore: read-only look-up in its own tab on the small model (compare sites in parallel). work: a fork of this conversation that can act, in its own tab.',
+      },
+      goal: {
+        type: 'string',
+        description: 'What the sub-agent should find or do, with the details it needs.',
+      },
+      site: { type: 'string', description: 'The site it works on (one sub-agent per site at a time).' },
+      background: {
+        type: 'boolean',
+        description: 'Long work: run as its own task session; the result arrives later as a report.',
+      },
+      id: { type: 'string', description: 'cancel: the background task id.' },
     },
-    required: ['title'],
+    required: ['goal'],
     additionalProperties: false,
   },
   memory: {
@@ -183,7 +203,11 @@ export const TOOLS: ToolSpec[] = [
       'Ask the person a question: { question, reason }. For what only they can give — reason "needs_person" (a choice that is theirs, a fact no account, mail, memory or file holds), "approval" (money, contact, deletion), "identity" or "captcha". Look in memory, the vault, connected services and pages first.',
   },
   { name: 'approve', description: 'Request a phone signature for a pay/contact/delete action.' },
-  { name: 'task', description: 'Start or hand off a background task, or spawn a subagent.' },
+  {
+    name: 'task',
+    description:
+      'Hand part of the work to a sub-agent with its own tab and get back a summary: explore to look things up read-only (several at once, e.g. one per site to compare prices), work to do a side job, background for long work that should not hold up the conversation. A sub-agent cannot ask the person; its approvals and questions come back here.',
+  },
   {
     name: 'memory',
     description:

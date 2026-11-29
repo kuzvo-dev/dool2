@@ -45,8 +45,9 @@ export function profileFor(brain: BrainId | string, model?: string): ModelProfil
  * - chat / work: the person's conversation and the work itself — the model the person chose.
  * - judge (finish check, task contract), summarize (compaction), review (auto-approve review): short text in, short
  *   text or JSON out — the small model.
+ * - explore: a read-only explore sub-agent (ADR 0062) — the small model.
  */
-export type ModelRole = 'chat' | 'work' | 'judge' | 'summarize' | 'review'
+export type ModelRole = 'chat' | 'work' | 'judge' | 'summarize' | 'review' | 'explore'
 
 export const SIDE_ROLES: readonly ModelRole[] = ['judge', 'summarize', 'review']
 
@@ -56,6 +57,6 @@ export function modelForRole(
   chosen: string | undefined,
   role: ModelRole,
 ): string | undefined {
-  if (!SIDE_ROLES.includes(role)) return chosen
+  if (!SIDE_ROLES.includes(role) && role !== 'explore') return chosen
   return profileFor(brain, chosen).smallModel ?? chosen
 }
