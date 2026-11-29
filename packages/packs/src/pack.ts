@@ -80,6 +80,26 @@ export interface BuildPackOptions {
 export interface VerifyPackOptions {
   /** Current app version; when set, `minApp`/`maxApp` gating is enforced. */
   appVersion?: string
+  /**
+   * The pack number already installed on this PC. When set, an older pack (a lower number) is refused, so a replayed
+   * old pack signed with the same key cannot roll the skill library back. The same number is allowed (a reinstall).
+   */
+  installedPack?: number
+}
+
+/**
+ * Whether a manifest path is safe to write under the install root: a relative forward-slash path with no `..`, `.`
+ * or empty segment, no leading slash or drive letter, no backslash and no control character. The signature already
+ * covers the manifest, but a pack is still checked as if its signer could be wrong: a path that could escape the
+ * install root is refused before anything is written.
+ */
+export function isSafePackPath(path: unknown): path is string {
+  if (typeof path !== 'string' || path.length === 0 || path.length > 300) return false
+  if (path.includes('\\')) return false
+  // biome-ignore lint/suspicious/noControlCharactersInRegex: rejecting control characters is the point
+  if (/[\u0000-\u001f\u007f]/.test(path)) return false
+  if (path.startsWith('/') || /^[A-Za-z]:/.test(path)) return false
+  return path.split('/').every((seg) => seg.length > 0 && seg !== '..' && seg !== '.')
 }
 
 /** The files to pack, as path → bytes. Used by {@link buildPackFromFiles}. */
@@ -154,7 +174,9 @@ export function buildPackFromFiles(
  *
  * Checks, in order: shape, algorithm, the signature over the canonical
  * manifest, then for every manifest file that its blob exists, decodes, and its
- * size and sha256 match. Extra blobs not in the manifest are rejected. When
+ * size and sha256 match. Extra blobs not in the manifest are rejected, and so is
+ * any manifest path that could escape the install root ({@link isSafePackPath}).
+ * When `installedPack` is given, an older pack is refused (no downgrade). When
  * `appVersion` is given, the pack must sit within `[minApp, maxApp]`.
  *
  * Returns `{ ok: true, manifest }` or `{ ok: false, why }`. It never throws for
@@ -175,6 +197,9 @@ export function verifyPack(
     return { ok: false, why: `unsupported manifest format: ${String(manifest.format)}` }
   }
   if (!Array.isArray(manifest.files)) return { ok: false, why: 'manifest.files is not an array' }
+  if (typeof manifest.pack !== 'number' || !Number.isFinite(manifest.pack)) {
+    return { ok: false, why: 'manifest.pack is not a number' }
+  }
 
   let sigOk = false
   try {
@@ -188,6 +213,18 @@ export function verifyPack(
     return { ok: false, why: `signature check errored: ${(err as Error).message}` }
   }
   if (!sigOk) return { ok: false, why: 'manifest signature does not verify' }
+
+  for (const entry of manifest.files) {
+    if (!entry || !isSafePackPath(entry.path)) {
+      return { ok: false, why: `unsafe path in manifest: ${JSON.stringify(entry?.path)}` }
+    }
+  }
+  if (options.installedPack !== undefined && manifest.pack < options.installedPack) {
+    return {
+      ok: false,
+      why: `pack ${manifest.pack} is older than the installed pack ${options.installedPack} (downgrade refused)`,
+    }
+  }
 
   const manifestPaths = new Set(manifest.files.map((f) => f.path))
   for (const path of Object.keys(blobs)) {
