@@ -95,6 +95,11 @@ jobs:
         if: ${{ !cancelled() }}
         timeout-minutes: 4
         run: xvfb-run -a pnpm --filter @dool2/page-bridge exec vitest run
+      # Speed harness, real-Chromium part (eval/speed): snapshot and click->snapshot p50, a few seconds
+      - name: Speed (snapshot and click p50)
+        if: ${{ !cancelled() }}
+        timeout-minutes: 2
+        run: xvfb-run -a node eval/speed/run.mjs --browser-only --report "$GITHUB_STEP_SUMMARY"
 
   dco:
     name: DCO sign-off check

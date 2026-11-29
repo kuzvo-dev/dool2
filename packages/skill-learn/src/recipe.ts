@@ -130,7 +130,8 @@ export function captureRecipe(turn: RecipeTurn, previous?: RecipeMeta): Captured
   const kept = okRuns.filter((r, i) => i === okRuns.length - 1 || !isLookAround(r))
   const host = hostOf(kept, turn.url)
   if (!host) return undefined
-  const base = baseDomain(host)
+  // An address or a one-label host (127.0.0.1, localhost) is its own site; baseDomain would cut it apart.
+  const base = /^[\d.]+$|^\[|^[^.]+$/.test(host) ? host : baseDomain(host)
 
   // Parameters: literals in the code that came from the person's words.
   const uiNames = new Set(kept.flatMap((r) => Object.values(r.refs).flatMap((t) => (t.name ? [t.name] : []))))
