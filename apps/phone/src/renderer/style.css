@@ -214,3 +214,62 @@
   color: var(--danger);
   font: var(--text-caption);
 }
+
+/* ── A tab handed to the person (ADR 0056): card + live remote view ── */
+.handoff-card {
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-3);
+}
+.handoff-char {
+  width: 22px;
+  height: 22px;
+}
+.handoff-reason {
+  margin: 0;
+  font: 450 15px / 22px var(--font-sans);
+  color: var(--ink);
+}
+.handoff-title {
+  align-self: center;
+  text-align: center;
+}
+.handoff-stage {
+  flex: 1;
+  min-height: 0;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  margin: 0 var(--space-4);
+  border-radius: var(--radius-lg);
+  background: var(--surface-sunken);
+  overflow: hidden;
+}
+.handoff-shot {
+  max-width: 100%;
+  max-height: 100%;
+  object-fit: contain;
+  touch-action: manipulation;
+}
+.handoff-tools {
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-3);
+  padding: var(--space-3) var(--space-4) var(--space-6);
+}
+.handoff-type {
+  display: flex;
+  gap: var(--space-2);
+}
+.handoff-input {
+  flex: 1;
+}
+.handoff-keys {
+  display: flex;
+  flex-wrap: wrap;
+  gap: var(--space-2);
+}
+.handoff-done,
+.handoff-open {
+  width: 100%;
+}

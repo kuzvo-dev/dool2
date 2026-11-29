@@ -19,15 +19,24 @@ export const RELAY_RPC_KIND = 'pair-rpc'
 export const PAIRING_OFFER_VERSION = 1
 
 /**
- * What a scoped phone token is allowed to do. The daemon mints a token with exactly `['pending', 'approve']` at
+ * What a scoped phone token is allowed to do. The daemon mints a token with exactly {@link PHONE_SCOPE} at
  * pairing, so a paired phone can read cards and sign them but can NEVER drive a turn, change the autonomy level or the
  * spending cap, or do anything else the loopback admin token can. `admin` exists only so that boundary is testable:
  * no token minted over the relay ever carries it.
  */
-export type Capability = 'pending' | 'approve' | 'admin'
+export type Capability = 'pending' | 'approve' | 'handoff' | 'admin'
 
-/** The capability set every scoped phone token gets at pairing (read cards + sign them; nothing admin). */
-export const PHONE_SCOPE: readonly Capability[] = ['pending', 'approve']
+/**
+ * The capability set every scoped phone token gets at pairing: read cards + sign them, and see and drive a tab Dool2
+ * handed to the person (ADR 0056). Nothing admin.
+ */
+export const PHONE_SCOPE: readonly Capability[] = ['pending', 'approve', 'handoff']
+
+/**
+ * The envelope kind that carries live hand-off frames to the phone. The relay never queues it (a frame only matters to
+ * someone watching now), unlike {@link RELAY_RPC_KIND}.
+ */
+export const HANDOFF_FRAME_KIND = 'screen'
 
 /**
  * The pairing offer the desktop puts in the QR (and shows the 6-digit code beside, as a fallback). It is NOT secret
@@ -132,7 +141,72 @@ export interface AdminReq {
   op: string
 }
 
-export type PairRpcRequest = PairReq | PendingReq | ApproveReq | AdminReq
+/** The tabs Dool2 handed to the person now (ADR 0056). Needs the `handoff` capability. */
+export interface HandoffsReq {
+  rid: string
+  t: 'handoffs'
+  token: string
+}
+
+/** Start (on) or stop (off) live frames of a handed-over tab to this phone. Needs the `handoff` capability. */
+export interface HandoffWatchReq {
+  rid: string
+  t: 'handoff-watch'
+  token: string
+  tabId: number
+  on: boolean
+}
+
+/**
+ * The person's input on a handed-over tab: a tap (ratios 0-1 of the frame), text, a named key or a scroll (dy +-1 is
+ * one screen). Needs the `handoff` capability; refused for a tab that is not handed over now.
+ */
+export interface HandoffInputReq {
+  rid: string
+  t: 'handoff-input'
+  token: string
+  tabId: number
+  input:
+    | { action: 'tap'; x: number; y: number }
+    | { action: 'text'; text: string }
+    | { action: 'key'; key: string }
+    | { action: 'scroll'; dy: number }
+}
+
+/** The person finished: give the tab back to Dool2 so the turn continues. Needs the `handoff` capability. */
+export interface HandoffDoneReq {
+  rid: string
+  t: 'handoff-done'
+  token: string
+  tabId: number
+}
+
+export type PairRpcRequest =
+  | PairReq
+  | PendingReq
+  | ApproveReq
+  | AdminReq
+  | HandoffsReq
+  | HandoffWatchReq
+  | HandoffInputReq
+  | HandoffDoneReq
+
+/** One tab handed to the person, as it crosses the relay. `reason` is Dool2's own words for the step. */
+export interface PairRpcHandoff {
+  id: string
+  tabId: number
+  reason: string
+  why: 'captcha' | 'identity'
+  owner: 'handedToPerson' | 'person'
+}
+
+/**
+ * A live frame of a watched tab, pushed by the daemon in a {@link HANDOFF_FRAME_KIND} envelope (no rid: not a reply).
+ * `data` is base64 JPEG; `end` means the hand-off is over (Done, or the task stopped) and the view should close.
+ */
+export type HandoffFrameMsg =
+  | { t: 'handoff-frame'; tabId: number; data: string; at: number }
+  | { t: 'handoff-frame'; tabId: number; end: true }
 
 // ── RPC messages (daemon → phone) ────────────────────────────────────────────
 
@@ -151,4 +225,7 @@ export type PairRpcResponse =
   | { rid: string; t: 'pending'; ok: false; reason: string }
   | { rid: string; t: 'approve'; ok: boolean; reason?: string }
   | { rid: string; t: 'admin'; ok: false; reason: string }
+  | { rid: string; t: 'handoffs'; ok: true; handoffs: PairRpcHandoff[] }
+  | { rid: string; t: 'handoffs'; ok: false; reason: string }
+  | { rid: string; t: 'handoff-watch' | 'handoff-input' | 'handoff-done'; ok: boolean; reason?: string }
   | { rid: string; t: 'error'; reason: string }

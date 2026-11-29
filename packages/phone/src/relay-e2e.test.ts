@@ -2,7 +2,7 @@
 // the short pairing code, pairs (PUBLIC key only), is handed a SCOPED token, signs a `pay` approval over the relay,
 // and the daemon verifies + resumes. The relay moves ciphertext only. This is the relay twin of http-e2e.test.ts.
 
-import { Agentd, type RelayBridge, startRelayBridge } from '@dool2/agentd'
+import { Agentd, HandoffController, type RelayBridge, startRelayBridge } from '@dool2/agentd'
 import type { Brain } from '@dool2/brains'
 import { type Relay, startRelay } from '@dool2/relay'
 import { type HostBridges, makeFakeBridges, type PageSnapshot } from '@dool2/sandbox'
@@ -126,7 +126,7 @@ describe('phone <-> daemon over the relay', () => {
     expect(frames).not.toContain('PUBLIC KEY')
     expect(frames).not.toContain('PRIVATE')
     // A scoped token was issued, scoped to pending+approve (never admin).
-    expect(phone.scope).toEqual(['pending', 'approve'])
+    expect(phone.scope).toEqual(['pending', 'approve', 'handoff'])
     expect(phone.token).toBeTruthy()
   })
 
@@ -228,5 +228,73 @@ describe('phone <-> daemon over the relay', () => {
     expect(resumed.approvalsNeeded).toHaveLength(0)
     expect(harness.bridges.calls).toContain('page.click:e2')
     expect(resumed.gateDecisions.find((g) => g.tier === 'pay')?.decision).toBe('run')
+  })
+})
+
+describe('a handed-over tab over the relay (ADR 0056)', () => {
+  it('a paired phone lists the hand-off, gets pushed frames, sends input to that tab, and Done ends it', async () => {
+    const calls: { cmd: string; args?: Record<string, unknown> }[] = []
+    const subs = new Set<(f: { data: string; mime: string }) => void>()
+    const handoff = new HandoffController({
+      caller: {
+        async call(cmd, args) {
+          calls.push({ cmd, ...(args ? { args } : {}) })
+          return {}
+        },
+        onScreencastFrame(_tabId, cb) {
+          subs.add(cb)
+          return () => subs.delete(cb)
+        },
+      },
+      minFrameMs: 0,
+    })
+    const agentd = new Agentd({ brain: clickBrain('e2'), bridges: payBridges(), handoff })
+    const relay = await startRelay()
+    const bridge = await startRelayBridge({
+      agentd,
+      relayUrl: relay.url,
+      pairingCode: CODE,
+      WebSocketImpl: WSImpl,
+    })
+    harness = { agentd, bridges: payBridges(), relay, bridge, code: CODE }
+    const phone = makePhone(harness)
+    await pairDevice(phone, new InMemoryKeyStore(), { deviceId: phone.deviceId })
+
+    expect(await phone.handoffs()).toEqual([])
+    await expect(phone.watchHandoff(7, () => {})).rejects.toThrow(/not-handed-over/)
+    expect(await phone.handoffInput(7, { action: 'tap', x: 0.5, y: 0.5 })).toEqual({
+      ok: false,
+      reason: 'not-handed-over',
+    })
+
+    const ended = handoff.begin({ tabId: 7, reason: 'Solve the robot check', why: 'captcha' })
+    expect(await phone.handoffs()).toMatchObject([
+      { tabId: 7, reason: 'Solve the robot check', why: 'captcha' },
+    ])
+
+    const frames: string[] = []
+    let gotEnd = false
+    const firstFrame = new Promise<void>((resolve) => {
+      void phone.watchHandoff(7, (f) => {
+        if ('end' in f) gotEnd = true
+        else {
+          frames.push(f.data)
+          resolve()
+        }
+      })
+    })
+    await new Promise((r) => setTimeout(r, 100))
+    for (const cb of subs) cb({ data: 'JPEG1', mime: 'image/jpeg' })
+    await firstFrame
+    expect(frames).toEqual(['JPEG1'])
+    expect(handoff.owner(7)).toBe('person')
+
+    expect(await phone.handoffInput(7, { action: 'text', text: 'abc' })).toEqual({ ok: true })
+    expect(calls.find((c) => c.cmd === 'remote')?.args).toEqual({ tabId: 7, action: 'text', text: 'abc' })
+
+    expect(await phone.handoffDone(7)).toEqual({ ok: true })
+    await expect(ended).resolves.toEqual({ outcome: 'done', by: 'phone' })
+    await new Promise((r) => setTimeout(r, 100))
+    expect(gotEnd).toBe(true)
   })
 })

@@ -4,6 +4,9 @@
 //   - Pair screen  (?screen=pair): enter the PC address + connect code, pairDevice over DaemonHttpClient (POST /pair,
 //                                  PUBLIC key only). On success it shows "connected".
 //   - Home         : the Dool2 character + a status line (a "waiting for approval" dot when a card is pending, idle else).
+//   - Hand-off     : a tab Dool2 handed to the person (a CAPTCHA or an identity check, ADR 0056) shows as a "do this
+//                    yourself" card; "Open the screen" shows that PC tab live, taps/typing/keys/scrolls go into it,
+//                    and "Done" gives it back so Dool2 carries on. ?screen=handoff shows a demo still (smoke).
 //   - Approval sheet: the pending card as a bottom sheet (matches docs/design/screens/m-approve-light.png) — the
 //                     amount headline, the detail rows, a black Face-ID primary that SIGNS the card's hash with the
 //                     device key and POSTs /approve, a decline that dismisses without signing, and a do-it-myself
@@ -20,7 +23,7 @@ import { cardView } from '../lib/card.js'
 import { PhoneController, type PhoneState } from '../lib/controller.js'
 import { LazyKeyStore } from '../lib/webcrypto.js'
 import { type Text, text } from './locales/app.js'
-import { demoCard } from './locales/demo.js'
+import { demoCard, demoHandoff } from './locales/demo.js'
 
 const SVGNS = 'http://www.w3.org/2000/svg'
 const app = document.getElementById('app') as HTMLDivElement
@@ -57,6 +60,9 @@ const ICON = {
   faceId:
     'M7 3H5a2 2 0 0 0-2 2v2M17 3h2a2 2 0 0 1 2 2v2M7 21H5a2 2 0 0 1-2-2v-2M17 21h2a2 2 0 0 0 2-2v-2M9 9v1M15 9v1M12 9v4h-1M9.5 16a3.5 3.5 0 0 0 5 0',
   shield: 'M12 3l7 3v6c0 4.5-3 7.5-7 9-4-1.5-7-4.5-7-9V6z',
+  back: 'M15 5l-7 7 7 7',
+  up: 'M6 15l6-6 6 6',
+  down: 'M6 9l6 6 6-6',
 } as const
 
 /** The pre-rendered Dool2 character (webp) for a mood. `asking` carries the butter "?" badge, matching the design. */
@@ -95,13 +101,23 @@ async function boot(): Promise<void> {
   if (offer) {
     renderConnecting()
     const ok = await controller.connectRelay(offer)
-    if (ok) await controller.refresh()
-    else renderRelayError()
+    if (ok) {
+      await controller.refresh()
+      // A tab handed over while the phone is open shows up within a couple of seconds.
+      await controller.refreshHandoffs()
+      setInterval(() => void controller.refreshHandoffs(), 2_000)
+    } else renderRelayError()
     signalReady('relay')
     return
   }
   if (startScreen === 'pair') {
     renderPair()
+    return
+  }
+  if (startScreen === 'handoff') {
+    const demo = demoHandoff(lang)
+    controller.showDemoHandoff(demo.handoff, demo.frame)
+    signalReady('handoff')
     return
   }
   // Default: offline demo — seed a generic pending card so the approval screen renders with no daemon.
@@ -123,8 +139,94 @@ function render(state: PhoneState): void {
     renderPair()
     return
   }
+  if (state.viewing) {
+    app.replaceChildren(...remoteView(state.viewing))
+    return
+  }
   app.replaceChildren(header(state), homeMain(state))
   if (state.card) app.append(scrim(), sheet(state, state.card))
+}
+
+/** The "do this yourself" card for a tab Dool2 handed over: Dool2's words for the step and "Open the screen". */
+function handoffCard(handoff: NonNullable<PhoneState['handoff']>): HTMLElement {
+  const open = el('button', 'btn lg handoff-open')
+  open.type = 'button'
+  open.textContent = t.handoffOpen
+  open.addEventListener('click', () => void controller.openHandoff(handoff.tabId))
+  return el(
+    'div',
+    'card handoff-card',
+    el('div', 'card-label', dooriImg('asking', 'handoff-char', t.name), t.handoffLabel),
+    el('p', 'handoff-reason', handoff.reason),
+    open,
+  )
+}
+
+/** The live remote view of a handed-over tab: the picture (tap to press), typing, keys, scroll and Done. */
+function remoteView(v: NonNullable<PhoneState['viewing']>): HTMLElement[] {
+  const back = iconButton(ICON.back, t.handoffBack)
+  back.addEventListener('click', () => void controller.closeHandoff())
+  const head = el('header', 'ph-head', back, el('div', 'ph-name handoff-title', t.handoffTitle), el('div'))
+
+  const stage = el('div', 'handoff-stage')
+  if (v.frame) {
+    const img = el('img', 'handoff-shot')
+    img.src = v.frame
+    img.alt = t.handoffTitle
+    img.addEventListener('click', (e) => {
+      const r = img.getBoundingClientRect()
+      if (r.width && r.height)
+        void controller.tap((e.clientX - r.left) / r.width, (e.clientY - r.top) / r.height)
+    })
+    stage.append(img)
+  } else stage.append(el('p', 'meta handoff-wait', t.handoffWaiting))
+
+  const reason = el('p', 'handoff-reason', v.ended ? t.handoffEnded : v.reason || t.handoffHint)
+
+  const input = el('input', 'field handoff-input')
+  input.placeholder = t.handoffTypePlaceholder
+  input.autocomplete = 'off'
+  const send = el('button', 'btn-ghost handoff-send')
+  send.type = 'button'
+  send.textContent = t.handoffSend
+  const sendText = (): void => {
+    const value = input.value
+    input.value = ''
+    void controller.typeText(value)
+  }
+  send.addEventListener('click', sendText)
+  input.addEventListener('keydown', (e) => {
+    if (e.key === 'Enter') sendText()
+  })
+
+  const key = (label: string, run: () => void): HTMLButtonElement => {
+    const b = el('button', 'chip handoff-key')
+    b.type = 'button'
+    b.textContent = label
+    b.addEventListener('click', run)
+    return b
+  }
+  const keys = el(
+    'div',
+    'handoff-keys',
+    key(t.handoffEnter, () => void controller.key('Enter')),
+    key(t.handoffErase, () => void controller.key('Backspace')),
+    key(t.handoffUp, () => void controller.scroll(-1)),
+    key(t.handoffDown, () => void controller.scroll(1)),
+  )
+
+  const done = el('button', 'btn lg handoff-done')
+  done.type = 'button'
+  done.textContent = v.ended ? t.close : t.handoffDone
+  done.addEventListener('click', () => void controller.finishHandoff())
+
+  const tools = el('div', 'handoff-tools', reason, el('div', 'handoff-type', input, send), keys, done)
+  if (v.ended) {
+    input.disabled = true
+    send.disabled = true
+    for (const b of keys.querySelectorAll('button')) b.disabled = true
+  }
+  return [head, stage, tools]
 }
 
 function header(state: PhoneState): HTMLElement {
@@ -147,6 +249,10 @@ function header(state: PhoneState): HTMLElement {
 function homeMain(state: PhoneState): HTMLElement {
   const main = el('main', 'ph-main')
   main.setAttribute('aria-hidden', state.card ? 'true' : 'false')
+  if (state.handoff && !state.card) {
+    main.append(handoffCard(state.handoff))
+    return main
+  }
   if (state.card) {
     // A faint hint of the conversation behind the sheet, like the design.
     main.append(el('div', 'ph-me', t.threadMe), el('p', 'ph-say', t.threadSay))

@@ -9,12 +9,16 @@
 //   reject()   → dismiss the card WITHOUT signing (nothing is sent; the action does not run).
 //   handOff()  → the user will do this one themselves on the PC; dismiss without signing.
 //
+// A tab Dool2 handed to the person (ADR 0056) — a CAPTCHA or an identity check — shows as a "do this yourself" card;
+// openHandoff() streams that tab's live frames over the relay, tap/type/key/scroll go into that tab only, and
+// finishHandoff() ("Done") gives it back so Dool2's turn continues.
+//
 // A secret never reaches here: the card carries only public facts and masked display text. The controller holds a
 // DaemonHttpClient and a KeyStore; in demo/offline mode there is no client, and a seeded card drives the same screens.
 
 import type { ApprovalNeeded, KeyStore, RespondResult } from '@dool2/phone'
 import { DaemonHttpClient, pairDevice, RelayPhoneClient } from '@dool2/phone'
-import type { PairingOffer } from '@dool2/protocol/pair-rpc'
+import type { HandoffInputReq, PairingOffer, PairRpcHandoff } from '@dool2/protocol/pair-rpc'
 import type { PendingCard } from './card.js'
 import { signPending } from './card.js'
 
@@ -27,6 +31,25 @@ interface PhoneTransport {
 /** What the user just did with a card, so the sheet can reflect "Approved" / "Declined" before it closes. */
 export type Outcome = 'approved' | 'rejected' | 'handed-off'
 
+/** The remote view of one handed-over tab. `frame` is a data: URL of the latest frame; `ended` once it is over. */
+export interface HandoffViewState {
+  tabId: number
+  reason: string
+  frame?: string
+  ended?: boolean
+}
+
+/** The relay calls the hand-off screens need (RelayPhoneClient satisfies it; tests pass a fake). */
+export interface HandoffTransport {
+  handoffs(): Promise<PairRpcHandoff[]>
+  watchHandoff(
+    tabId: number,
+    onFrame: (f: { tabId: number; data?: string; end?: true }) => void,
+  ): Promise<() => Promise<void>>
+  handoffInput(tabId: number, input: HandoffInputReq['input']): Promise<RespondResult>
+  handoffDone(tabId: number): Promise<RespondResult>
+}
+
 export interface PhoneState {
   /** demo = seeded card, no daemon; live = paired to a daemon over HTTP. */
   mode: 'demo' | 'live'
@@ -37,6 +60,10 @@ export interface PhoneState {
   card?: PendingCard
   outcome?: Outcome
   error?: string
+  /** A tab Dool2 handed to the person now (the first one), shown as a "do this yourself" card. */
+  handoff?: PairRpcHandoff
+  /** The open remote view of a handed-over tab. */
+  viewing?: HandoffViewState
 }
 
 export interface ConnectInput {
@@ -62,6 +89,8 @@ export class PhoneController {
   readonly #fetch: typeof fetch | undefined
   #demoCard: PendingCard | undefined
   #client: PhoneTransport | undefined
+  #handoffs: HandoffTransport | undefined
+  #stopWatch: (() => Promise<void>) | undefined
   readonly #listeners = new Set<Listener>()
 
   constructor(deps: ControllerDeps) {
@@ -138,6 +167,7 @@ export class PhoneController {
         return false
       }
       this.#client = client
+      this.#handoffs = client
       this.#set({ mode: 'live', connected: true, busy: false, deviceId: client.deviceId, card: undefined })
       return true
     } catch (err) {
@@ -185,8 +215,98 @@ export class PhoneController {
     this.#set({ outcome: 'handed-off' })
   }
 
+  /** Use this transport for hand-offs (tests; the relay client is set by connectRelay). */
+  setHandoffTransport(t: HandoffTransport): void {
+    this.#handoffs = t
+  }
+
+  /** Poll the tabs handed to the person; the first becomes the "do this yourself" card. No-op without the relay. */
+  async refreshHandoffs(): Promise<void> {
+    if (!this.#handoffs) return
+    const list = await this.#handoffs.handoffs().catch(() => undefined)
+    if (!list) return
+    const handoff = list[0]
+    const viewing = this.#state.viewing
+    // The tab being viewed is no longer handed over (Done on the PC, or the task stopped): the view says so.
+    if (viewing && !viewing.ended && !list.some((h) => h.tabId === viewing.tabId))
+      this.#set({ handoff, viewing: { ...viewing, ended: true } })
+    else this.#set({ handoff })
+  }
+
+  /** Open the live view of a handed-over tab: frames arrive over the relay and replace the picture. */
+  async openHandoff(tabId: number): Promise<boolean> {
+    const h = this.#state.handoff
+    const reason = h?.tabId === tabId ? h.reason : ''
+    this.#set({ viewing: { tabId, reason }, error: undefined })
+    if (!this.#handoffs) return false
+    await this.#stopWatch?.()
+    try {
+      this.#stopWatch = await this.#handoffs.watchHandoff(tabId, (f) => {
+        const v = this.#state.viewing
+        if (!v || v.tabId !== tabId) return
+        if (f.end) this.#set({ viewing: { ...v, ended: true } })
+        else if (f.data) this.#set({ viewing: { ...v, frame: `data:image/jpeg;base64,${f.data}` } })
+      })
+      return true
+    } catch (err) {
+      this.#set({ error: err instanceof Error ? err.message : 'watch-failed' })
+      return false
+    }
+  }
+
+  /** A tap on the picture, as ratios (0-1) of its width and height. */
+  tap(x: number, y: number): Promise<RespondResult> {
+    return this.#input({ action: 'tap', x: clamp01(x), y: clamp01(y) })
+  }
+
+  typeText(text: string): Promise<RespondResult> {
+    return text ? this.#input({ action: 'text', text }) : Promise.resolve({ ok: false, reason: 'empty' })
+  }
+
+  key(key: 'Enter' | 'Backspace' | 'Tab'): Promise<RespondResult> {
+    return this.#input({ action: 'key', key })
+  }
+
+  /** Scroll by one screen (+1 down, -1 up). */
+  scroll(dy: 1 | -1): Promise<RespondResult> {
+    return this.#input({ action: 'scroll', dy })
+  }
+
+  async #input(input: HandoffInputReq['input']): Promise<RespondResult> {
+    const v = this.#state.viewing
+    if (!v || v.ended || !this.#handoffs) return { ok: false, reason: 'not-viewing' }
+    return this.#handoffs.handoffInput(v.tabId, input)
+  }
+
+  /** "Done": give the tab back to Dool2 (its turn continues) and close the view. */
+  async finishHandoff(): Promise<boolean> {
+    const v = this.#state.viewing
+    if (!v) return false
+    const res = v.ended || !this.#handoffs ? { ok: true } : await this.#handoffs.handoffDone(v.tabId)
+    await this.closeHandoff()
+    if (this.#state.handoff?.tabId === v.tabId) this.#set({ handoff: undefined })
+    return res.ok
+  }
+
+  /** Leave the view without finishing (the card stays; the tab stays the person's). */
+  async closeHandoff(): Promise<void> {
+    const stop = this.#stopWatch
+    this.#stopWatch = undefined
+    this.#set({ viewing: undefined })
+    await stop?.()
+  }
+
+  /** Demo/offline: show the remote view of a seeded hand-off with a still picture (the smoke screenshot). */
+  showDemoHandoff(handoff: PairRpcHandoff, frame: string): void {
+    this.#set({ mode: 'demo', handoff, viewing: { tabId: handoff.tabId, reason: handoff.reason, frame } })
+  }
+
   /** Close the sheet after an outcome (back to the home screen). */
   dismiss(): void {
     this.#set({ card: undefined, outcome: undefined })
   }
+}
+
+function clamp01(n: number): number {
+  return Number.isFinite(n) ? Math.min(1, Math.max(0, n)) : 0
 }

@@ -6,7 +6,7 @@
 //
 // What it does NOT do: it never puts the daemon's loopback admin token on the wire. Pairing is authorized by the
 // short CODE the desktop shows (single-use, short-TTL); on success the daemon mints a SCOPED token (capabilities
-// `pending`+`approve`, bound to that device) and returns it to the phone over the relay. Every later pending/approve
+// `pending`+`approve`+`handoff`, bound to that device) and returns it to the phone over the relay. Every later pending/approve
 // request carries that scoped token, which can do nothing admin. The daemon's own loopback HTTP guard (http.ts) is
 // untouched and stays strict — the phone never touches it.
 
@@ -24,9 +24,12 @@ import {
 import { LinkClient, type LinkOptions } from '@dool2/protocol/link'
 import {
   type Capability,
+  HANDOFF_FRAME_KIND,
+  type HandoffFrameMsg,
   PAIRING_OFFER_VERSION,
   type PairingOffer,
   type PairRpcCard,
+  type PairRpcHandoff,
   type PairRpcRequest,
   type PairRpcResponse,
   PHONE_SCOPE,
@@ -210,7 +213,7 @@ export async function startRelayBridge(opts: RelayBridgeOptions): Promise<RelayB
     } catch {
       return // undecryptable: a tampered or mis-keyed envelope is simply dropped
     }
-    const res = dispatch(req)
+    const res = await dispatch(req, env.from)
     const reply = await seal(
       k,
       { v: 1, from: keys.id, to: env.from, kind: RELAY_RPC_KIND, seq: nextSeq(env.from) },
@@ -219,7 +222,46 @@ export async function startRelayBridge(opts: RelayBridgeOptions): Promise<RelayB
     client.send(reply)
   }
 
-  function dispatch(req: PairRpcRequest): PairRpcResponse {
+  /** Live hand-off views this bridge pushes frames for: `<phone relay id>:<tabId>` -> stop. */
+  const watches = new Map<string, () => void>()
+
+  /** Push one hand-off frame (or its end) to a phone, sealed with its link key, as a never-queued live envelope. */
+  async function pushFrame(to: string, msg: HandoffFrameMsg): Promise<void> {
+    const k = linkKeys.get(to)
+    if (!k) return
+    const env = await seal(k, { v: 1, from: keys.id, to, kind: HANDOFF_FRAME_KIND, seq: nextSeq(to) }, msg)
+    client.send(env)
+  }
+
+  /** A frame the relay would refuse (over its message cap) is dropped; the next, smaller one goes. */
+  const MAX_FRAME_CHARS = 400_000
+
+  async function handoffWatch(
+    req: Extract<PairRpcRequest, { t: 'handoff-watch' }>,
+    from: string,
+  ): Promise<PairRpcResponse> {
+    const key = `${from}:${req.tabId}`
+    watches.get(key)?.()
+    watches.delete(key)
+    if (!req.on) return { rid: req.rid, t: 'handoff-watch', ok: true }
+    const handoff = opts.agentd.handoff
+    const stop = await handoff.watch(req.tabId, (frame) => {
+      if (!frame) {
+        watches.delete(key)
+        void pushFrame(from, { t: 'handoff-frame', tabId: req.tabId, end: true })
+        return
+      }
+      if (frame.data.length > MAX_FRAME_CHARS) return
+      // Page pixels: passed on, never logged.
+      void pushFrame(from, { t: 'handoff-frame', tabId: req.tabId, data: frame.data, at: frame.at })
+    })
+    if (!stop) return { rid: req.rid, t: 'handoff-watch', ok: false, reason: 'not-handed-over' }
+    handoff.claim(req.tabId)
+    watches.set(key, stop)
+    return { rid: req.rid, t: 'handoff-watch', ok: true }
+  }
+
+  async function dispatch(req: PairRpcRequest, from: string): Promise<PairRpcResponse> {
     switch (req.t) {
       case 'pair':
         return doPair(req)
@@ -231,6 +273,33 @@ export async function startRelayBridge(opts: RelayBridgeOptions): Promise<RelayB
         if (!can(req.token, 'approve')) return { rid: req.rid, t: 'approve', ok: false, reason: 'forbidden' }
         const r = opts.agentd.approve(req.hash, req.signature, now())
         return { rid: req.rid, t: 'approve', ok: r.ok, ...(r.ok ? {} : { reason: r.reason }) }
+      }
+      case 'handoffs': {
+        if (!can(req.token, 'handoff')) return { rid: req.rid, t: 'handoffs', ok: false, reason: 'forbidden' }
+        const handoffs: PairRpcHandoff[] = opts.agentd.handoff.active().map((h) => ({
+          id: h.id,
+          tabId: h.tabId,
+          reason: h.reason,
+          why: h.why,
+          owner: h.owner,
+        }))
+        return { rid: req.rid, t: 'handoffs', ok: true, handoffs }
+      }
+      case 'handoff-watch':
+        if (!can(req.token, 'handoff'))
+          return { rid: req.rid, t: 'handoff-watch', ok: false, reason: 'forbidden' }
+        return handoffWatch(req, from)
+      case 'handoff-input': {
+        if (!can(req.token, 'handoff'))
+          return { rid: req.rid, t: 'handoff-input', ok: false, reason: 'forbidden' }
+        const r = await opts.agentd.handoff.input(Number(req.tabId), req.input)
+        return { rid: req.rid, t: 'handoff-input', ok: r.ok, ...(r.ok ? {} : { reason: r.reason }) }
+      }
+      case 'handoff-done': {
+        if (!can(req.token, 'handoff'))
+          return { rid: req.rid, t: 'handoff-done', ok: false, reason: 'forbidden' }
+        const ok = opts.agentd.handoff.done(Number(req.tabId), 'phone')
+        return { rid: req.rid, t: 'handoff-done', ok, ...(ok ? {} : { reason: 'not-handed-over' }) }
       }
       case 'admin':
         // No token minted over the relay carries `admin`, so this is always refused. The scoped phone token cannot
@@ -288,7 +357,11 @@ export async function startRelayBridge(opts: RelayBridgeOptions): Promise<RelayB
     legacyInvite: () => legacy.invite(),
     legacyInviteToken: () => legacy.inviteToken(),
     announceLegacyApproval: (card: ApprovalCard) => legacy.announceApproval(card),
-    close: () => client.stop(),
+    close: () => {
+      for (const stop of watches.values()) stop()
+      watches.clear()
+      client.stop()
+    },
   }
 }
 
