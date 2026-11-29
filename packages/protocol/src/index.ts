@@ -1350,7 +1350,17 @@ export type PhoneToPc =
   /** Phone lock for payment approvals on or off (payConfirmSignText). Off must be signed with the pay key */
   | { kind: 'pay-confirm'; on: boolean; at: number; sig: string; key: ApproveKeyName }
   /** The ID and password put in the sign-in card (saved only in the PC vault) */
-  | { kind: 'login'; id: string; username: string; password: string }
+  /**
+   * accessPolicy: the person's explicit choice of when Dool2 may fill this login (`always`, `while-unlocked`,
+   * `never`). Omitted => the vault's account default (normally `while-unlocked`).
+   */
+  | {
+      kind: 'login'
+      id: string
+      username: string
+      password: string
+      accessPolicy?: 'always' | 'while-unlocked' | 'never'
+    }
   /** Remote screen: ask for one frame of the tab Dool2 handed over */
   /** fit: the phone screen size (CSS px). If given, the PC tab is drawn at that size and sent to fill the phone */
   | { kind: 'screen'; tabId: number; fit?: ScreenFit }
@@ -1432,7 +1442,14 @@ export type PhoneToPc =
   /** start: look whether Chrome is signed in first, then ask on the phone (which account, or ID and password; ADR 0041) */
   | { kind: 'connect'; id: string; action: 'open' | 'mark' | 'unmark' | 'chat' | 'verify' | 'start' }
   /** Connecting: put the ID and password in the vault and the Dool2 core signs in for you (the values do not pass through the AI) */
-  | { kind: 'connect-login'; id: string; username: string; password: string }
+  /** accessPolicy: as for `login`; omitted => the vault's account default. */
+  | {
+      kind: 'connect-login'
+      id: string
+      username: string
+      password: string
+      accessPolicy?: 'always' | 'while-unlocked' | 'never'
+    }
   /** The answer to what the screen asks during sign-in (verification code, etc.). Without value, cancel */
   | { kind: 'info-answer'; id: string; value?: string }
   /** "First time · sign me up" on the card: the user chose to sign up at that site (address). With loginId, that sign-in card is closed */
