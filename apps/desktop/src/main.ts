@@ -318,10 +318,6 @@ function registerIpc(): void {
     }
   })
 
-  // Approve / discard a draft. TODO(v2 daemon): the LocalDraftStore has no approve/discard yet — a follow-up PR wires
-  // agentd (and the HTTP daemon's POST routes) so an approved draft is written out as an active local skill and a
-  // discarded one is dropped. Until then these are no-ops that report `wired: false`; the renderer still removes the
-  // card optimistically so the panel stays usable. This never mutates agentd.
   // What Dool2 knows (ADR 0061): the same ledger the `memory` tool uses. The smoke run shows demo lines.
   let smokeMemory = SMOKE ? demoMemory(uiLang()) : []
   ipcMain.handle('dool2:memory', () => (SMOKE ? smokeMemory : (session?.agentd.memory() ?? [])))
@@ -332,8 +328,17 @@ function registerIpc(): void {
     }
     return session?.agentd.forget(String(id)) ?? false
   })
-  ipcMain.handle('dool2:approve-draft', (_e, _id: string) => ({ ok: true, wired: false }))
-  ipcMain.handle('dool2:discard-draft', (_e, _id: string) => ({ ok: true, wired: false }))
+  // Approve / discard a draft: an approved draft is written as the person's own skill (<data>/skills/local) and the
+  // library reloads, so it helps from the next message; a discarded one is dropped. The smoke run has demo drafts only.
+  ipcMain.handle('dool2:approve-draft', (_e, id: string) => {
+    if (SMOKE || !session) return { ok: true, wired: false }
+    const result = session.agentd.approveDraft(String(id))
+    return { ...result, wired: true }
+  })
+  ipcMain.handle('dool2:discard-draft', (_e, id: string) => {
+    if (SMOKE || !session) return { ok: true, wired: false }
+    return { ok: session.agentd.discardDraft(String(id)), wired: true }
+  })
 }
 
 /** Smoke screenshot: wait for the window to paint the seeded chat view (the full 3-column screen), capture it, quit.

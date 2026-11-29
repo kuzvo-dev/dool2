@@ -117,6 +117,21 @@ export class LocalDraftStore {
     return this.#byHost.get(baseDomain(host))
   }
 
+  /** The draft with this skill id, if any. */
+  byId(id: string): LocalDraft | undefined {
+    return this.list().find((d) => d.id === id)
+  }
+
+  /** Drop the draft with this skill id (approved into a local skill, or discarded). Returns whether one was dropped. */
+  remove(id: string): boolean {
+    for (const [host, d] of this.#byHost) {
+      if (d.id !== id) continue
+      this.#byHost.delete(host)
+      return true
+    }
+    return false
+  }
+
   /** The dashboard KPIs: coverage of visited sites and the click-free (data-path) ratio across drafts. */
   coverage(): CoverageStats {
     const skills = this.list().map((d) => toCoverageSkill(d.skill))

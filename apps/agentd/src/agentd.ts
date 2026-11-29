@@ -14,6 +14,8 @@
 // Secrets never pass through here: the vault bridge exposes only masked summaries, and envelopes carry only the
 // public facts of an action (tier, label, amount). Nothing in an event or an envelope is a password/card/PIN.
 
+import { mkdirSync, writeFileSync } from 'node:fs'
+import { join } from 'node:path'
 import {
   type ActionEnvelope,
   ApprovalStore,
@@ -72,6 +74,7 @@ import { HandoffController, type HandoffEnd, type HandoffWhy } from './handoff.j
 import type { LearnController, LocalDraft } from './learn.js'
 import { MerchantMemory, normalizeMerchant } from './merchants.js'
 import type { RecipeBook } from './recipes.js'
+import { currentSkills, type SkillProvider } from './skills.js'
 import { effectiveCapKrw, SpendLedger } from './spending.js'
 
 /** One thing that happened during a turn, as streamed to a client (HTTP) or printed (CLI). */
@@ -238,8 +241,17 @@ export interface AgentdOptions {
   bridges: HostBridges
   /** The autonomy level the user chose. Default 'ask'. */
   level?: AutonomyLevel
-  /** Skills available to auto-inject by tab URL + message keywords. */
-  skills?: EngineSkill[]
+  /**
+   * Skills available to auto-inject by tab URL + message keywords: a fixed list, or a live library (skills.ts
+   * openSkillLibrary) the daemon re-reads at the start of every turn, so a pack install or an approved draft applies
+   * from the next turn.
+   */
+  skills?: SkillProvider
+  /**
+   * Where an approved learn-by-watching draft is written as a user-local skill (`<dir>/<id>/SKILL.md`), and the
+   * library to reload afterwards. Omitted -> approveDraft() reports `not-configured`.
+   */
+  localSkills?: { dir: string; library?: { reload(): number } }
   /**
    * How an acting call is refined for the gate. The default (engine's defaultClassify) reads the latest page snapshot;
    * the daemon injects a richer one that also knows merchant history and the onboarding spending cap (for full-auto).
@@ -381,6 +393,14 @@ export interface ReviewVerdict {
 /** The small tool-less reviewer. Pure and quick; it sees only the request and the action's public facts. */
 export type Reviewer = (input: ReviewInput) => ReviewVerdict
 
+/** The outcome of approveDraft(): the skill it became, or why nothing was written. */
+export type ApproveDraftResult =
+  | { ok: true; skillId: string; path: string; loaded?: number }
+  | { ok: false; reason: 'not-configured' | 'unknown-draft' | 'bad-id' }
+
+/** A skill id is a folder name: lowercase letters, digits and dashes. */
+const SKILL_ID = /^[a-z0-9][a-z0-9-]{0,63}$/
+
 /** The outcome of approve(): ok (and now consumed + recorded), or a machine reason it was rejected. */
 export type ApproveResult =
   | { ok: true; envelope: ActionEnvelope }
@@ -394,7 +414,8 @@ export class Agentd {
   #level: AutonomyLevel
   readonly #brain: Brain
   readonly #bridges: HostBridges
-  readonly #skills: EngineSkill[]
+  readonly #skills: SkillProvider | undefined
+  readonly #localSkills: AgentdOptions['localSkills']
   readonly #classify: ActionClassifier | undefined
   #devicePublicKeyPem: string | undefined
   readonly #approvalTtlMs: number | undefined
@@ -456,7 +477,8 @@ export class Agentd {
     // Dool2's acting calls on a tab the person holds fail with a clear result instead of running (ADR 0056).
     this.#bridges = this.#handoff.guardBridges(opts.bridges)
     this.#level = opts.level ?? 'ask'
-    this.#skills = opts.skills ?? []
+    this.#skills = opts.skills
+    this.#localSkills = opts.localSkills
     this.#classify = opts.classify
     this.#devicePublicKeyPem = opts.devicePublicKeyPem
     this.#approvalTtlMs = opts.approvalTtlMs
@@ -679,6 +701,36 @@ export class Agentd {
     return this.#learn?.store.list() ?? []
   }
 
+  /**
+   * Approve a review-pending draft (learn-by-watching, ADR 0046): write it as a user-local skill and reload the
+   * library, so it matches from the next turn. A draft whose id a more trusted skill already uses is written under
+   * `<id>-local`, because a user-local skill never replaces a built-in or official one. The draft leaves the queue.
+   */
+  approveDraft(id: string): ApproveDraftResult {
+    const local = this.#localSkills
+    if (!local) return { ok: false, reason: 'not-configured' }
+    const draft = this.#learn?.store.byId(id)
+    if (!draft) return { ok: false, reason: 'unknown-draft' }
+    const taken = new Set(
+      currentSkills(this.#skills)
+        .filter((s) => s.meta.source !== 'user-local')
+        .map((s) => s.meta.id),
+    )
+    const skillId = taken.has(draft.id) ? `${draft.id}-local` : draft.id
+    if (!SKILL_ID.test(skillId)) return { ok: false, reason: 'bad-id' }
+    const dir = join(local.dir, skillId)
+    mkdirSync(dir, { recursive: true })
+    writeFileSync(join(dir, 'SKILL.md'), draft.skill.markdown)
+    this.#learn?.store.remove(draft.id)
+    const loaded = local.library?.reload()
+    return { ok: true, skillId, path: join(dir, 'SKILL.md'), ...(loaded !== undefined ? { loaded } : {}) }
+  }
+
+  /** Discard a review-pending draft. Returns whether one was dropped. */
+  discardDraft(id: string): boolean {
+    return this.#learn?.store.remove(id) ?? false
+  }
+
   /** The self-growing library KPIs (coverage of visited sites, click-free ratio), or undefined when recording is off. */
   coverage(): CoverageStats | undefined {
     return this.#learn?.store.coverage()
@@ -762,7 +814,7 @@ export class Agentd {
           {
             brain: this.#subBrain?.(spec.kind) ?? this.#brain,
             bridges: tab?.bridges ?? this.#bridges,
-            skills: this.#skills,
+            skills: currentSkills(this.#skills),
             level,
             classify: this.#classify ?? this.#daemonClassify(undefined),
             sideJobs: this.#sideJobs,
@@ -862,7 +914,10 @@ export class Agentd {
         {
           brain: this.#brain,
           bridges: this.#bridges,
-          skills: this.#recipes ? [...this.#skills, ...this.#recipes.skills()] : this.#skills,
+          // The library (built-in + pack + local), plus the recipes kept from requests that got done (ADR 0055).
+          skills: this.#recipes
+            ? [...currentSkills(this.#skills), ...this.#recipes.skills()]
+            : currentSkills(this.#skills),
           level,
           classify,
           cache: this.#cache,

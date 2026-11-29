@@ -23,6 +23,8 @@
 //   DELETE /memory/<id>               -> delete a line
 //   GET  /tasks                       -> background task sessions (ADR 0062): status and the report each ended with
 //   POST /tasks/cancel { id }         -> cancel a running background task
+//   POST /drafts/approve {id}         -> write the draft as a user-local skill and reload the library
+//   POST /drafts/discard {id}         -> drop the draft
 //
 // Streaming uses Server-Sent Events: each AgentdEvent is written as it is emitted, so a client (the desktop app, or a
 // phone watching) sees text and tool calls live. Secrets never appear in any event or response.
@@ -173,6 +175,15 @@ async function handle(
   if (req.method === 'DELETE' && path.startsWith('/memory/')) {
     const ok = opts.agentd.forget(decodeURIComponent(path.slice('/memory/'.length)))
     return void sendJson(res, ok ? 200 : 404, { ok })
+  }
+
+  // Approve a draft into a user-local skill (active from the next turn), or discard it. Body: { id }.
+  if (req.method === 'POST' && (path === '/drafts/approve' || path === '/drafts/discard')) {
+    const body = await readJson(req)
+    if (typeof body.id !== 'string') return void sendJson(res, 400, { error: 'id is required' })
+    if (path === '/drafts/discard') return void sendJson(res, 200, { ok: opts.agentd.discardDraft(body.id) })
+    const result = opts.agentd.approveDraft(body.id)
+    return void sendJson(res, result.ok ? 200 : 404, result)
   }
 
   // Autonomy level change (ADR 0047). Raising to full-auto requires a phone-signed consent in the body; ask/auto do

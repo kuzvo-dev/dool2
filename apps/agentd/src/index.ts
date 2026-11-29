@@ -7,6 +7,7 @@ export {
   type AgentdEvent,
   type AgentdOptions,
   type ApprovalCard,
+  type ApproveDraftResult,
   type ApproveResult,
   type BackgroundTask,
   type CapUpdateResult,
@@ -71,6 +72,14 @@ export { LegacyPhoneLink, type LegacyPhoneLinkOptions } from './legacy-phone.js'
 export { MerchantMemory, normalizeMerchant } from './merchants.js'
 export { MAX_RECIPES, RecipeBook, type RecipeBookOptions, type RecipeSaved } from './recipes.js'
 export { type RelayBridge, type RelayBridgeOptions, startRelayBridge } from './relay-bridge.js'
+export {
+  currentSkills,
+  openSkillLibrary,
+  type SkillDirs,
+  type SkillProvider,
+  skillDirs,
+  skillRoots,
+} from './skills.js'
 export {
   type CapPeriod,
   effectiveCapKrw,
