@@ -46,6 +46,7 @@ import {
   type RoutineSchedule,
   type SuggestedIdea,
 } from '@dool2/protocol'
+import { pageOf } from '@dool2/protocol/paging'
 import type { BackgroundTask } from './agentd.js'
 import {
   type HiddenRunner,
@@ -588,7 +589,7 @@ function firstLine(text: string): string {
 }
 
 function byNewest(a: { at: string; id: string }, b: { at: string; id: string }): number {
-  return b.at.localeCompare(a.at) || b.id.localeCompare(a.id)
+  return a.at === b.at ? (a.id === b.id ? 0 : a.id < b.id ? 1 : -1) : a.at < b.at ? 1 : -1
 }
 
 function startOfDay(ms: number): number {
@@ -597,24 +598,14 @@ function startOfDay(ms: number): number {
   return d.getTime()
 }
 
-/** One page of a newest-first list. The cursor is `<time>|<id>` of the last item sent. */
+/** One page, newest first, cursor `<time>|<id>`: the same slicing the app's Pager expects (protocol/paging.ts). */
 function page<T extends { id: string }>(
-  list: readonly T[],
+  list: T[],
   before: string | undefined,
   limit = PAGE,
   timeOf: (x: T) => string = (x) => (x as unknown as { at: string }).at,
 ): { items: T[]; next?: string } {
-  const n = Math.min(Math.max(Math.floor(limit) || PAGE, 1), 100)
-  let start = 0
-  if (before) {
-    const [t, id] = [before.slice(0, before.lastIndexOf('|')), before.slice(before.lastIndexOf('|') + 1)]
-    const i = list.findIndex((x) => x.id === id && timeOf(x) === t)
-    start = i >= 0 ? i + 1 : list.findIndex((x) => timeOf(x) < t)
-    if (start < 0) start = list.length
-  }
-  const items = list.slice(start, start + n)
-  const last = items.at(-1)
-  return { items, ...(last && start + n < list.length ? { next: `${timeOf(last)}|${last.id}` } : {}) }
+  return pageOf(list, timeOf, { ...(before ? { before } : {}), limit })
 }
 
 /** A list carries only the start of a note; life-item sends the whole. */
