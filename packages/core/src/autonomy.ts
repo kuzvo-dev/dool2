@@ -58,7 +58,9 @@ export interface GateResult {
  * ask: pay/contact/delete each wait for a phone signature; plain acts run.
  * auto: acts run; contact/delete go through the reviewer; payment still always signs.
  * full (full-auto): acts run; contact/delete run and notify; payment runs when the merchant is known and under the
- *   cap, otherwise a signature is still required (new merchant or over the cap); clearly over the cap is blocked.
+ *   cap, otherwise a signature is still required (new merchant, or an amount or cap check that is unknown); clearly
+ *   over the cap is blocked. A pay whose amount could not be read can never be checked against the cap, so it fails
+ *   closed to a signature — the same card it gets at every other level.
  */
 export function decide(level: AutonomyLevel, tier: ActionTier, ctx: ActionContext = {}): GateResult {
   if (tier === 'read') return { decision: 'run', reason: 'read' }
@@ -79,6 +81,9 @@ export function decide(level: AutonomyLevel, tier: ActionTier, ctx: ActionContex
   if (tier === 'contact' || tier === 'delete') return { decision: 'notify', reason: `full:${tier}` }
   // pay
   if (ctx.underCap === false) return { decision: 'block', reason: 'full:pay-over-cap' }
+  // Fail closed: without a known amount and a positive cap check, the cap cannot hold, so a person signs.
+  if (ctx.amountKrw === undefined) return { decision: 'sign', reason: 'full:pay-unknown-amount' }
+  if (ctx.underCap !== true) return { decision: 'sign', reason: 'full:pay-cap-unchecked' }
   if (!ctx.merchantKnown) return { decision: 'sign', reason: 'full:pay-new-merchant' }
   return { decision: 'notify', reason: 'full:pay-known-under-cap' }
 }

@@ -23,9 +23,23 @@ describe('autonomy gate (ADR 0047)', () => {
   it('full: contact/delete run with a notice; pay depends on merchant and cap', () => {
     expect(decide('full', 'contact').decision).toBe('notify')
     expect(decide('full', 'delete').decision).toBe('notify')
-    expect(decide('full', 'pay', { merchantKnown: true, underCap: true }).decision).toBe('notify')
-    expect(decide('full', 'pay', { merchantKnown: false, underCap: true }).decision).toBe('sign')
-    expect(decide('full', 'pay', { merchantKnown: true, underCap: false }).decision).toBe('block')
+    expect(decide('full', 'pay', { amountKrw: 5_000, merchantKnown: true, underCap: true }).decision).toBe(
+      'notify',
+    )
+    expect(decide('full', 'pay', { amountKrw: 5_000, merchantKnown: false, underCap: true }).decision).toBe(
+      'sign',
+    )
+    expect(decide('full', 'pay', { amountKrw: 5_000, merchantKnown: true, underCap: false }).decision).toBe(
+      'block',
+    )
+  })
+
+  it('a pay with an unknown amount, or an unchecked cap, asks for a signature at every level (fail closed)', () => {
+    for (const lvl of ['ask', 'auto', 'full'] as const) {
+      expect(decide(lvl, 'pay', { merchantKnown: true }).decision).toBe('sign')
+    }
+    expect(decide('full', 'pay', { merchantKnown: true }).reason).toBe('full:pay-unknown-amount')
+    expect(decide('full', 'pay', { amountKrw: 5_000, merchantKnown: true }).decision).toBe('sign')
   })
 
   it('isAutonomous marks run and notify', () => {
