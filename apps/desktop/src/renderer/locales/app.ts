@@ -88,7 +88,6 @@ export interface BrainText {
   states: Record<'ready' | 'signed-out' | 'missing' | 'needs-key', string>
   inUse: string
   use: string
-  experimental: string
   keyPlaceholder: string
   keySave: string
   keyNote: string
@@ -272,7 +271,7 @@ const KO: AppText = {
     names: { claude: 'Claude Code', codex: 'Codex', pi: '내 API 키', demo: '체험 모드' },
     about: {
       claude: '설치하고 로그인한 Claude Code를 그대로 써요.',
-      codex: '설치하고 로그인한 Codex를 써요.',
+      codex: '설치하고 로그인한 Codex를 그대로 써요.',
       pi: '내 API 키로 바로 써요. 키는 이 컴퓨터의 키체인에만 보관해요.',
       demo: 'AI 없이 화면만 둘러봐요.',
     },
@@ -284,7 +283,6 @@ const KO: AppText = {
     },
     inUse: '쓰는 중',
     use: '이걸로 쓸게요',
-    experimental: '실험 중',
     keyPlaceholder: 'API 키 붙여넣기',
     keySave: '저장하고 쓰기',
     keyNote: '키는 두리에게도 보여 주지 않아요.',
@@ -476,7 +474,6 @@ const EN: AppText = {
     },
     inUse: 'In use',
     use: 'Use this',
-    experimental: 'Experimental',
     keyPlaceholder: 'Paste an API key',
     keySave: 'Save and use',
     keyNote: 'The key is never shown to Dool2 either.',

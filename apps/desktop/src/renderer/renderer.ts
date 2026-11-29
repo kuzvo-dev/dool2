@@ -37,7 +37,7 @@ type BrainId = 'claude' | 'codex' | 'pi' | 'demo'
 /** The AI choices on this computer and which one runs (from the main process; never a key). */
 interface BrainScreen {
   current: BrainId
-  options: { id: BrainId; state: keyof AppText['brain']['states']; experimental?: boolean }[]
+  options: { id: BrainId; state: keyof AppText['brain']['states'] }[]
 }
 
 /** One pending approval card from the daemon (agentd.pending()); only the public facts reach the screen. */
@@ -708,7 +708,6 @@ async function renderBrains(note?: string): Promise<void> {
     const on = o.id === screen.current
     const row = el('div', `level-opt brain-opt${on ? ' on' : ''}${o.state === 'ready' ? '' : ' off'}`)
     const name = el('div', 'lo-name', t.brain.names[o.id])
-    if (o.experimental) name.append(' ', el('span', 'pill', t.brain.experimental))
     const text = el('div', 'grow', name, el('div', 'lo-desc', t.brain.about[o.id]))
     text.append(el('div', `lo-desc brain-state ${o.state}`, on ? t.brain.inUse : t.brain.states[o.state]))
     row.append(text)
