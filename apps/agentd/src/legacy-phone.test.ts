@@ -14,6 +14,7 @@ import { envelopeForAction, generateDeviceKeyPair, signApproval, verifyApproval 
 import type { Brain } from '@dool2/brains'
 import { scriptedBrain } from '@dool2/engine'
 import type { ApprovalView, DaemonStreamEvent, DeviceChangeView, PcToPhone, PhoneToPc } from '@dool2/protocol'
+import type { ConnectCard } from '@dool2/protocol/connect'
 import {
   type DeviceKeys,
   type Envelope,
@@ -1423,5 +1424,62 @@ describe('the fields-only view over the store-app link (ADR 0084)', () => {
       expect(f.form).toBeUndefined()
       expect(f.error).toBeTruthy()
     }
+  })
+})
+
+describe('one-tap sign-in hands the provider screen to the person (ADR 0084)', () => {
+  it('opens the sign-in page, presses the provider button, hands it over, and connects only once signed in', async () => {
+    let signedIn = false
+    const calls: string[] = []
+    const caller = {
+      async call(cmd: string, args?: Record<string, unknown>) {
+        calls.push(
+          `${cmd}${args?.ref ? ` ${String(args.ref)}` : ''}${args?.url ? ` ${String(args.url)}` : ''}`,
+        )
+        if (cmd === 'open') return { tabId: 9 }
+        if (cmd === 'snapshot')
+          return {
+            text: signedIn
+              ? 'Hello [e1 button "Log out"]'
+              : '[e1 button "Sign in"] [e2 button "Continue with Kakao"]',
+          }
+        return {}
+      },
+    }
+    const card = {
+      id: 'shop',
+      name: 'Shop',
+      site: 'shop.example.com',
+      social: ['kakao'],
+      loginUrl: 'https://shop.example.com/login',
+    } as unknown as ConnectCard
+    const h = await setup(textBrain('ok'), {}, undefined, { connections: () => [{ card }] })
+    h.agentd.handoff.setCaller(caller)
+    await h.phone.pair()
+    await h.phone.raw({ kind: 'connect-social', id: 'shop', provider: 'kakao' })
+    const opened = await h.phone.waitFor(
+      (m): m is Extract<PcToPhone, { kind: 'connect-opened' }> => m.kind === 'connect-opened',
+    )
+    expect(opened.tabId).toBe(9)
+    expect(calls).toEqual(['open https://shop.example.com/login', 'snapshot', 'click e2'])
+    expect(h.agentd.handoff.get(9)?.why).toBe('identity')
+    // Done before signing in: not connected.
+    await h.phone.raw({ kind: 'connect', id: 'shop', action: 'verify' })
+    const first = await h.phone.waitFor(
+      (m): m is Extract<PcToPhone, { kind: 'connect-result' }> => m.kind === 'connect-result',
+    )
+    expect(first.ok).toBe(false)
+    // Again, signed in this time.
+    await h.phone.raw({ kind: 'connect-social', id: 'shop', provider: 'kakao' })
+    signedIn = true
+    await h.phone.raw({ kind: 'connect', id: 'shop', action: 'verify' })
+    const ok = await h.phone.waitFor(
+      (m): m is Extract<PcToPhone, { kind: 'connect-result' }> => m.kind === 'connect-result' && m.ok,
+    )
+    expect(ok.id).toBe('shop')
+    // A provider the card does not offer is refused without opening anything.
+    calls.length = 0
+    await h.phone.raw({ kind: 'connect-social', id: 'shop', provider: 'naver' })
+    expect(calls).toEqual([])
   })
 })

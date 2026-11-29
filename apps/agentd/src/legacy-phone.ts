@@ -51,7 +51,7 @@ import type {
   StepDetail,
   StoredMessage,
 } from '@dool2/protocol'
-import { type ConnectionItem, connectUrl } from '@dool2/protocol/connect'
+import { type ConnectionItem, connectUrl, SocialProviderSchema, socialLabel } from '@dool2/protocol/connect'
 import {
   b64u,
   type DeviceKeys,
@@ -81,6 +81,7 @@ import { LifeActionError, type PhoneLife } from './phone-life.js'
 import { panelView } from './phone-panel.js'
 import { PhoneSettings } from './phone-settings.js'
 import { SideThreads } from './side-threads.js'
+import { looksSignedIn, startSocialSignIn } from './social-connect.js'
 import { type DaemonStore, type StoredPhone, WriteThroughMap, WriteThroughSet } from './store.js'
 import type { InMemoryVault } from './vault.js'
 
@@ -312,6 +313,7 @@ export class LegacyPhoneLink {
   readonly #vault: InMemoryVault | undefined
   readonly #connections: (() => ConnectionItem[] | Promise<ConnectionItem[]>) | undefined
   readonly #copy: PhoneCopy
+  readonly #lang: Lang
   readonly #requestTtlMs: number
   readonly #now: () => number
   readonly #log: (line: string) => void
@@ -400,6 +402,8 @@ export class LegacyPhoneLink {
   #resumes: string[] = []
   /** The phones being told about the last big stop (awaited by the phone's own stop, so its reply comes in order). */
   #stopping: Promise<void> | undefined
+  /** One-tap sign-ins handed to the person now: service id -> tab (ADR 0084). */
+  readonly #socialTabs = new Map<string, number>()
   /** Monotonic counter for stable login/info request ids within the session. */
   #reqSeq = 0
 
@@ -425,6 +429,7 @@ export class LegacyPhoneLink {
     this.#vault = opts.vault
     this.#connections = opts.connections
     this.#copy = phoneCopy(opts.lang)
+    this.#lang = opts.lang ?? 'ko'
     this.#requestTtlMs = opts.requestTtlMs ?? REQUEST_TTL_MS
     this.#now = opts.now ?? Date.now
     this.#log = opts.log ?? (() => {})
@@ -708,14 +713,7 @@ export class LegacyPhoneLink {
       case 'connect-login':
         return this.#receiveConnectLogin(phone, msg)
       case 'connect-social':
-        // One-tap sign-in (Kakao/Naver…) needs the provider's own screen handed to the phone's remote view, which is
-        // out of scope for THIS PR (screen/remote). Degrade with a clear result instead of leaving the card spinning.
-        return this.#send2(phone, {
-          kind: 'connect-result',
-          id: String(msg.id),
-          ok: false,
-          message: this.#copy.socialNotReady,
-        })
+        return this.#receiveConnectSocial(phone, msg)
       case 'login':
         return this.#receiveLogin(phone, msg)
       case 'signup':
@@ -1300,10 +1298,53 @@ export class LegacyPhoneLink {
         })
         return
       }
+      case 'verify': {
+        // [I'm logged in] on the remote screen of a one-tap sign-in: give the tab back; the check runs on its end.
+        const tabId = this.#socialTabs.get(id)
+        if (tabId !== undefined) this.#agentd.handoff.done(tabId, 'phone')
+        return
+      }
       default:
-        // open / verify / chat: need PC Chrome or the remote screen (out of scope). Do not error the app.
+        // open / chat: the connect card's chat flow is not on v2; the phone's connect sheet covers it.
         return
     }
+  }
+
+  /**
+   * `connect-social` (ADR 0084): open the service's sign-in page, press the provider's button and hand the tab to the
+   * person, then tell the phone which tab to show (`connect-opened`). When the hand-off ends, the page is read once:
+   * signed in -> connected; else a clear result. Dool2 never sees or types the provider password.
+   */
+  async #receiveConnectSocial(
+    phone: LegacyPhone,
+    msg: Extract<PhoneToPc, { kind: 'connect-social' }>,
+  ): Promise<void> {
+    const id = String(msg.id)
+    const c = this.#copy
+    const fail = (message: string) => this.#send2(phone, { kind: 'connect-result', id, ok: false, message })
+    const provider = SocialProviderSchema.safeParse(msg.provider)
+    const item = await this.#cardFor(id)
+    if (!provider.success || !item) return fail(c.socialNotOffered)
+    const card = item.card
+    const label = socialLabel(provider.data, this.#lang)
+    const started = await startSocialSignIn(
+      this.#agentd.handoff,
+      card,
+      provider.data,
+      c.socialReason(label, card.name),
+    )
+    if (!started.ok) return fail(started.reason === 'not-offered' ? c.socialNotOffered : c.socialNotReady)
+    this.#socialTabs.set(id, started.tabId)
+    await this.#send2(phone, { kind: 'connect-opened', id, tabId: started.tabId })
+    void started.done.then(async (end) => {
+      this.#socialTabs.delete(id)
+      if (end.outcome !== 'done') return
+      const text = await this.#agentd.handoff.pageText(started.tabId)
+      if (!looksSignedIn(text, card, c.signedInWords)) return void fail(c.socialNotSignedIn)
+      this.#connected.add(id)
+      await this.#broadcast({ kind: 'connect-result', id, ok: true, message: c.connected })
+      await this.#broadcast({ kind: 'connections', services: await this.#listConnections() })
+    })
   }
 
   /**
