@@ -72,6 +72,8 @@ export interface PhoneCopy {
   /** A problem report was kept in this file on the PC. */
   reportKept: (file: string) => string
   reportUnavailable: string
+  /** A Feed / Goals / Library change the PC could not make (the reason is a short machine word). */
+  lifeRefused: (reason: string) => string
   /** The generic wake-up line per notification kind (ADR 0080): never a label, amount, site or answer. */
   push: Record<PushKind, { title: string; body: string }>
 }
@@ -129,6 +131,16 @@ const ko: PhoneCopy = {
       : '처음부터 다시 시작해요. 대화와 기억을 지웠어요. 금고와 폰 연결은 그대로예요.',
   reportKept: (file) => `문제 기록을 PC에 남겼어요: ${file}`,
   reportUnavailable: '이 PC에서는 문제 기록을 남길 수 없어요.',
+  lifeRefused: (reason) =>
+    reason === 'schedule'
+      ? '이 시간 설정은 아직 만들 수 없어요. 매일·매주·매달 몇 시, 또는 몇 시간마다로 정해 주세요.'
+      : reason === 'no-plan'
+        ? '이 일에는 단계가 없어요.'
+        : reason === 'no-routines' || reason === 'not-here'
+          ? '지금은 PC에서 이 일을 할 수 없어요.'
+          : reason === 'not-found' || reason === 'no-routine'
+            ? '이미 없어진 항목이에요.'
+            : '하지 못했어요. 잠시 뒤에 다시 해 주세요.',
   push: {
     approval: { title: '승인이 필요해요', body: '두리가 기다리고 있어요. 열어서 확인해 주세요.' },
     ask: { title: '두리가 여쭤봐요', body: '열어서 답해 주세요.' },
@@ -195,6 +207,16 @@ const en: PhoneCopy = {
       : 'Starting over: the chat and memory are gone. The vault and this phone stay connected.',
   reportKept: (file) => `The problem report is kept on the PC: ${file}`,
   reportUnavailable: "This PC can't keep a problem report.",
+  lifeRefused: (reason) =>
+    reason === 'schedule'
+      ? "That timing can't be set up yet. Pick a time every day, week or month, or every few hours."
+      : reason === 'no-plan'
+        ? 'This job has no steps.'
+        : reason === 'no-routines' || reason === 'not-here'
+          ? "The PC can't do this right now."
+          : reason === 'not-found' || reason === 'no-routine'
+            ? "That item isn't there any more."
+            : "That didn't work. Please try again in a moment.",
   push: {
     approval: { title: 'Approval needed', body: 'Dool2 is waiting. Open to check.' },
     ask: { title: 'Dool2 has a question', body: 'Open to answer.' },

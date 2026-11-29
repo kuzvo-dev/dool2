@@ -77,6 +77,7 @@ import type { Agentd, AgentdEvent, ApprovalCard, StopSummary } from './agentd.js
 import { type PushKind, type PushSender, sendAppPush, validAppPush } from './app-push.js'
 import { type PhoneCopy, phoneCopy } from './locales/phone.js'
 import { phoneImage } from './phone-image.js'
+import { LifeActionError, type PhoneLife } from './phone-life.js'
 import { panelView } from './phone-panel.js'
 import { PhoneSettings } from './phone-settings.js'
 import { SideThreads } from './side-threads.js'
@@ -184,6 +185,13 @@ export const REMOTE_OPERATIONS: Readonly<Record<string, 'paired' | 'signed'>> = 
   'profile-get': 'paired',
   'profile-set': 'paired',
   'profile-clear': 'paired',
+  // The Feed, Ideas, Goals and Library tabs (ADR 0081): reads, the person's own notes and routines, and the files
+  // Dool2 saved. A library delete moves the file to .trash (undoable on the PC), so these stay `paired`.
+  life: 'paired',
+  'life-page': 'paired',
+  'life-item': 'paired',
+  'life-action': 'paired',
+  'file-chunk': 'paired',
   // The remote screen of a tab handed to the person (ADR 0056): a frame and input, only for a tab handed over now.
   screen: 'paired',
   remote: 'paired',
@@ -277,6 +285,8 @@ export interface LegacyPhoneLinkOptions {
   reportDir?: string
   /** This PC app's version, written into a problem report. */
   appVersion?: string
+  /** The Feed / Ideas / Goals / Library tabs (phone-life.ts, ADR 0081). Omitted -> those tabs stay empty. */
+  life?: PhoneLife
   /**
    * Hands one sealed wake-up to the relay's /push (ADR 0080). Defaults to the official relay; tests inject a fake.
    * The notification carries only a generic line per kind; the content is fetched over the link once the app opens.
@@ -305,6 +315,9 @@ export class LegacyPhoneLink {
   readonly #requestTtlMs: number
   readonly #now: () => number
   readonly #log: (line: string) => void
+  readonly #life: PhoneLife | undefined
+  /** The last life-state broadcast, awaited by the action that caused it so its reply comes in order. */
+  #lifeSent: Promise<void> | undefined
   readonly #pushSender: PushSender
   /** Things a wake-up was already sent for (approval hashes, card ids…), so a repeat announce does not buzz twice. */
   readonly #pushed = new Set<string>()
@@ -432,6 +445,12 @@ export class LegacyPhoneLink {
       ...(opts.lang ? { lang: opts.lang } : {}),
       now: this.#now,
       log: this.#log,
+    })
+    this.#life = opts.life
+    // A new note, a routine change or a finished idea search: every phone gets the fresh tabs.
+    this.#life?.onChange(() => {
+      if (this.#phones.size)
+        this.#lifeSent = this.#broadcast({ kind: 'life', state: (this.#life as PhoneLife).state() })
     })
     this.#pushSender = opts.pushSender ?? ((reg, msg) => sendAppPush(reg, msg))
     this.#settings = new PhoneSettings(
@@ -737,6 +756,12 @@ export class LegacyPhoneLink {
       case 'profile-set':
       case 'profile-clear':
         return this.#receiveProfile(phone, msg)
+      case 'life':
+      case 'life-page':
+      case 'life-item':
+      case 'life-action':
+      case 'file-chunk':
+        return this.#receiveLife(phone, msg)
       case 'screen':
         return this.#sendScreen(phone, Number(msg.tabId))
       case 'remote':
@@ -746,6 +771,67 @@ export class LegacyPhoneLink {
         return this.#receiveForm(phone, msg)
       default:
         return
+    }
+  }
+
+  // --- the Feed / Ideas / Goals / Library tabs (ADR 0081) ----------------------------------------------------------
+
+  async #receiveLife(
+    phone: LegacyPhone,
+    msg: Extract<PhoneToPc, { kind: 'life' | 'life-page' | 'life-item' | 'life-action' | 'file-chunk' }>,
+  ): Promise<void> {
+    const life = this.#life
+    switch (msg.kind) {
+      case 'life':
+        if (!life) return
+        return this.#send2(phone, { kind: 'life', state: life.state() })
+      case 'life-page': {
+        if (!life) return
+        const before = typeof msg.before === 'string' ? msg.before.slice(0, 160) : undefined
+        const limit = Number(msg.limit) || undefined
+        const at = before ? { before } : {}
+        if (msg.list === 'library') {
+          const tab = msg.tab === 'files' ? 'files' : 'made'
+          const p = life.libraryPage({ ...at, ...(limit ? { limit } : {}), tab })
+          return this.#send2(phone, { kind: 'life-page', list: 'library', tab, ...at, ...p })
+        }
+        const kinds = Array.isArray(msg.kinds) ? msg.kinds.slice(0, 7) : []
+        const p = life.feedPage({ ...at, ...(limit ? { limit } : {}), ...(kinds.length ? { kinds } : {}) })
+        return this.#send2(phone, {
+          kind: 'life-page',
+          list: 'feed',
+          ...at,
+          ...(kinds.length ? { kinds } : {}),
+          ...p,
+        })
+      }
+      case 'life-item': {
+        const id = String(msg.id).slice(0, 120)
+        const item = life?.libraryItem(id)
+        return this.#send2(phone, { kind: 'life-item', id, ...(item ? { item } : {}) })
+      }
+      case 'file-chunk': {
+        const id = String(msg.id).slice(0, 120)
+        const offset = Math.max(0, Math.floor(Number(msg.offset) || 0))
+        const path = typeof msg.path === 'string' && msg.path ? msg.path.slice(0, 1000) : undefined
+        const r = life ? life.fileChunk(id, offset, path) : { error: 'not-found' }
+        // File bytes are passed on, never logged.
+        return this.#send2(phone, { kind: 'file-chunk', id, offset, ...r })
+      }
+      case 'life-action': {
+        if (!life) return
+        const { kind: _k, ...action } = msg
+        try {
+          // The state reaches every phone through onChange; this phone gets it in order after its own action.
+          await life.act(action as Parameters<PhoneLife['act']>[0])
+        } catch (e) {
+          const reason = e instanceof LifeActionError ? e.message : 'failed'
+          this.#log(`life action ${action.action} refused: ${reason}`)
+          await this.#send2(phone, { kind: 'error', message: this.#copy.lifeRefused(reason) })
+          return this.#send2(phone, { kind: 'life', state: life.state() })
+        }
+        return this.#lifeSent
+      }
     }
   }
 

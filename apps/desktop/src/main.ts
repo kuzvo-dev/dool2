@@ -17,6 +17,8 @@ import {
   hiddenRunner,
   InMemoryRoutineStore,
   openDaemonStore,
+  PhoneLife,
+  type ProactiveNote,
   ProactiveRunner,
   type RelayBridge,
   skillDirs,
@@ -206,8 +208,26 @@ async function startRelayIfConfigured(): Promise<void> {
     const saved = store?.relayDevice<StoredDevice>()
     const keys = saved ? await importDevice(saved) : await generateDevice(true)
     if (store && !saved) store.saveRelayDevice(await exportDevice(keys))
+    const agentd = session.agentd
+    // The store app's Feed / Ideas / Goals / Library tabs (ADR 0081): routine results, the memory ledger, the
+    // routines and the files Dool2 saved in its own folder (browser downloads and printed PDFs).
+    phoneLife = new PhoneLife({
+      memory: agentd.memoryLedger,
+      routines: () => agentd.routineRunner(),
+      tasks: () => agentd.tasks(),
+      ...(store ? { store } : {}),
+      fileDirs: [join(dataDir(), 'downloads'), join(dataDir(), 'prints')],
+      run: hiddenRunner(agentd),
+      ...(store
+        ? {
+            watch: { on: () => store?.proactiveCheckOn() ?? true, set: (on) => store?.setProactiveCheck(on) },
+          }
+        : {}),
+      notify: tellNote,
+    })
     relayBridge = await startRelayBridge({
       agentd: session.agentd,
+      life: phoneLife,
       relayUrl: RELAY_URL,
       keys,
       ...(store ? { store } : {}),
@@ -231,6 +251,23 @@ async function startRelayIfConfigured(): Promise<void> {
   } catch (err) {
     console.error(`[relay] could not join ${RELAY_URL}:`, err instanceof Error ? err.message : err)
   }
+}
+
+/** The store app's life tabs (ADR 0081), when the relay is on. */
+let phoneLife: PhoneLife | undefined
+
+/**
+ * Something a routine or the proactive check found: the desktop chat, the phone (ADR 0075) and the phone's feed.
+ */
+function tellNote(note: ProactiveNote): void {
+  if (win && !win.isDestroyed()) win.webContents.send('dool2:event', { type: 'text', text: note.text })
+  relayBridge?.notify({
+    source: note.source,
+    text: note.text,
+    at: note.at,
+    ...(note.routineId !== undefined ? { routineId: note.routineId } : {}),
+  })
+  phoneLife?.addNote(note)
 }
 
 /** The tray icon with the big stop (kept referenced so it is not garbage-collected). */
@@ -602,16 +639,8 @@ function startProactive(): void {
     routines: store?.routineStore() ?? new InMemoryRoutineStore(),
     run: hiddenRunner(agentd),
     checkOn: () => store?.proactiveCheckOn() ?? true,
-    notify: (note) => {
-      if (win && !win.isDestroyed()) win.webContents.send('dool2:event', { type: 'text', text: note.text })
-      // And to the person's phone over the relay (ADR 0075): the paired v2 app and the installed app's conversation.
-      relayBridge?.notify({
-        source: note.source,
-        text: note.text,
-        at: note.at,
-        ...(note.routineId !== undefined ? { routineId: note.routineId } : {}),
-      })
-    },
+    // To the desktop chat, the person's phone over the relay (ADR 0075) and the phone's feed (ADR 0081).
+    notify: tellNote,
   })
   proactive.start()
   // The `routines` hand of the code tool works on the same routines as the schedule screen (ADR 0074).
