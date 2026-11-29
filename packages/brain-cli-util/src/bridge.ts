@@ -20,7 +20,7 @@ import type { CliBrainBaseOptions, CliStreamParser, MakeParserOptions, SpawnCli 
  * project the daemon runs in into Dool2's answers. An empty temp folder has none of that. Best-effort mkdir.
  */
 let neutralCwdPath: string | undefined
-function neutralCwd(): string {
+export function neutralCwd(): string {
   if (!neutralCwdPath) {
     neutralCwdPath = join(tmpdir(), 'dool2-brain-cwd')
     try {

@@ -1,4 +1,4 @@
-export { type CliBrainSpec, createCliBrain, runCli } from './bridge.js'
+export { type CliBrainSpec, createCliBrain, neutralCwd, runCli } from './bridge.js'
 export {
   claudeMcpArgs,
   codexMcpArgs,
@@ -7,15 +7,18 @@ export {
   type McpBinding,
   type McpConnector,
   mcpAllowedToolNames,
+  SessionMcp,
 } from './mcp.js'
-export { defaultSpawn, which } from './spawn.js'
+export { defaultSpawn, defaultSpawnStream, which } from './spawn.js'
 export { renderTranscript } from './transcript.js'
 export type {
   CliBrainBaseOptions,
   CliExit,
   CliProcess,
   CliStreamParser,
+  CliStreamProcess,
   MakeParserOptions,
   SpawnCli,
+  SpawnCliStream,
   WhichFn,
 } from './types.js'

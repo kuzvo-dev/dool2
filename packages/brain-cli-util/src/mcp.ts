@@ -96,3 +96,46 @@ export function codexMcpArgs(binding: McpBinding): string[] {
     `${base}.default_tools_approval_mode="approve"`,
   ]
 }
+
+/**
+ * The tool server of a resident program (one per program start, not per turn). The CLI attaches its MCP servers when
+ * it starts, so the server must outlive a turn; but each turn brings its own handler (a fresh sandbox + gate), so the
+ * server routes every call to the handler of the turn running now. A call that arrives between turns is refused.
+ *
+ * The socket, its private 0700 folder and the 0600 token file are made by `open()` for one program and removed by
+ * `close()`, so a program started again (crash, idle, a new segment) always gets a fresh endpoint and a fresh token.
+ */
+export class SessionMcp {
+  #handler: ToolHandler | undefined
+  #binding: McpBinding | undefined
+
+  constructor(private readonly connector: McpConnector) {}
+
+  /** Route calls to this turn's handler (undefined: no turn runs, calls are refused). */
+  use(handler: ToolHandler | undefined): void {
+    this.#handler = handler
+  }
+
+  /** Start a fresh server for a new program (closing the previous one) and return how the CLI reaches it. */
+  async open(): Promise<McpBinding> {
+    await this.close()
+    this.#binding = await this.connector(async (call) => {
+      const h = this.#handler
+      if (!h)
+        return {
+          id: call.id,
+          content: 'Error: no turn is running, so this tool call was not run.',
+          isError: true,
+        }
+      return h(call)
+    })
+    return this.#binding
+  }
+
+  /** Stop the server and remove its folder and token. Idempotent. */
+  async close(): Promise<void> {
+    const b = this.#binding
+    this.#binding = undefined
+    if (b) await b.close()
+  }
+}
