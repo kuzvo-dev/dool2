@@ -28,6 +28,24 @@ function fakeCaller(responses: Record<string, unknown> = {}): BrowserCallerLike 
 }
 
 describe('createPageBridge', () => {
+  it('goto rejects with the browser error when the address could not be opened at all', async () => {
+    const caller = fakeCaller({
+      open: {
+        tabId: 3,
+        outcome: 'failed',
+        errorText: 'net::ERR_NAME_NOT_RESOLVED',
+        note: 'could not be opened: net::ERR_NAME_NOT_RESOLVED',
+      },
+    })
+    const page = createPageBridge(caller)
+    await expect(page.goto('https://no-such-host.test')).rejects.toThrow(/ERR_NAME_NOT_RESOLVED/)
+  })
+
+  it('goto resolves for a slow page that was stopped at the deadline', async () => {
+    const caller = fakeCaller({ open: { tabId: 3, outcome: 'stopped', note: 'still loading' } })
+    await expect(createPageBridge(caller).goto('https://slow.test')).resolves.toBeUndefined()
+  })
+
   it('goto opens a tab and snapshot returns the page', async () => {
     const caller = fakeCaller()
     const page = createPageBridge(caller)

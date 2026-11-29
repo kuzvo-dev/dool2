@@ -286,6 +286,10 @@ interface PageOpts {
   frameTree?: { frameTree: unknown }
   /** Per-frameId canned FRAME_WALK result (text + child boxes). Default: top frame → { text: snapshot } */
   frameWalk?: Record<string, FrameWalkFake>
+  /** What the readiness probe sees (default: a complete page with text) */
+  readiness?: { state: string; text: boolean }
+  /** Page.navigate's errorText (a navigation that fails outright, e.g. no such host) */
+  navError?: string
   /** Per-frameId canned click/type prep result */
   framePrep?: Record<string, PrepFake>
 }
@@ -296,6 +300,7 @@ class FakePage implements CdpPageLike {
   closed = false
   readonly sent: { method: string; params?: Record<string, unknown> }[] = []
   readonly navigated: string[] = []
+  historyIndex = -1
   /** The last expression Runtime.evaluate was asked to run (the data-path fetch), for asserting how fetch runs */
   lastEvalExpr = ''
   /** Element count the cheap signature probe reads; bump it to simulate a real DOM change between snapshots */
@@ -325,6 +330,20 @@ class FakePage implements CdpPageLike {
         frameTree: { frame: { id: `F-${this.targetId}`, loaderId: this.session.loaderId } },
       }) as unknown as T
     if (method === 'Page.printToPDF') return { data: FAKE_PDF } as unknown as T
+    if (method === 'Page.navigate') {
+      this.navigated.push(String(params.url))
+      this.historyIndex = this.navigated.length - 1
+      return (this.opts.navError ? { errorText: this.opts.navError } : { loaderId: 'L' }) as unknown as T
+    }
+    if (method === 'Page.getNavigationHistory')
+      return {
+        currentIndex: this.historyIndex,
+        entries: this.navigated.map((url, id) => ({ id, url })),
+      } as unknown as T
+    if (method === 'Page.navigateToHistoryEntry') {
+      this.historyIndex = Number(params.entryId)
+      return {} as T
+    }
     if (method === 'Page.captureScreenshot')
       return { data: this.opts.screenshot ?? 'JPEGDATA' } as unknown as T
     if (method === 'Runtime.evaluate') {
@@ -353,7 +372,7 @@ class FakePage implements CdpPageLike {
   }
   /** Answers an isolated-world probe the caller makes (no real JS runs) */
   private probe(fn: string): unknown {
-    if (fn.includes('readyState')) return true
+    if (fn.includes('readyState')) return this.opts.readiness ?? { state: 'complete', text: true }
     if (fn.includes('innerWidth')) return { w: 1000, h: 800 }
     if (fn.includes('getElementsByTagName')) return { u: this.opts.url, n: this.elementCount }
     if (fn.includes('location.href')) return { url: this.opts.url, title: this.opts.title }
@@ -1327,5 +1346,89 @@ describe('CdpBrowserCaller ref identity', () => {
     page.session.setLive('F-T0', [])
     expect(await c.call('describe', { tabId, ref: 'e2' })).toMatchObject({ found: false })
     expect(await c.call('describe', { tabId, ref: 'e9' })).toEqual({ found: false })
+  })
+})
+
+describe('CdpBrowserCaller navigation results', () => {
+  it('a navigation that fails outright returns its errorText at once instead of waiting out the deadline', async () => {
+    const { c } = caller(
+      (i) =>
+        new FakePage(`T${i}`, {
+          url: 'chrome-error://chromewebdata/',
+          title: '',
+          navError: 'net::ERR_NAME_NOT_RESOLVED',
+        }),
+    )
+    const started = Date.now()
+    const r = (await c.call('open', { url: 'https://no-such-host.test/' }, 30_000)) as {
+      tabId: number
+      outcome: string
+      errorText?: string
+      note: string
+    }
+    expect(Date.now() - started).toBeLessThan(2_000)
+    expect(r.tabId).toBe(1)
+    expect(r.outcome).toBe('failed')
+    expect(r.errorText).toBe('net::ERR_NAME_NOT_RESOLVED')
+    expect(r.note).toContain('could not be opened: net::ERR_NAME_NOT_RESOLVED')
+    const n = (await c.call('navigate', { tabId: r.tabId, url: 'https://no-such-host.test/2' })) as {
+      outcome: string
+    }
+    expect(n.outcome).toBe('failed')
+  })
+
+  it('a cancelled navigation (ERR_ABORTED, e.g. a download) is not a failure', async () => {
+    const { c } = caller(
+      (i) => new FakePage(`T${i}`, { url: 'https://a.test/', title: 'a', navError: 'net::ERR_ABORTED' }),
+    )
+    const r = (await c.call('open', { url: 'https://a.test/file.zip' })) as { outcome: string; note: string }
+    expect(r.outcome).toBe('loaded')
+    expect(r.note).toContain('ERR_ABORTED')
+  })
+
+  it('at the deadline it stops loading and says the content was there but still loading', async () => {
+    const { c, browser } = caller(
+      (i) =>
+        new FakePage(`T${i}`, {
+          url: 'https://slow.test/',
+          title: 's',
+          readiness: { state: 'loading', text: true },
+        }),
+    )
+    const r = (await c.call('open', { url: 'https://slow.test/' }, 400)) as { outcome: string; note: string }
+    expect(r.outcome).toBe('stopped')
+    expect(r.note).toMatch(/still loading after 1 s, so loading was stopped/)
+    expect((browser.pages[0] as FakePage).sent.some((x) => x.method === 'Page.stopLoading')).toBe(true)
+  })
+
+  it('at the deadline with nothing on the page it says the page did not load', async () => {
+    const { c, browser } = caller(
+      (i) =>
+        new FakePage(`T${i}`, {
+          url: 'https://down.test/',
+          title: '',
+          readiness: { state: 'loading', text: false },
+        }),
+    )
+    const { tabId } = (await c.call('open', { url: 'https://down.test/' }, 300)) as { tabId: number }
+    const r = (await c.call('navigate', { tabId, url: 'https://down.test/2' }, 300)) as {
+      outcome: string
+      note: string
+    }
+    expect(r.outcome).toBe('not-loaded')
+    expect(r.note).toMatch(/did not load within 1 s; loading was stopped/)
+    expect((browser.pages[0] as FakePage).sent.filter((x) => x.method === 'Page.stopLoading')).toHaveLength(2)
+  })
+
+  it('back goes one history entry back, and says so when there is none', async () => {
+    const { c, browser } = caller((i) => new FakePage(`T${i}`, { url: 'https://h.test/', title: 'h' }))
+    const { tabId } = (await c.call('open', { url: 'https://h.test/1' })) as { tabId: number }
+    const none = (await c.call('back', { tabId })) as { note: string }
+    expect(none.note).toContain('no earlier page')
+    await c.call('navigate', { tabId, url: 'https://h.test/2' })
+    const r = (await c.call('back', { tabId })) as { outcome: string }
+    expect(r.outcome).toBe('loaded')
+    const page = browser.pages[0] as FakePage
+    expect(page.sent.find((x) => x.method === 'Page.navigateToHistoryEntry')?.params).toEqual({ entryId: 0 })
   })
 })
