@@ -1,0 +1,6 @@
+{
+  "loginMarkers": [
+    "로그인이 필요한 서비스|아이디 저장|비밀번호 찾기"
+  ],
+  "minIntervalSec": 600
+}

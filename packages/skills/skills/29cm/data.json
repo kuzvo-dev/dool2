@@ -1,0 +1,11 @@
+{
+  "paths": [
+    {
+      "name": "search_found",
+      "url": "https://29cm.co.kr/api/v*/listing/items",
+      "method": "GET",
+      "pick": "data.list",
+      "notes": "the page loads this itself (response URL regex //api/v\\d+/listing/items/); try page.fetch on it with the page's own query"
+    }
+  ]
+}

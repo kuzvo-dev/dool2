@@ -1,0 +1,6 @@
+{
+  "loginMarkers": [
+    "아이디 찾기|비밀번호 찾기|로그인 상태 유지"
+  ],
+  "minIntervalSec": 600
+}

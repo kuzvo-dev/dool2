@@ -1,0 +1,11 @@
+{
+  "paths": [
+    {
+      "name": "search_items",
+      "url": "https://zigzag.kr/graphql/GetSearchResult",
+      "method": "GET",
+      "pick": "data.search_result.ui_item_list",
+      "notes": "the page loads this itself (response URL regex //graphql/GetSearchResult/); try page.fetch on it with the page's own query"
+    }
+  ]
+}

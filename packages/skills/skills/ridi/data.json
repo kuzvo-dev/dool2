@@ -1,0 +1,12 @@
+{
+  "paths": [
+    {
+      "name": "search_found",
+      "url": "https://ridibooks.com/search?q={{keyword|url}}",
+      "method": "GET",
+      "embedded": "script#__NEXT_DATA__",
+      "pick": "props.pageProps.gridData.riGrid.grid.cells.*.cell__SearchBookListWithTab.books",
+      "notes": "JSON embedded in the page HTML; read by v1 tool search"
+    }
+  ]
+}

@@ -1,0 +1,16 @@
+{
+  "points": [
+    {
+      "effect": "pay",
+      "text": "^\\s*(?:[\\d,]+\\s*원\\s*)?(?:결제|구매|주문|예약|예매)하기\\s*$",
+      "on": "*.tworld.co.kr/*",
+      "note": "v1 tool change_plan (pay): common final buttons"
+    },
+    {
+      "effect": "delete",
+      "text": "^\\s*해지\\s*$",
+      "on": "*.tworld.co.kr/*",
+      "note": "v1 tool addons (pay): button named in the v1 hand-off"
+    }
+  ]
+}

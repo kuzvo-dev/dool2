@@ -1,0 +1,28 @@
+{
+  "points": [
+    {
+      "effect": "contact",
+      "text": "^\\s*보내기\\s*$",
+      "on": "*.joongna.com/*",
+      "note": "v1 tool send_chat (contact): button named in the v1 hand-off"
+    },
+    {
+      "effect": "contact",
+      "text": "^\\s*(?:보내기|전송|등록|게시)\\s*$",
+      "on": "*.joongna.com/*",
+      "note": "v1 tool send_chat (contact): common final buttons"
+    },
+    {
+      "effect": "contact",
+      "text": "^\\s*등록\\s*$",
+      "on": "*.joongna.com/*",
+      "note": "v1 tool prepare_listing (contact): button named in the v1 hand-off"
+    },
+    {
+      "effect": "contact",
+      "text": "^\\s*등록하기\\s*$",
+      "on": "*.joongna.com/*",
+      "note": "v1 tool prepare_listing (contact): button named in the v1 hand-off"
+    }
+  ]
+}

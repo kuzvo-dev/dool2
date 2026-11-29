@@ -1,0 +1,11 @@
+{
+  "paths": [
+    {
+      "name": "best_found",
+      "url": "https://millie.co.kr/public/rank/millie/",
+      "method": "GET",
+      "pick": "data",
+      "notes": "the page loads this itself (response URL regex //public/rank/millie/\\?/); try page.fetch on it with the page's own query"
+    }
+  ]
+}

@@ -1,0 +1,32 @@
+{
+  "paths": [
+    {
+      "name": "complexes_found",
+      "url": "https://fin.land.naver.com/search/autocomplete/complexeskeyword=",
+      "method": "GET",
+      "pick": "result.list",
+      "notes": "the page loads this itself (response URL regex //search/autocomplete/complexes\\?keyword=/); try page.fetch on it with the page's own query"
+    },
+    {
+      "name": "trades_groups",
+      "url": "https://fin.land.naver.com/complex/pyeongGroupscomplexNumber={{complex_id}}",
+      "method": "GET",
+      "pick": "result",
+      "notes": "the page loads this itself (response URL regex //complex/pyeongGroups\\?complexNumber={{complex_id}}/); try page.fetch on it with the page's own query"
+    },
+    {
+      "name": "trades_rows",
+      "url": "https://fin.land.naver.com/complex/pyeong/realPrice/listcomplexNumber={{complex_id}}&*pyeongTypeNumber={{#pyeong_type}}{{pyeong_type}}{{/pyeong_type}}{{^pyeong_type}}[1-9]**{{/pyeong_type}}&*tradeType={{trade}}",
+      "method": "GET",
+      "pick": "result",
+      "notes": "the page loads this itself (response URL regex //complex/pyeong/realPrice/list\\?complexNumber={{complex_id}}&.*pyeongTypeNumber={{#pyeong_type}}{{pyeong_type}}{{/pyeong_type}}{{^pyeong_type}}[1-9]\\d*{{/pyeong_type}}&.*tradeType={{trade}}/); try page.fetch on it with the page's own query"
+    },
+    {
+      "name": "trades_rows",
+      "url": "https://fin.land.naver.com/complex/pyeong/realPrice/listcomplexNumber={{complex_id}}&*pyeongTypeNumber={{#pyeong_type}}{{pyeong_type}}{{/pyeong_type}}{{^pyeong_type}}[1-9]**{{/pyeong_type}}&*tradeType={{trade}}",
+      "method": "GET",
+      "pick": "result",
+      "notes": "the page loads this itself (response URL regex //complex/pyeong/realPrice/list\\?complexNumber={{complex_id}}&.*pyeongTypeNumber={{#pyeong_type}}{{pyeong_type}}{{/pyeong_type}}{{^pyeong_type}}[1-9]\\d*{{/pyeong_type}}&.*tradeType={{trade}}/); try page.fetch on it with the page's own query"
+    }
+  ]
+}

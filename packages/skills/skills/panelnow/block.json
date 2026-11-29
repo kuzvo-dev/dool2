@@ -1,0 +1,6 @@
+{
+  "loginMarkers": [
+    "로그인\\s+회원가입"
+  ],
+  "minIntervalSec": 1800
+}

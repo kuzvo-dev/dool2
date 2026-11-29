@@ -1,0 +1,18 @@
+{
+  "paths": [
+    {
+      "name": "nonpay_list",
+      "url": "https://hira.or.kr/selectNpayDamtPubList.do",
+      "method": "GET",
+      "pick": "dsNpayDamtPubList",
+      "notes": "the page loads this itself (response URL regex /selectNpayDamtPubList\\.do/); try page.fetch on it with the page's own query"
+    },
+    {
+      "name": "nonpay_list",
+      "url": "https://hira.or.kr/selectNpayDamtPubList.do",
+      "method": "GET",
+      "pick": "dsNpayDamtPubList",
+      "notes": "the page loads this itself (response URL regex /selectNpayDamtPubList\\.do/); try page.fetch on it with the page's own query"
+    }
+  ]
+}

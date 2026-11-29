@@ -1,0 +1,11 @@
+{
+  "paths": [
+    {
+      "name": "search_res",
+      "url": "https://daisomall.co.kr/ssn/search/SearchGoods",
+      "method": "GET",
+      "pick": "resultSet.result.-1",
+      "notes": "the page loads this itself (response URL regex //ssn/search/SearchGoods\\?/); try page.fetch on it with the page's own query"
+    }
+  ]
+}
