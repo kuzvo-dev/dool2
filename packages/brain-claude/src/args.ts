@@ -28,9 +28,19 @@ export const CLAUDE_STREAM_FLAGS = [
   '--include-partial-messages',
 ] as const
 
+/**
+ * Keep the person's own Claude Code setup out of Dool2's session (ADR 0071). `--setting-sources ""` loads none of the
+ * user, project or local settings files, so their hooks (a SessionStart hook's output would land in the context),
+ * enabled plugins, permissions and CLAUDE.md stay out; `--disable-slash-commands` drops skills and commands. Sign-in
+ * is untouched: the CLI still reads its own credentials (unlike `--bare`, which turns the subscription sign-in off).
+ * Checked on Claude Code 2.1.325: the init event lists no user plugins, skills or commands and no hook runs
+ * (fixtures/isolated-init.jsonl).
+ */
+export const CLAUDE_ISOLATION_FLAGS = ['--setting-sources', '', '--disable-slash-commands'] as const
+
 /** Build the argv for one turn. A pure function, pinned by tests. */
 export function buildClaudeArgs(input: TurnInput, opts: ClaudeBrainOptions): string[] {
-  const out: string[] = [...CLAUDE_STREAM_FLAGS]
+  const out: string[] = [...CLAUDE_STREAM_FLAGS, ...CLAUDE_ISOLATION_FLAGS]
   if (input.system) out.push('--append-system-prompt', input.system)
   // A per-request model (a side job on the small model, ADR 0051) wins over the configured one.
   out.push('--model', input.model || opts.model || CLAUDE_DEFAULT_MODEL)

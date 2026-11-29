@@ -3,6 +3,7 @@ export {
   buildClaudeStdin,
   CLAUDE_BINARY,
   CLAUDE_DEFAULT_MODEL,
+  CLAUDE_ISOLATION_FLAGS,
   CLAUDE_STREAM_FLAGS,
 } from './args.js'
 export { claudeLoggedIn, createClaudeBrain } from './brain.js'
