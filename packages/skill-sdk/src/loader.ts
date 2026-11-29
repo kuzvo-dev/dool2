@@ -20,10 +20,12 @@ import {
   parseSkillBlock,
   parseSkillData,
   parseSkillFunction,
+  parseSkillRecipe,
   parseSkillRisk,
   type SkillBlock,
   type SkillData,
   type SkillFunction,
+  type SkillRecipe,
   type SkillRisk,
   type SkillSource,
   sourceRank,
@@ -44,6 +46,8 @@ export interface LoadedSkill {
   risk?: SkillRisk
   /** Blocking notes from `block.json`. */
   block?: SkillBlock
+  /** A recipe's metadata from `recipe.json` (ADR 0055). */
+  recipe?: SkillRecipe
   /** Problems found in the sibling files; the broken parts were left out. */
   issues?: string[]
 }
@@ -150,6 +154,12 @@ function loadExtras(skillDir: string, skill: LoadedSkill): string[] {
     const r = parseSkillBlock(block)
     issues.push(...r.problems)
     if (r.block && Object.keys(r.block).length > 0) skill.block = r.block
+  }
+  const recipe = readJson(skillDir, 'recipe.json', issues)
+  if (recipe !== undefined) {
+    const r = parseSkillRecipe(recipe)
+    issues.push(...r.problems)
+    if (r.recipe) skill.recipe = r.recipe
   }
   return issues
 }

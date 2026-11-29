@@ -4,7 +4,6 @@ import { join } from 'node:path'
 import type { ToolCall } from '@dool2/core'
 import { type EngineSkill, runTurn, scriptedBrain, type TurnResult } from '@dool2/engine'
 import { type HostBridges, makeFakeBridges, type PageSnapshot } from '@dool2/sandbox'
-import { loadSkillsFromDir } from '@dool2/skill-sdk/loader'
 import { afterEach, describe, expect, it } from 'vitest'
 import { RecipeBook } from './recipes.js'
 
@@ -93,8 +92,8 @@ async function learn(): Promise<{ book: RecipeBook; id: string }> {
   return { book, id: saved?.id ?? '' }
 }
 
-function loaded(): EngineSkill[] {
-  return loadSkillsFromDir(dir, { source: 'user-local' })
+function loadedSkills(): EngineSkill[] {
+  return new RecipeBook({ dir }).skills()
 }
 
 async function replay(bridges: HostBridges, id: string, q: string): Promise<TurnResult> {
@@ -109,7 +108,7 @@ async function replay(bridges: HostBridges, id: string, q: string): Promise<Turn
     [{ kind: 'turn_end', stop: 'done' }],
   ])
   return runTurn(
-    { brain, bridges, level: 'auto', skills: loaded() },
+    { brain, bridges, level: 'auto', skills: loadedSkills() },
     { message: `find "${q}" and add to cart` },
   )
 }
@@ -128,6 +127,15 @@ describe('recipes: capture after a passed turn, replay whole', () => {
     const r = await replay(bridges, id, 'water')
     expect(bridges.log).toEqual(['goto https://shop.test/search?q=water', 'click Add to cart'])
     expect(output(r)).toBe('added')
+    // Offered on a request that reads like the one it was learned from, and the replay counted as a hit.
+    expect(r.system).toContain(`skills["${id}"].replay(args)`)
+    expect(r.recipes.map((e) => e.event)).toEqual(['offered', 'hit'])
+    const hit = r.recipes[1]
+    expect(hit?.savedMs).toBeGreaterThanOrEqual(0)
+    expect(book.record(r.recipes)).toEqual([])
+    expect(book.meta(id)).toMatchObject({ offered: 1, hits: 1, misses: 0 })
+    // A replay is not learned again as a new recipe.
+    expect(book.capture('find "water" and add to cart', undefined, passed(r))).toBeUndefined()
     // Each acting step still went through the gate.
     expect(r.gateDecisions.map((d) => d.label)).toEqual(['goto https://shop.test/search?q=water', 'click e3'])
   })
@@ -140,6 +148,25 @@ describe('recipes: capture after a passed turn, replay whole', () => {
     const out = JSON.parse(output(r))
     expect(out).toMatchObject({ ok: false, recipe: 'stopped', step: 2, of: 2, changed: { kind: 'element' } })
     expect(out.page.names).toContain('Put in bag')
+    expect(r.recipes.at(-1)).toMatchObject({ event: 'miss', step: 2, reason: 'element' })
+  })
+
+  it('offers a recipe only on a request that reads like it, and forgets one that keeps stopping', async () => {
+    const { book, id } = await learn()
+    const other = await runTurn(
+      {
+        brain: scriptedBrain([[{ kind: 'turn_end', stop: 'done' }]]),
+        bridges: shop(),
+        skills: book.skills(),
+      },
+      { message: 'what is the weather tomorrow', url: 'https://shop.test/' },
+    )
+    expect(other.recipes).toEqual([])
+    expect(other.system).not.toContain(id)
+    const miss = { event: 'miss' as const, id, step: 2, reason: 'element' }
+    expect(book.record([miss, miss])).toEqual([])
+    expect(book.record([miss])).toEqual([id])
+    expect(book.skills()).toEqual([])
   })
 
   it('does not capture a turn the finish check did not pass', async () => {

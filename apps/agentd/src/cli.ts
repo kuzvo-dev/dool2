@@ -159,7 +159,17 @@ function printEvent(event: AgentdEvent): void {
       break
     }
     case 'recipe':
-      console.log(`  [recipe] ${event.updated ? 'refreshed' : 'kept'} ${event.id} (${event.steps} steps)`)
+      if (event.event === 'saved')
+        console.log(`  [recipe] ${event.updated ? 'refreshed' : 'kept'} ${event.id} (${event.steps} steps)`)
+      else if (event.event === 'hit')
+        console.log(
+          `  [recipe] replayed ${event.id} in ${event.ms ?? '?'} ms (saved ${event.savedMs ?? 0} ms)`,
+        )
+      else if (event.event === 'miss')
+        console.log(
+          `  [recipe] ${event.id} stopped at step ${event.step ?? '?'} (${event.reason ?? 'changed'})`,
+        )
+      else console.log(`  [recipe] ${event.event} ${event.id}`)
       break
     case 'turn_end':
       console.log(`  [turn end: ${event.stop}]`)

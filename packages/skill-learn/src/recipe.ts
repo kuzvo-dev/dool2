@@ -123,6 +123,8 @@ export function captureRecipe(turn: RecipeTurn, previous?: RecipeMeta): Captured
   const okRuns = turn.runs.filter((r) => r.ok)
   if (okRuns.length === 0) return undefined
   if (okRuns.some((r) => /\bvault\s*\./.test(r.code))) return undefined
+  // A turn that replayed a recipe is already counted on that recipe; it is not learned again as a new one.
+  if (okRuns.some((r) => /\bskills\s*\[\s*["'`]recipe-/.test(r.code))) return undefined
   if (!okRuns.some((r) => /\bpage\s*\.|\bskills\s*[.[]/.test(r.code))) return undefined
 
   const kept = okRuns.filter((r, i) => i === okRuns.length - 1 || !isLookAround(r))

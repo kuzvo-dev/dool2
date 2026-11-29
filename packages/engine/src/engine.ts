@@ -152,7 +152,25 @@ export type TranscriptItem =
   | ({ kind: 'finish_check'; round: number } & FinishVerdict)
   /** A latency the brain measured (ready, request, first token), for the eval loop and the activity log. */
   | { kind: 'metric'; metric: BrainMetric }
+  /** A recipe (ADR 0055) was offered on this message, or its replay reached the end (hit) or stopped (miss). */
+  | ({ kind: 'recipe' } & RecipeEvent)
   | { kind: 'turn_end'; stop: 'done' | 'tool' | 'error' | 'aborted' }
+
+/**
+ * One recipe metric (ADR 0055). `offered`: the recipe rode on the message (likeness to its requests). `hit`: its replay
+ * ran every step; `savedMs` is the time its steps took when the AI did them minus the replay's time. `miss`: the
+ * replay stopped at `step` (`reason`: page, element, gate or error) and the AI carried on.
+ */
+export interface RecipeEvent {
+  event: 'offered' | 'hit' | 'miss'
+  id: string
+  likeness?: number
+  steps?: number
+  step?: number
+  ms?: number
+  savedMs?: number
+  reason?: string
+}
 
 /**
  * What Dool2 is doing now, for one status line the client updates in place (ADR 0053). The client words it from its
@@ -189,6 +207,8 @@ export interface TurnResult {
   usage: Extract<TranscriptItem, { kind: 'usage' }>[]
   /** What each `code` call did (source, refs it acted on, timing), for recipe capture (ADR 0055). */
   codeRuns: CodeRun[]
+  /** Recipes offered, hit and missed this turn (ADR 0055). */
+  recipes: RecipeEvent[]
   /** How the turn ended. */
   stop: 'done' | 'error' | 'aborted'
 }
@@ -237,7 +257,7 @@ export async function runTurn(opts: EngineOptions, request: TurnRequest): Promis
   const isSequential = opts.isSequentialTool ?? defaultIsSequentialTool
   const controller = request.controller ?? new RunController()
 
-  const { system, injected, matched, parts } = assembleSystemPrompt(
+  const { system, injected, matched, recipes, parts } = assembleSystemPrompt(
     { ...(request.url !== undefined ? { url: request.url } : {}), message: request.message },
     opts.skills ?? [],
     opts.pinned !== undefined ? { pinned: opts.pinned } : {},
@@ -310,11 +330,48 @@ export async function runTurn(opts: EngineOptions, request: TurnRequest): Promis
   const classify = risks.length > 0 ? withSkillRisk(opts.classify ?? defaultClassify, risks) : opts.classify
   const prelude = skillPrelude(matched)
 
+  // Recipes (ADR 0055): say which rode on the message, and turn each replay's note into a hit or a miss.
+  const recipeLog: RecipeEvent[] = []
+  const recipeOf = new Map(matched.flatMap((s) => (s.recipe ? [[s.meta.id, s.recipe] as const] : [])))
+  const recipeEvent = (e: RecipeEvent): void => {
+    recipeLog.push(e)
+    emit({ kind: 'recipe', ...e })
+  }
+  for (const r of recipes)
+    recipeEvent({ event: 'offered', id: r.id, likeness: Math.round(r.likeness * 100) / 100 })
+  const onNote = (note: unknown): void => {
+    if (!note || typeof note !== 'object') return
+    const n = note as Record<string, unknown>
+    const id = typeof n.recipe === 'string' ? n.recipe : undefined
+    const recipe = id !== undefined ? recipeOf.get(id) : undefined
+    if (!id || !recipe || (n.event !== 'hit' && n.event !== 'miss')) return
+    const ms = typeof n.ms === 'number' && n.ms >= 0 ? Math.round(n.ms) : undefined
+    const steps = typeof n.steps === 'number' ? n.steps : recipe.steps
+    if (n.event === 'hit') {
+      recipeEvent({
+        event: 'hit',
+        id,
+        steps,
+        ...(ms !== undefined ? { ms, savedMs: Math.max(0, recipe.baselineMs - ms) } : {}),
+      })
+    } else {
+      recipeEvent({
+        event: 'miss',
+        id,
+        steps,
+        ...(typeof n.step === 'number' ? { step: n.step } : {}),
+        ...(ms !== undefined ? { ms } : {}),
+        ...(typeof n.kind === 'string' ? { reason: n.kind } : {}),
+      })
+    }
+  }
+
   const runtime = createToolRuntime({
     bridges: opts.bridges,
     ...(opts.level !== undefined ? { level: opts.level } : {}),
     ...(classify !== undefined ? { classify } : {}),
     ...(prelude !== undefined ? { prelude } : {}),
+    ...(recipeOf.size > 0 ? { onNote } : {}),
     ...(opts.limits !== undefined ? { limits: opts.limits } : {}),
     ...(opts.approved !== undefined ? { approved: opts.approved } : {}),
     ...(opts.now !== undefined ? { now: opts.now } : {}),
@@ -523,6 +580,7 @@ export async function runTurn(opts: EngineOptions, request: TurnRequest): Promis
     consumedApprovals: runtime.consumedApprovals,
     usage: usageLog,
     codeRuns: runtime.codeRuns,
+    recipes: recipeLog,
     stop,
   }
 }

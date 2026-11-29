@@ -94,6 +94,8 @@ export interface ToolRuntimeOptions {
    * It runs through the same bridges and gate as any code.
    */
   prelude?: string
+  /** Data code passed to `__dool2_note` (recipe hits and misses, ADR 0055), with the code call id. */
+  onNote?: (note: unknown, callId: string) => void
 }
 
 /** The page node an acting call targeted, as the latest snapshot named it, and the page it was on. */
@@ -335,9 +337,11 @@ export function createToolRuntime(opts: ToolRuntimeOptions): ToolRuntime {
       })
   }
 
+  const onNote = opts.onNote
   const sandbox = new Sandbox({
     bridges,
     onAction,
+    ...(onNote ? { onNote: (note: unknown, run: RunContext) => onNote(note, run.id) } : {}),
     ...(opts.limits !== undefined ? { limits: opts.limits } : {}),
   })
 

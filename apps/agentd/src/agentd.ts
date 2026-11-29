@@ -39,6 +39,7 @@ import {
   type EngineSkill,
   type GateDecisionLog,
   type ProgressPhase,
+  type RecipeEvent,
   type RefinedAction,
   RunController,
   runTurn,
@@ -130,6 +131,10 @@ export type AgentdEvent =
    * Recipes (ADR 0055): the steps of a request that got done were kept as a user-local skill function (`saved`).
    */
   | { type: 'recipe'; event: 'saved'; id: string; updated: boolean; steps: number; params: string[] }
+  /** A recipe was offered on the message, or its replay ran every step (hit, with time saved) or stopped (miss). */
+  | ({ type: 'recipe' } & RecipeEvent)
+  /** A recipe that stopped more often than it worked was forgotten. */
+  | { type: 'recipe'; event: 'forgot'; id: string }
   | { type: 'turn_end'; stop: TurnResult['stop'] }
 
 /** What the phone needs to sign an action: the exact envelope and its hash, plus the facts to show the user. */
@@ -628,7 +633,7 @@ export class Agentd {
         {
           brain: this.#brain,
           bridges: this.#bridges,
-          skills: this.#skills,
+          skills: this.#recipes ? [...this.#skills, ...this.#recipes.skills()] : this.#skills,
           level,
           classify,
           cache: this.#cache,
@@ -732,6 +737,9 @@ export class Agentd {
     }
 
     // Recipes (ADR 0055): keep the steps of a request that got done, for the next request like it.
+    // Offered/hit/miss were streamed live; count them on each recipe and forget one that keeps stopping.
+    for (const id of this.#recipes?.record(result.recipes) ?? [])
+      emit({ type: 'recipe', event: 'forgot', id })
     const saved = this.#recipes?.capture(message, opts.url, result)
     if (saved) emit({ type: 'recipe', event: 'saved', ...saved })
 
@@ -930,6 +938,10 @@ function toTranscriptEvent(item: TranscriptItem | StatusItem): AgentdEvent {
       }
     case 'metric':
       return { type: 'metric', ...item.metric }
+    case 'recipe': {
+      const { kind: _kind, ...event } = item
+      return { type: 'recipe', ...event }
+    }
     case 'turn_end':
       return { type: 'turn_end', stop: item.stop === 'tool' ? 'done' : item.stop }
   }

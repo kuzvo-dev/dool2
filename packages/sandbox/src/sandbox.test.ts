@@ -21,6 +21,19 @@ afterEach(() => {
 })
 
 describe('Sandbox', () => {
+  it('hands __dool2_note data to onNote only when it is set, and nothing back to the code', async () => {
+    const notes: unknown[] = []
+    const box = new Sandbox({ bridges: makeFakeBridges(), onNote: (n, run) => notes.push({ n, id: run.id }) })
+    boxes.push(box)
+    const r = await box.run('__dool2_note({ event: "hit", ms: 3 })', { id: 'c1' })
+    expect(r.ok).toBe(true)
+    expect(r.value).toBeUndefined()
+    await box.run('__dool2_note({ big: "x".repeat(5000) })')
+    expect(notes).toEqual([{ n: { event: 'hit', ms: 3 }, id: 'c1' }])
+    const plain = sandbox()
+    expect((await plain.run('typeof __dool2_note')).value).toBe('undefined')
+  })
+
   it('evaluates an expression and captures console output', async () => {
     const box = sandbox()
     const r = await box.run('1 + 1')

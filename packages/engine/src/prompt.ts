@@ -4,11 +4,13 @@
 
 import type { SystemPart } from '@dool2/core'
 import {
+  requestLikeness,
   resolveSkills,
   type SkillBlock,
   type SkillData,
   type SkillFunction,
   type SkillMeta,
+  type SkillRecipe,
   type SkillRisk,
 } from '@dool2/skill-sdk'
 import { BASE_RULES, PERSONA } from './prompt-files.gen.js'
@@ -27,6 +29,20 @@ export interface EngineSkill {
   risk?: SkillRisk
   /** Blocking notes (block.json), listed in the prompt when the skill matches. */
   block?: SkillBlock
+  /** A recipe's metadata (recipe.json, ADR 0055): offered only on a request that reads like one it was learned from. */
+  recipe?: SkillRecipe
+}
+
+/** A recipe is offered when the message reads at least this much like one of its requests (v1 measured, ADR 0044). */
+export const RECIPE_MIN_LIKE = 0.34
+/** Most recipes offered on one message. */
+export const MAX_RECIPES_OFFERED = 2
+
+/** How much a message reads like the requests a recipe was learned from (the best of them), 0..1. */
+export function recipeLikeness(message: string, recipe: SkillRecipe): number {
+  let best = 0
+  for (const r of [...recipe.requests, recipe.template]) best = Math.max(best, requestLikeness(message, r))
+  return best
 }
 
 /** The signals the resolver scores skills against for a turn. */
@@ -51,6 +67,8 @@ export interface AssembledPrompt {
   injected: InjectedSkill[]
   /** The matched skills themselves (same order), for the prelude and the risk-aware classifier. */
   matched: EngineSkill[]
+  /** The recipes among them and how much the message read like each (ADR 0055). */
+  recipes: { id: string; likeness: number }[]
   /**
    * The same prompt as parts (ADR 0050): the stable prefix (base + pinned instructions) marked cacheable, then the
    * matched skills, which change with the tab and the message and so sit after the cache breakpoint.
@@ -89,12 +107,25 @@ export function assembleSystemPrompt(
     skills.map((s) => s.meta),
   )
 
+  // A recipe rides only on a message that reads like a request it was learned from, and at most two do.
+  const recipes: { id: string; likeness: number }[] = []
+  for (const match of scored) {
+    const r = byId.get(match.skill.id)?.recipe
+    if (!r) continue
+    const likeness = recipeLikeness(ctx.message ?? '', r)
+    if (likeness >= RECIPE_MIN_LIKE) recipes.push({ id: match.skill.id, likeness })
+  }
+  recipes.sort((a, b) => b.likeness - a.likeness)
+  recipes.splice(MAX_RECIPES_OFFERED)
+  const offered = new Set(recipes.map((r) => r.id))
+
   const injected: InjectedSkill[] = []
   const matched: EngineSkill[] = []
   const sections: string[] = []
   for (const match of scored) {
     const skill = byId.get(match.skill.id)
     if (!skill) continue
+    if (skill.recipe && !offered.has(skill.meta.id)) continue
     const name = skill.meta.name ?? skill.meta.id
     injected.push({ id: skill.meta.id, name, score: match.score })
     matched.push(skill)
@@ -106,5 +137,5 @@ export function assembleSystemPrompt(
   const parts: SystemPart[] = [{ text: prefix, cacheable: true }]
   if (sections.length > 0) parts.push({ text: sections.join('\n\n') })
   const system = parts.map((p) => p.text).join('\n\n')
-  return { system, injected, matched, parts }
+  return { system, injected, matched, recipes, parts }
 }
