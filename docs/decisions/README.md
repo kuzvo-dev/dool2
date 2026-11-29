@@ -59,6 +59,7 @@ We record decisions that affect the structure of the project, together with why 
 | [0053](0053-persona-prompt-files-v2.md) | v2's instructions live in prompt files (Korean persona, base rules) built into the engine; progress is one in-place line | Accepted |
 | [0054](0054-resident-claude-brain.md) | The Claude brain keeps one program per conversation segment and takes messages mid-turn | Accepted |
 | [0055](0055-recipes-v2-replay.md) | Recipes v2: keep the code that got a request done, and run it whole on the next one | Accepted |
+| [0056](0056-tab-handoff.md) | Hand one tab to the person for a CAPTCHA or an identity check | Accepted |
 
 ## How to write a new decision
 

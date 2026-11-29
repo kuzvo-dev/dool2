@@ -92,6 +92,8 @@ export function createSession(opts: SessionOptions): Session {
     ...(deviceKey ? { devicePublicKeyPem: deviceKey } : {}),
     ...(store ? { onDeviceKey: (pem: string) => store.saveDeviceKey(pem) } : {}),
   })
+  // Tab hand-offs (ADR 0056) show the handed-over tab live and pass the person's input into it.
+  if (caller) agentd.handoff.setCaller(caller)
 
   const capture = caller
   const captureFrame = async (): Promise<string | null> => {

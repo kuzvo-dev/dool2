@@ -56,6 +56,7 @@ import {
   deviceKeyHash,
   verifyDeviceChange,
 } from './device-change.js'
+import { HandoffController, type HandoffEnd, type HandoffWhy } from './handoff.js'
 import type { LearnController, LocalDraft } from './learn.js'
 import { MerchantMemory, normalizeMerchant } from './merchants.js'
 import type { RecipeBook } from './recipes.js'
@@ -135,6 +136,19 @@ export type AgentdEvent =
   | ({ type: 'recipe' } & RecipeEvent)
   /** A recipe that stopped more often than it worked was forgotten. */
   | { type: 'recipe'; event: 'forgot'; id: string }
+  /**
+   * A tab was handed to the person for a step only they may do (ADR 0056), or came back. `start`: the screens show a
+   * hand-off card that opens the tab's live view; `end`: Done was pressed (or the turn stopped) and the turn goes on.
+   */
+  | {
+      type: 'handoff'
+      state: 'start' | 'end'
+      id: string
+      tabId: number
+      reason: string
+      why: HandoffWhy
+      outcome?: HandoffEnd['outcome']
+    }
   | { type: 'turn_end'; stop: TurnResult['stop'] }
 
 /** What the phone needs to sign an action: the exact envelope and its hash, plus the facts to show the user. */
@@ -248,6 +262,11 @@ export interface AgentdOptions {
    * skill function. Omitted -> nothing is captured.
    */
   recipes?: RecipeBook
+  /**
+   * Hand-offs of a tab to the person (ADR 0056). The host attaches the live browser to it for the screencast and the
+   * person's input; omitted -> one without a browser (the tab is still gated, there is just nothing to show).
+   */
+  handoff?: HandoffController
 }
 
 /** The phone-signed one-time consent that unlocks full-auto: the exact envelope the phone signed plus its signature. */
@@ -357,6 +376,7 @@ export class Agentd {
   readonly #finishCheck: boolean
   readonly #model: string | undefined
   readonly #recipes: RecipeBook | undefined
+  readonly #handoff: HandoffController
 
   constructor(opts: AgentdOptions) {
     this.#recipes = opts.recipes
@@ -364,7 +384,9 @@ export class Agentd {
     this.#sideJobs = createSideJobs(opts.brain, opts.model !== undefined ? { model: opts.model } : {})
     this.#finishCheck = opts.finishCheck === true
     this.#model = opts.model
-    this.#bridges = opts.bridges
+    this.#handoff = opts.handoff ?? new HandoffController()
+    // Dool2's acting calls on a tab the person holds fail with a clear result instead of running (ADR 0056).
+    this.#bridges = this.#handoff.guardBridges(opts.bridges)
     this.#level = opts.level ?? 'ask'
     this.#skills = opts.skills ?? []
     this.#classify = opts.classify
@@ -386,6 +408,11 @@ export class Agentd {
 
   get level(): AutonomyLevel {
     return this.#level
+  }
+
+  /** The tab hand-offs (ADR 0056): the phone links and the desktop show, watch, drive and finish them through this. */
+  get handoff(): HandoffController {
+    return this.#handoff
   }
 
   /** Whether full-auto is currently active. */
@@ -642,6 +669,7 @@ export class Agentd {
           ...(this.#model !== undefined ? { model: this.#model } : {}),
           ...(approvedForTurn.length > 0 ? { approved: approvedForTurn } : {}),
           ...(this.#approvalTtlMs !== undefined ? { approvalTtlMs: this.#approvalTtlMs } : {}),
+          hooks: { beforeToolCall: (call) => this.#handOffForAsk(call, controller, emit) },
         },
         {
           message,
@@ -839,6 +867,44 @@ export class Agentd {
   }
 
   // --- internals ----------------------------------------------------------------------------------------------------
+
+  /**
+   * An `ask` for a CAPTCHA or an identity check hands the tab page.* works in to the person (ADR 0056) and waits until
+   * they press Done (or the turn stops); then the brain reads what happened and carries on. Any other ask, or one with
+   * no open tab, goes on as a plain question.
+   */
+  async #handOffForAsk(
+    call: { id: string; name: string; args: unknown },
+    controller: RunController,
+    emit: (event: AgentdEvent) => void,
+  ): Promise<{ result: { id: string; content: string } } | undefined> {
+    if (call.name !== 'ask') return undefined
+    const args = (call.args ?? {}) as { question?: unknown; reason?: unknown }
+    const why = args.reason === 'captcha' || args.reason === 'identity' ? args.reason : undefined
+    if (!why) return undefined
+    const tabId = this.#bridges.page.currentTab?.()
+    if (tabId === undefined) return undefined
+    const reason = typeof args.question === 'string' ? args.question : ''
+    const pending = this.#handoff.begin({ tabId, reason, why, signal: controller.signal })
+    const view = this.#handoff.get(tabId)
+    const id = view?.id ?? ''
+    emit({ type: 'handoff', state: 'start', id, tabId, reason: view?.reason ?? reason, why })
+    const end = await pending
+    emit({
+      type: 'handoff',
+      state: 'end',
+      id,
+      tabId,
+      reason: view?.reason ?? reason,
+      why,
+      outcome: end.outcome,
+    })
+    const content =
+      end.outcome === 'done'
+        ? `The tab was handed to the person for ${why === 'captcha' ? 'the CAPTCHA' : 'the identity check'}; they pressed Done on the ${end.by === 'pc' ? 'PC' : 'phone'} and the tab is Dool2's again. The page may have moved: take a fresh snapshot and carry on.`
+        : "The hand-off of the tab to the person was cancelled before they finished; the tab is Dool2's again."
+    return { result: { id: call.id, content } }
+  }
 
   /**
    * Record an already-consumed pending approval in #approved by its hash, with when it was signed (the resume window

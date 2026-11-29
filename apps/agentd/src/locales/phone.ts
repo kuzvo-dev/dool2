@@ -32,6 +32,10 @@ export interface PhoneCopy {
   vaultNeedsChipKey: string
   /** A vault change or reveal whose phone signature did not check out (stale, reused or wrong). */
   vaultBadSignature: string
+  /** The remote screen asked for a tab that is not handed to the person (Done was pressed, or the task stopped). */
+  screenNotHanded: string
+  /** The handed-over tab's picture could not be taken right now. */
+  screenUnavailable: string
 }
 
 const ko: PhoneCopy = {
@@ -48,6 +52,8 @@ const ko: PhoneCopy = {
   vaultLocked: '금고를 먼저 잠금 해제해 주세요.',
   vaultNeedsChipKey: '이 폰에서는 금고를 바꾸거나 비밀번호를 볼 수 없어요. 앱을 업데이트해 주세요.',
   vaultBadSignature: '폰 확인이 맞지 않아서 하지 않았어요. 다시 해 주세요.',
+  screenNotHanded: '이 화면은 이제 두리가 쓰고 있어요.',
+  screenUnavailable: '지금은 화면을 가져올 수 없어요. 잠시 뒤에 다시 열어 주세요.',
 }
 
 const en: PhoneCopy = {
@@ -64,6 +70,8 @@ const en: PhoneCopy = {
   vaultLocked: 'Please unlock the vault first.',
   vaultNeedsChipKey: "Vault changes and passwords aren't available from this phone. Please update the app.",
   vaultBadSignature: "The phone check didn't match, so nothing was done. Please try again.",
+  screenNotHanded: 'Dool2 is using this screen again.',
+  screenUnavailable: "The screen can't be shown right now. Please open it again in a moment.",
 }
 
 /** The phone-link copy for a language (default Korean, the reference copy). */

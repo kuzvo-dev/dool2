@@ -114,6 +114,8 @@ function makeAgentd(
     ...(recipesOn() ? { recipes: new RecipeBook({ dir: join(dataDir(), 'recipes') }) } : {}),
     ...(config.model ? { model: config.model } : {}),
   })
+  // Tab hand-offs (ADR 0056) show and drive the live browser tab.
+  if (built.caller) agentd.handoff.setCaller(built.caller)
   // Closing also ends what the brain keeps between turns (the resident Claude program and its tool server).
   const close = async (): Promise<void> => {
     await brain.close?.()

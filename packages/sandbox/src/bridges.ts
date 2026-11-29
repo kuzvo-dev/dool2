@@ -77,6 +77,11 @@ export interface PageBridge {
    * latest snapshot when it is absent.
    */
   describe?(ref?: string): Promise<TargetDescription>
+  /**
+   * The browser tab id page.* works in now, or undefined before the first goto. Host-only like {@link fill}: the
+   * daemon reads it to hand that tab to the person (ADR 0056) and to refuse acting calls on a tab the person holds.
+   */
+  currentTab?(): number | undefined
 }
 
 // --- vault --------------------------------------------------------------------------------------------------------

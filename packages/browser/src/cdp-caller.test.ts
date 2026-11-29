@@ -607,6 +607,26 @@ describe('CdpBrowserCaller', () => {
     expect(pressed?.params).toMatchObject({ x: 500, y: 200 })
   })
 
+  it('remote input maps a tap ratio, text, a key and a scroll onto the tab', async () => {
+    const { c, browser } = caller((i) => new FakePage(`T${i}`, { url: 'https://x.test/', title: 'x' }))
+    const { tabId } = (await c.call('open', { url: 'https://x.test/' })) as { tabId: number }
+    const page = browser.pages[0] as FakePage
+    await c.call('remote', { tabId, action: 'tap', x: 0.5, y: 0.25 })
+    // viewport 1000x800 → (0.5*1000, 0.25*800)
+    expect(page.sent.find((s) => s.params?.type === 'mousePressed')?.params).toMatchObject({ x: 500, y: 200 })
+    await c.call('remote', { tabId, action: 'text', text: 'abc' })
+    expect(page.sent.find((s) => s.method === 'Input.insertText')?.params).toEqual({ text: 'abc' })
+    await c.call('remote', { tabId, action: 'key', key: 'Enter' })
+    expect(page.sent.some((s) => s.method === 'Input.dispatchKeyEvent' && s.params?.key === 'Enter')).toBe(
+      true,
+    )
+    await c.call('remote', { tabId, action: 'scroll', dy: 1 })
+    expect(page.sent.find((s) => s.params?.type === 'mouseWheel')?.params).toMatchObject({ deltaY: 640 })
+    await expect(c.call('remote', { tabId, action: 'tap', x: 2, y: 0 })).rejects.toThrow(/0 to 1/)
+    await expect(c.call('remote', { tabId, action: 'drag' })).rejects.toThrow(/tap, text, key or scroll/)
+    await expect(c.call('remote', { tabId: 999, action: 'tap', x: 0, y: 0 })).rejects.toThrow(/No tab/)
+  })
+
   it('click on a ref that is not from the last snapshot throws asking for a snapshot', async () => {
     const { c } = caller(
       (i) => new FakePage(`T${i}`, { url: 'https://x.test/', title: 'x', snapshot: SNAP_TEXT }),

@@ -25,6 +25,7 @@ import { createPageBridge } from '@dool2/page-bridge'
 import { type HostBridges, makeFakeBridges, type PageBridge } from '@dool2/sandbox'
 import type { SkillMeta } from '@dool2/skill-sdk'
 import type { AgentAccessPolicy } from '@dool2/vault'
+import type { HandoffCaller } from './handoff.js'
 import type { RecorderSink } from './learn.js'
 import { InMemoryVault, makeVaultBridge } from './vault.js'
 
@@ -86,6 +87,11 @@ export interface BuiltBridges {
    * is on and a caller exists (the built-in browser); undefined for the fake page.
    */
   newRecorder?: (opts: { url?: string; keywords?: string[] }) => SessionRecorder
+  /**
+   * The live browser caller behind `page`, when there is one, so the daemon can attach it to tab hand-offs (the
+   * screencast and the person's input, ADR 0056). Undefined for the fake page.
+   */
+  caller?: HandoffCaller
   /** Shut down anything the bridges opened (the hidden browser). Safe to call when nothing was launched. */
   close(): Promise<void>
 }
@@ -140,6 +146,7 @@ export function buildHostBridges(opts: BuildBridgesOptions = {}): BuiltBridges {
     bridges: { page, vault: makeVaultBridge(vault, vaultDeps), pc: fake.pc, fs: fake.fs },
     vault,
     ...(newRecorder ? { newRecorder } : {}),
+    ...(caller ? { caller } : {}),
     async close() {
       // Only a caller we constructed is ours to close; an injected one is the injector's to manage.
       if (cdp) await cdp.closeBrowser()

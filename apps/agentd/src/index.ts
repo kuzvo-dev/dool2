@@ -40,6 +40,21 @@ export {
   signDeviceChange,
   verifyDeviceChange,
 } from './device-change.js'
+export {
+  HandoffBusyError,
+  type HandoffCaller,
+  type HandoffChange,
+  HandoffController,
+  type HandoffEnd,
+  type HandoffFrame,
+  type HandoffSource,
+  type HandoffView,
+  type HandoffWhy,
+  parseRemoteInput,
+  type RemoteInput,
+  type RemoteInputResult,
+  type TabOwner,
+} from './handoff.js'
 export { type HttpServerOptions, type RunningHttpServer, startHttpServer } from './http.js'
 export {
   keywordsFromMessage,

@@ -7,8 +7,9 @@
 // It is a reduced port of apps/daemon/src/link.ts (PhoneLink): pairing + approval + chat, plus service CONNECTIONS,
 // phone-first LOGIN sheets and the VAULT (vault/profile) — the "Dool2 does it, the person only logs in" flow (ADR
 // 0011/0014/0041/0047). Secrets the user types on the phone go phone->vault only; the AI sees only masked summaries.
-// Still out of scope (a later PR): screens (`screen`/`remote`), `life`, `push` (FCM) and `sms`; a tab that sends one
-// of those stays empty for now.
+// The remote screen (`screen`/`remote`) serves only a tab handed to the person for a CAPTCHA or an identity check
+// (ADR 0056, handoff.ts). Still out of scope (a later PR): `life`, `push` (FCM) and `sms`; a tab that sends one of
+// those stays empty for now.
 //
 // Chat core: a `conversation` request is answered with the current ConversationState (history + busy + queued), and an
 // `ask` runs one v2 engine turn (Agentd.send) whose events are mapped to the v1 `stream` shape the app renders so the
@@ -38,6 +39,7 @@ import type {
   ApprovalView,
   ConversationState,
   DaemonStreamEvent,
+  HandoffRecord,
   InfoRequestView,
   LoginRequestView,
   PairInvite,
@@ -139,6 +141,9 @@ export const REMOTE_OPERATIONS: Readonly<Record<string, 'paired' | 'signed'>> = 
   'profile-get': 'paired',
   'profile-set': 'paired',
   'profile-clear': 'paired',
+  // The remote screen of a tab handed to the person (ADR 0056): a frame and input, only for a tab handed over now.
+  screen: 'paired',
+  remote: 'paired',
 }
 
 /** The shared end-to-end key type, taken from linkKey so we never name a DOM/global CryptoKey directly. */
@@ -332,6 +337,14 @@ export class LegacyPhoneLink {
     // vault; then a follow-up turn does the fill (see #askLoginForTurn). The vault bridge reads the requester off the
     // vault, so passing the vault is all it takes.
     this.#vault?.setLoginRequester((ctx) => this.#askLoginForTurn(ctx.url))
+    // A tab handed to the person shows as a "do this yourself" card in the conversation; its button opens the remote
+    // screen. The record carries no secret: the tab id and Dool2's own words for the step.
+    this.#agentd.handoff.onChange((change) => {
+      if (change.type !== 'start') return
+      const record: HandoffRecord = { kind: 'handoff', tabId: change.view.tabId, reason: change.view.reason }
+      const message = this.#addMessage('tool', JSON.stringify(record))
+      void this.#broadcastStream({ type: 'saved', message })
+    })
   }
 
   /** The v1 PairInvite the desktop encodes into a QR for the shipped app's `startPairing`. */
@@ -513,11 +526,57 @@ export class LegacyPhoneLink {
       case 'profile-set':
       case 'profile-clear':
         return this.#receiveProfile(phone, msg)
-      // Screens (`screen`/`remote`), `push` (FCM) and `sms` stay out of scope for THIS PR; ignore them quietly so the
-      // shipped app's reconnect fetches do not error. (Later PRs wire them.)
+      case 'screen':
+        return this.#sendScreen(phone, Number(msg.tabId))
+      case 'remote':
+        return this.#receiveRemote(phone, msg)
+      // `push` (FCM) and `sms` stay out of scope; ignore them quietly so the shipped app's reconnect fetches do not
+      // error. (Later PRs wire them.)
       default:
         return
     }
+  }
+
+  // --- remote screen (ADR 0056) -------------------------------------------------------------------------------------
+
+  /**
+   * One frame of a tab handed to the person. The shipped app pulls frame by frame while the remote screen is open; the
+   * hand-off keeps a screencast running meanwhile and returns its latest frame. A tab that is not handed over now gets
+   * an error line instead of a picture. Frames are passed on, never logged.
+   */
+  async #sendScreen(phone: LegacyPhone, tabId: number): Promise<void> {
+    const handoff = this.#agentd.handoff
+    if (!Number.isInteger(tabId) || !handoff.get(tabId))
+      return this.#send2(phone, { kind: 'screen', tabId, error: this.#copy.screenNotHanded })
+    handoff.claim(tabId)
+    const frame = await handoff.frame(tabId)
+    if (!frame) return this.#send2(phone, { kind: 'screen', tabId, error: this.#copy.screenUnavailable })
+    return this.#send2(phone, { kind: 'screen', tabId, shot: frame.data })
+  }
+
+  /**
+   * The person's input on the remote screen. tap/text/key/scroll go into that tab only, and only while it is handed
+   * over; `done` gives the tab back and the waiting turn continues. `view`/`leave` (a phone-sized layout) are not
+   * needed by the screencast and are answered with a fresh frame.
+   */
+  async #receiveRemote(phone: LegacyPhone, msg: Extract<PhoneToPc, { kind: 'remote' }>): Promise<void> {
+    const tabId = Number(msg.tabId)
+    const handoff = this.#agentd.handoff
+    if (msg.action === 'done') {
+      handoff.done(tabId, 'phone')
+      return
+    }
+    if (msg.action === 'tap' || msg.action === 'text' || msg.action === 'key' || msg.action === 'scroll') {
+      await handoff.input(tabId, {
+        action: msg.action,
+        ...(msg.x !== undefined ? { x: msg.x } : {}),
+        ...(msg.y !== undefined ? { y: msg.y } : {}),
+        ...(msg.text !== undefined ? { text: msg.text } : {}),
+        ...(msg.key !== undefined ? { key: msg.key } : {}),
+        ...(msg.dy !== undefined ? { dy: msg.dy } : {}),
+      })
+    }
+    return this.#sendScreen(phone, tabId)
   }
 
   // --- conversation --------------------------------------------------------------------------------------------------
