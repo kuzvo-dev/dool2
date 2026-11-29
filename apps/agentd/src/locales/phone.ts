@@ -41,6 +41,7 @@ export interface PhoneCopy {
   stopped: (s: StopSummary) => string
   /** On an approval card: only the page named this recipient, not the person, contacts or the vault (ADR 0060). */
   pageOnlyRecipient: (recipient: string) => string
+  severalRecipients: (recipients: string) => string
 }
 
 const ko: PhoneCopy = {
@@ -69,6 +70,8 @@ const ko: PhoneCopy = {
     ]),
   pageOnlyRecipient: (recipient: string) =>
     `받는 곳 ${recipient}은(는) 화면에만 적혀 있었어요. 말씀하신 적 없는 곳이니 꼭 확인해 주세요.`,
+  severalRecipients: (recipients: string) =>
+    `화면에 받는 곳이 여러 개(${recipients}) 적혀 있었어요. 말씀하신 적 없는 곳들이니 어디로 가는지 꼭 확인해 주세요.`,
 }
 
 const en: PhoneCopy = {
@@ -97,6 +100,8 @@ const en: PhoneCopy = {
     ]),
   pageOnlyRecipient: (recipient: string) =>
     `Only the page named the recipient ${recipient}. You never mentioned it, so please check it's right.`,
+  severalRecipients: (recipients: string) =>
+    `The page named more than one recipient (${recipients}), none of them from you. Please check where this really goes.`,
 }
 
 /** "Stopped: a, b, c" from the parts that were not zero; empty when nothing was running. */

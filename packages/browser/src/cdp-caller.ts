@@ -946,6 +946,62 @@ const DESCRIBE_FN = `function(target, R, want){
     }
     if (fields.length) out.form.fields = fields;
   }
+  // Page text that may name who a pay or contact goes to when the element names nobody (ADR 0072): read to show and
+  // flag a recipient, never to trust one. Closest first; each piece is cut short and the whole is bounded.
+  var ctx = [], budget = 12000;
+  function put(where, s, cap){
+    s = String(s || '').replace(/\\s+/g, ' ').trim().slice(0, Math.min(cap, budget));
+    if (!s) return;
+    budget -= s.length;
+    ctx.push({ where: where, text: s });
+  }
+  try {
+    var region = el.closest ? el.closest('form,dialog,[role=dialog],[role=alertdialog],[aria-modal=true],fieldset,section,article,aside,[role=region]') : null;
+    if (region) put('region', region.innerText, 1500);
+    var ids = ((el.getAttribute('aria-describedby') || '') + ' ' + (el.getAttribute('aria-labelledby') || '')).split(/\\s+/);
+    var desc = [el.getAttribute('aria-label'), el.getAttribute('aria-description'), el.getAttribute('title')];
+    for (var d = 0; d < ids.length; d++){
+      var de = ids[d] ? document.getElementById(ids[d]) : null;
+      if (de) desc.push(de.textContent);
+    }
+    put('described', desc.join(' '), 800);
+    var boxes = document.querySelectorAll('dialog[open],[role=dialog],[role=alertdialog],[aria-modal=true],[role=status],[aria-live],[class*=summary],[class*=confirm],[id*=summary],[id*=confirm]');
+    var sum = [];
+    for (var b = 0; b < boxes.length && b < 10; b++) if (boxes[b] !== region) sum.push(boxes[b].innerText);
+    put('summary', sum.join(' | '), 2000);
+    if (document.body) put('page', document.body.innerText, 4000);
+    var hid = [];
+    function walk(root){
+      var w = document.createTreeWalker(root, NodeFilter.SHOW_TEXT | NodeFilter.SHOW_COMMENT | NodeFilter.SHOW_ELEMENT);
+      var n, seen = 0, len = 0;
+      while ((n = w.nextNode()) && seen < 5000 && len < 6000){
+        seen++;
+        if (n.nodeType === 1){
+          var tg = n.tagName.toLowerCase();
+          var at = [n.getAttribute('title'), n.getAttribute('alt'), n.getAttribute('aria-label'), n.getAttribute('aria-description')];
+          if (tg === 'input' && (n.getAttribute('type') || '').toLowerCase() === 'hidden') at.push(n.getAttribute('value'));
+          for (var a = 0; a < at.length; a++) if (at[a]){ hid.push(at[a]); len += at[a].length; }
+          continue;
+        }
+        var p = n.parentNode && n.parentNode.tagName ? n.parentNode.tagName.toLowerCase() : '';
+        if (n.nodeType === 3 && (p === 'script' || p === 'style' || p === 'template')) continue;
+        var v = String(n.nodeValue || '').trim();
+        if (v){ hid.push(v); len += v.length; }
+      }
+    }
+    if (document.body) walk(document.body);
+    put('hidden', hid.join(' '), 6000);
+    var frames = document.querySelectorAll('iframe,frame');
+    var ft2 = [];
+    for (var q = 0; q < frames.length && q < 5; q++){
+      try {
+        var fd = frames[q].contentDocument;
+        if (fd && fd.body) ft2.push(fd.body.innerText, fd.body.textContent);
+      } catch (e) {}
+    }
+    put('frame', ft2.join(' '), 2000);
+  } catch (e) {}
+  if (ctx.length) out.context = ctx;
   return out;
 }`
 

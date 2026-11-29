@@ -37,6 +37,8 @@ export interface CardView {
   recipient?: string
   /** Only the page named that recipient, not the person, contacts or the vault (ADR 0060): the sheet warns. */
   pageOnlyRecipient?: boolean
+  /** The page alone named several different recipients (ADR 0072): the sheet says to check which one. */
+  severalRecipients?: boolean
 }
 
 /** Project a pending card to the flat view the sheet renders. Falls back to the envelope's own facts when a bare
@@ -54,7 +56,13 @@ export function cardView(card: PendingCard): CardView {
     rows: card.rows ?? [],
     ...(envelope.recipient !== undefined ? { recipient: envelope.recipient } : {}),
     ...(envelope.recipientFrom === 'page' ? { pageOnlyRecipient: true } : {}),
+    ...(envelope.recipientFrom === 'page' && several(envelope.recipient) ? { severalRecipients: true } : {}),
   }
+}
+
+/** More than one recipient, joined the way @dool2/approvals RECIPIENT_SEPARATOR joins them (`a, b`). */
+function several(recipient: string | undefined): boolean {
+  return (recipient ?? '').split(', ').filter((r) => r.trim()).length > 1
 }
 
 /** Sign a card with the device key (the private key stays in the keystore). Exposed so the renderer and tests share

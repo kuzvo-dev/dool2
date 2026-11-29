@@ -57,3 +57,31 @@ export const KR_RECIPIENT_FIELD_WORDS: readonly string[] = [
   '휴대폰',
   '전화',
 ]
+
+/**
+ * Words that, written next to an account, phone or e-mail in page text, say money or a message goes there (recipient.ts,
+ * ADR 0072): "send to this account", "transfer", "deposit", "to this number".
+ */
+export const KR_RECIPIENT_CUE_WORDS: readonly string[] = [
+  ...KR_RECIPIENT_FIELD_WORDS,
+  '보내',
+  '송금',
+  '이체',
+  '입금',
+  '번호로',
+  '계좌로',
+  '메시지',
+  '문자',
+]
+
+/** Words that say a number next to them is the site's own (customer center, business registration), not a recipient. */
+export const KR_NOT_RECIPIENT_WORDS: readonly string[] = [
+  '고객센터',
+  '고객 센터',
+  '대표번호',
+  '대표 번호',
+  '사업자',
+  '통신판매',
+  '팩스',
+  '문의',
+]

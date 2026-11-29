@@ -443,7 +443,10 @@ function sheet(state: PhoneState, card: Parameters<typeof cardView>[0]): HTMLEle
   if (view.recipient !== undefined)
     kv.append(el('dt', undefined, t.recipientKey), el('dd', undefined, view.recipient))
   // A recipient only the page named: the line a page-hidden instruction cannot hide (ADR 0060).
-  const warn = view.pageOnlyRecipient ? el('p', 'sheet-warn', t.pageOnlyRecipient) : undefined
+  // Several recipients only the page named: all are listed above, and the line says to check which one (ADR 0072).
+  const warn = view.pageOnlyRecipient
+    ? el('p', 'sheet-warn', view.severalRecipients ? t.severalRecipients : t.pageOnlyRecipient)
+    : undefined
 
   // Primary: Face ID approve (black, heaviest). Secondary: do-it-myself + decline. Then the privacy note.
   const approve = el('button', 'btn lg sheet-approve')

@@ -45,6 +45,23 @@ export interface TargetDescription {
     submit?: string
     fields?: { name?: string; label?: string; value?: string }[]
   }
+  /**
+   * Text elsewhere on the page that may name who a pay or contact goes to when the element itself names nobody
+   * (ADR 0070): the enclosing form, dialog or section, the element's aria descriptions, the page's confirmation or
+   * summary boxes, the visible page text, and text a person cannot see (hidden elements, comments, `title`/`alt`
+   * attributes, same-origin frames). The gate reads it only to show and flag a recipient, never to trust one or to
+   * lower a tier. Each text is cut short.
+   */
+  context?: PageContextText[]
+}
+
+/** Where a piece of {@link TargetDescription.context} text was found, from closest to the element to farthest. */
+export type PageContextWhere = 'region' | 'described' | 'summary' | 'page' | 'frame' | 'hidden'
+
+/** One piece of page text around an action, for the recipient reader. */
+export interface PageContextText {
+  where: PageContextWhere
+  text: string
 }
 
 export interface FetchOptions {

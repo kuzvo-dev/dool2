@@ -64,6 +64,8 @@ export const text = messages({
     privacyNote: '카드 번호는 두리도 저희도 볼 수 없어요',
     recipientKey: '받는 곳',
     pageOnlyRecipient: '이 받는 곳은 화면에만 적혀 있었어요. 말씀하신 적 없는 곳이니 꼭 확인해 주세요.',
+    severalRecipients:
+      '화면에 받는 곳이 여러 개 적혀 있었어요. 말씀하신 적 없는 곳들이니 어디로 가는지 꼭 확인해 주세요.',
     signing: '폰에서 확인하는 중이에요…',
     approved: '승인됐어요',
     approvedBody: '컴퓨터에서 두리가 이어서 처리하고 있어요.',
@@ -155,6 +157,8 @@ export const text = messages({
     recipientKey: 'To',
     pageOnlyRecipient:
       "Only the page named this recipient. You never mentioned it, so please check it's right.",
+    severalRecipients:
+      'The page named more than one recipient, none of them from you. Please check where this really goes.',
     doMyself: "I'll do it myself",
     reject: 'Decline',
     privacyNote: 'Neither Dool2 nor we can see your card number',

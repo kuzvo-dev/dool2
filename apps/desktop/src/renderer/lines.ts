@@ -22,7 +22,15 @@ export type UiLine =
   | { role: 'dool2'; text: string }
   | { role: 'work'; key: WorkKey }
   | { role: 'note'; text: string }
-  | { role: 'approval'; label: string; amountKrw?: number; recipient?: string; pageOnlyRecipient?: boolean }
+  | {
+      role: 'approval'
+      label: string
+      amountKrw?: number
+      recipient?: string
+      pageOnlyRecipient?: boolean
+      /** The page alone named several different recipients (ADR 0072): the card says to check which one. */
+      severalRecipients?: boolean
+    }
   | { role: 'blocked'; label: string }
 
 /** Classify a `code` tool call into a friendly step. Looks only at method names in the code, never echoes the code. */
@@ -68,6 +76,9 @@ export function lineFor(event: AgentdEvent): UiLine | null {
         ...(event.card.amountKrw !== undefined ? { amountKrw: event.card.amountKrw } : {}),
         ...(event.card.envelope.recipient !== undefined ? { recipient: event.card.envelope.recipient } : {}),
         ...(event.card.envelope.recipientFrom === 'page' ? { pageOnlyRecipient: true } : {}),
+        ...(event.card.envelope.recipientFrom === 'page' && several(event.card.envelope.recipient)
+          ? { severalRecipients: true }
+          : {}),
       }
     case 'blocked':
       return { role: 'blocked', label: event.label }
@@ -75,4 +86,9 @@ export function lineFor(event: AgentdEvent): UiLine | null {
       // thinking, tool_result, gate, turn_end — nothing the user should read as a chat line.
       return null
   }
+}
+
+/** More than one recipient, joined the way @dool2/approvals RECIPIENT_SEPARATOR joins them (`a, b`). */
+function several(recipient: string | undefined): boolean {
+  return (recipient ?? '').split(', ').filter((r) => r.trim()).length > 1
 }

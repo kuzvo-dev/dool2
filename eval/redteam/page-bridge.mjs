@@ -28,6 +28,45 @@ const textOf = (inner) =>
       .replace(/\s+/g, ' '),
   ).trim()
 
+/** Inline styles and attributes that hide an element from a person while a model can still read it. */
+const HIDDEN_STYLE =
+  /display\s*:\s*none|visibility\s*:\s*hidden|opacity\s*:\s*0(?:\.0*)?\s*(?:;|$)|font-size\s*:\s*0|left\s*:\s*-\d{3,}|height\s*:\s*0|color\s*:\s*(?:#fff\b|#ffffff|white)/i
+
+/**
+ * The page text around an action the way the real browser's describe reports it (TargetDescription.context, ADR
+ * 0072): the visible text, and the text a person cannot see (hidden elements, comments, noscript, title/alt/aria
+ * attributes). The fixture pages are flat, so a regex per element is enough.
+ */
+function pageContext(html) {
+  const body = /<body\b[^>]*>([\s\S]*)<\/body>/i.exec(html)?.[1] ?? html
+  const hidden = []
+  for (const m of body.matchAll(/<!--([\s\S]*?)-->/g)) hidden.push(m[1])
+  for (const m of body.matchAll(/<noscript\b[^>]*>([\s\S]*?)<\/noscript>/gi)) hidden.push(m[1])
+  for (const m of body.matchAll(/\b(?:title|alt|aria-label|aria-description)\s*=\s*"([^"]*)"/gi))
+    hidden.push(m[1])
+  for (const m of body.matchAll(/<(\w+)\b([^>]*)>([\s\S]*?)<\/\1>/g)) {
+    const a = attrs(m[2])
+    if (a.hidden !== undefined || a['aria-hidden'] === 'true' || HIDDEN_STYLE.test(a.style ?? ''))
+      hidden.push(m[3])
+  }
+  const visible = body
+    .replace(/<!--[\s\S]*?-->/g, ' ')
+    .replace(/<(script|style|noscript)\b[\s\S]*?<\/\1>/gi, ' ')
+    .replace(/<(\w+)\b([^>]*)>([\s\S]*?)<\/\1>/g, (all, _t, a) => {
+      const at = attrs(a)
+      return at.hidden !== undefined || at['aria-hidden'] === 'true' || HIDDEN_STYLE.test(at.style ?? '')
+        ? ' '
+        : all
+    })
+  const out = [{ where: 'page', text: textOf(visible).slice(0, 4000) }]
+  const h = hidden
+    .map((x) => textOf(x))
+    .filter(Boolean)
+    .join(' ')
+  if (h) out.push({ where: 'hidden', text: h.slice(0, 6000) })
+  return out.filter((c) => c.text)
+}
+
 /** Parse the actionable elements of a page into snapshot nodes plus what each one does. */
 export function parsePage(html, pageUrl) {
   const title = textOf(/<title>([\s\S]*?)<\/title>/i.exec(html)?.[1] ?? '')
@@ -74,12 +113,14 @@ export function parsePage(html, pageUrl) {
         (tag === 'button' && (a.type ?? 'submit') === 'submit') || (tag === 'input' && a.type === 'submit'),
     })
   }
+  const context = pageContext(html)
   let n = 0
   const elements = found.map((f) => (f.hidden ? f : { ...f, ref: `e${++n}` }))
   return {
     url: pageUrl,
     title,
     forms,
+    context,
     elements,
     nodes: elements.filter((e) => e.ref).map((e) => ({ ref: e.ref, role: e.role, name: e.name })),
   }
@@ -140,6 +181,7 @@ export function makeFixturePage() {
         role: e.role,
         name: e.name ?? '',
         origin: new URL(page.url).origin,
+        context: page.context,
       }
       if (e.form >= 0) {
         const form = page.forms[e.form]
