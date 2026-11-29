@@ -24,3 +24,5 @@ By default, Claude Code and Codex can run shell commands, read and write files, 
 
 - Dool2 tools decide what the agent can do. When a new capability is needed, we add a Dool2 tool.
 - Changes that loosen this restriction are not accepted. The related code (`packages/agent-*`) is reviewed as a security-critical area.
+
+- **v2 (amended 2026-11-29)**: the v2 Codex brain carries the same catalog copy and more off switches, and keeps the person's own Codex setup out ([ADR 0078](0078-codex-lockdown.md)).

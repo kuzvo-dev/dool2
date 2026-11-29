@@ -32,6 +32,7 @@ function fakeCodex(
 }
 
 const foundWhich: WhichFn = async () => '/usr/local/bin/codex'
+const catalog = async () => '/tmp/dool2-test/model-catalog.json'
 
 // assistant text (streamed) → an MCP tool call the daemon will run. Codex wraps each EventMsg as { id, msg }.
 const TEXT_THEN_TOOL = [
@@ -55,7 +56,7 @@ const PLAIN_TEXT = [
 describe('createCodexBrain run()', () => {
   it('emits text, a parsed tool_call, then turn_end tool', async () => {
     const { spawn } = fakeCodex(TEXT_THEN_TOOL)
-    const brain = createCodexBrain({ spawn, which: foundWhich })
+    const brain = createCodexBrain({ spawn, which: foundWhich, catalog })
     const ev = await collect(brain.run({ system: 's', messages: [{ role: 'user', content: 'go' }] }, noop))
 
     const text = ev
@@ -80,7 +81,7 @@ describe('createCodexBrain run()', () => {
 
   it('ends a plain text answer with turn_end done', async () => {
     const { spawn } = fakeCodex(PLAIN_TEXT)
-    const brain = createCodexBrain({ spawn, which: foundWhich })
+    const brain = createCodexBrain({ spawn, which: foundWhich, catalog })
     const ev = await collect(brain.run({ system: 's', messages: [] }, noop))
     expect(ev.some((e) => e.kind === 'tool_call')).toBe(false)
     expect(ev.at(-1)).toEqual({ kind: 'turn_end', stop: 'done' })
@@ -91,14 +92,14 @@ describe('createCodexBrain run()', () => {
       code: 1,
       stderrTail: 'crashed',
     })
-    const brain = createCodexBrain({ spawn, which: foundWhich })
+    const brain = createCodexBrain({ spawn, which: foundWhich, catalog })
     const ev = await collect(brain.run({ system: 's', messages: [] }, noop))
     expect(ev.at(-1)).toEqual({ kind: 'turn_end', stop: 'error' })
   })
 
   it('passes the model flag and reads the prompt (system + transcript) from stdin', async () => {
     const { spawn, calls } = fakeCodex(PLAIN_TEXT)
-    const brain = createCodexBrain({ spawn, which: foundWhich, model: 'gpt-5-codex' })
+    const brain = createCodexBrain({ spawn, which: foundWhich, catalog, model: 'gpt-5-codex' })
     await collect(
       brain.run({ system: 'persona-prompt', messages: [{ role: 'user', content: 'hello' }] }, noop),
     )
@@ -120,6 +121,7 @@ describe('createCodexBrain run()', () => {
         return spawn(c, a, o)
       },
       which: foundWhich,
+      catalog,
     })
     await collect(brain.run({ system: 's', messages: [] }, noop))
     expect(seen[0]).toBeTruthy()
@@ -144,6 +146,7 @@ describe('createCodexBrain run()', () => {
         return { ...p, kill: () => killed.push(true) }
       },
       which: foundWhich,
+      catalog,
       onPolicyViolation: (v) => violations.push(v),
     })
     const ev = await collect(brain.run({ system: 's', messages: [] }, noop))
@@ -154,7 +157,7 @@ describe('createCodexBrain run()', () => {
 
   it('runs the official binary with no forged identity (no client id, no UA)', async () => {
     const { spawn, calls } = fakeCodex(PLAIN_TEXT)
-    const brain = createCodexBrain({ spawn, which: foundWhich })
+    const brain = createCodexBrain({ spawn, which: foundWhich, catalog })
     await collect(brain.run({ system: 's', messages: [] }, noop))
     const serialized = JSON.stringify(calls[0]).toLowerCase()
     expect(serialized).not.toContain('user-agent')
@@ -166,7 +169,7 @@ describe('createCodexBrain run()', () => {
 describe('createCodexBrain ready()', () => {
   it('is true when the binary is found and login status is clean', async () => {
     const { spawn } = fakeCodex(['Logged in using ChatGPT'])
-    const brain = createCodexBrain({ spawn, which: foundWhich })
+    const brain = createCodexBrain({ spawn, which: foundWhich, catalog })
     expect(await brain.ready()).toBe(true)
   })
 
@@ -177,7 +180,7 @@ describe('createCodexBrain ready()', () => {
 
   it('is false when login status says not logged in', async () => {
     const { spawn } = fakeCodex(['Not logged in'])
-    const brain = createCodexBrain({ spawn, which: foundWhich })
+    const brain = createCodexBrain({ spawn, which: foundWhich, catalog })
     expect(await brain.ready()).toBe(false)
   })
 })

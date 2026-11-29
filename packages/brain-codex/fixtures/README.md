@@ -15,6 +15,10 @@ sign-in. Each line is `{dir: 'out' | 'in', ms, ...message}`; the user agent and 
   a `userMessage` item of the same turn), a second turn stopped with `turn/interrupt` (`turn/completed` status
   `interrupted`), then a steer with no turn running (refused: "no active turn to steer").
 
+- `app-server-tools-0.172.0.json`: the tools Codex offered the model, with the `-c` flags only (`exec`, `wait`, and
+  Dool2's server only behind them) and with the full lockdown of the built brain (Dool2's tools, the MCP resource
+  readers and the clock), plus which parts of the person's own setup reached the prompt.
+
 **Schema-derived, not live captures:**
 
 - `app-server-schema-cases.jsonl`: notifications written to the 0.172.0 app-server v2 schema

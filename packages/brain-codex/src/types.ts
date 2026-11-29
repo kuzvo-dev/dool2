@@ -16,6 +16,16 @@ export interface CodexBrainOptions extends CliBrainBaseOptions {
   idleMs?: number
   /** Clock for the latency metrics (ms); injected in tests. */
   now?: () => number
+  /**
+   * Dool2's copy of Codex's model catalog with only plain tools (catalog.ts). Set by the brain before each program;
+   * tests set it by hand.
+   */
+  catalogPath?: string
+  /**
+   * Write Dool2's catalog for this binary and return its path (default: from `codex debug models`). A failure means
+   * Codex is not started (fail closed).
+   */
+  catalog?: (bin: string) => Promise<string>
   /** Start as a copy of another resident thread (a `work` sub-agent, ADR 0076). Set by `subAgent()`, not by hand. */
   forkFrom?: CodexForkPoint
   /** Per-thread config from the program's own effective config (see CodexSessionOptions). */

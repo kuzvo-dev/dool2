@@ -10,6 +10,7 @@ import { type Extra, type FakeAppServer, fakeAppServer, recording } from './test
 
 type Json = Record<string, unknown>
 const foundWhich: WhichFn = async () => '/usr/local/bin/codex'
+const catalog = async () => '/tmp/dool2-test/model-catalog.json'
 const tools: ToolHandler = async (call) => ({ id: call.id, content: 'ok' })
 const connector: McpConnector = async () => ({
   command: 'node',
@@ -75,7 +76,12 @@ const completed = (threadId: string, id: string, status = 'completed') => ({
 describe('resident Codex on app-server (recorded against a stand-in model)', () => {
   it('runs a turn with a Dool2 tool call and reports usage and timings', async () => {
     const { spawn, procs } = fakeAppServer(() => recording('app-server-tool-call.jsonl'))
-    const brain = createCodexBrain({ spawnStream: spawn, which: foundWhich, mcpConnector: connector })
+    const brain = createCodexBrain({
+      spawnStream: spawn,
+      which: foundWhich,
+      catalog,
+      mcpConnector: connector,
+    })
     const ev = await collect(brain.run(input('DOOL2', ['user', 'hi']), handle()))
 
     const call = ev.find((e) => e.kind === 'tool_call')
@@ -96,7 +102,14 @@ describe('resident Codex on app-server (recorded against a stand-in model)', () 
     expect(ev.at(-1)).toEqual({ kind: 'turn_end', stop: 'done' })
 
     const p = procs[0] as FakeAppServer
-    expect(p.methods.slice(0, 4)).toEqual(['initialize', 'initialized', 'thread/start', 'turn/start'])
+    expect(p.methods.slice(0, 6)).toEqual([
+      'initialize',
+      'initialized',
+      'config/read',
+      'thread/start',
+      'mcpServerStatus/list',
+      'turn/start',
+    ])
     expect(p.request('thread/start')).toMatchObject({
       approvalPolicy: 'never',
       sandbox: 'read-only',
@@ -114,7 +127,12 @@ describe('resident Codex on app-server (recorded against a stand-in model)', () 
 
   it('hands a mid-turn message to the running turn and stops a turn with turn/interrupt', async () => {
     const { spawn, procs } = fakeAppServer(() => recording('app-server-steer-interrupt.jsonl'))
-    const brain = createCodexBrain({ spawnStream: spawn, which: foundWhich, mcpConnector: connector })
+    const brain = createCodexBrain({
+      spawnStream: spawn,
+      which: foundWhich,
+      catalog,
+      mcpConnector: connector,
+    })
     const delivered: boolean[] = []
     const ev1 = await collect(
       brain.run(
@@ -152,7 +170,12 @@ describe('resident Codex on app-server (recorded against a stand-in model)', () 
 describe('resident Codex segments', () => {
   it('sends only the new message and keeps one program', async () => {
     const { spawn, procs } = fakeAppServer(() => [], scripted())
-    const brain = createCodexBrain({ spawnStream: spawn, which: foundWhich, mcpConnector: connector })
+    const brain = createCodexBrain({
+      spawnStream: spawn,
+      which: foundWhich,
+      catalog,
+      mcpConnector: connector,
+    })
     await collect(brain.run(input('sys', ['user', 'A']), handle()))
     const ev = await collect(
       brain.run(input('sys', ['user', 'A'], ['assistant', 'ok 1'], ['user', 'B']), handle()),
@@ -165,7 +188,12 @@ describe('resident Codex segments', () => {
 
   it('resumes the thread in a new program when the system prompt changes', async () => {
     const { spawn, procs } = fakeAppServer(() => [], scripted())
-    const brain = createCodexBrain({ spawnStream: spawn, which: foundWhich, mcpConnector: connector })
+    const brain = createCodexBrain({
+      spawnStream: spawn,
+      which: foundWhich,
+      catalog,
+      mcpConnector: connector,
+    })
     await collect(brain.run(input('sys', ['user', 'A']), handle()))
     await collect(brain.run(input('sys2', ['user', 'A'], ['assistant', 'ok 1'], ['user', 'B']), handle()))
     expect(procs).toHaveLength(2)
@@ -179,7 +207,12 @@ describe('resident Codex segments', () => {
 
   it('starts a fresh thread with the whole transcript for a new conversation', async () => {
     const { spawn, procs } = fakeAppServer(() => [], scripted())
-    const brain = createCodexBrain({ spawnStream: spawn, which: foundWhich, mcpConnector: connector })
+    const brain = createCodexBrain({
+      spawnStream: spawn,
+      which: foundWhich,
+      catalog,
+      mcpConnector: connector,
+    })
     await collect(brain.run(input('sys', ['user', 'A']), handle()))
     await collect(brain.run(input('sys', ['user', 'X'], ['assistant', 'Y'], ['user', 'Z']), handle()))
     expect(procs).toHaveLength(2)
@@ -192,7 +225,12 @@ describe('resident Codex segments', () => {
 
   it('runs a side job on its model and sets the thread model back on the next turn', async () => {
     const { spawn, procs } = fakeAppServer(() => [], scripted())
-    const brain = createCodexBrain({ spawnStream: spawn, which: foundWhich, mcpConnector: connector })
+    const brain = createCodexBrain({
+      spawnStream: spawn,
+      which: foundWhich,
+      catalog,
+      mcpConnector: connector,
+    })
     await collect(brain.run({ ...input('sys', ['user', 'A']), model: 'gpt-6-luna', effort: 'low' }, handle()))
     await collect(brain.run(input('sys', ['user', 'A'], ['assistant', 'ok 1'], ['user', 'B']), handle()))
     expect(procs[0]?.request('turn/start', 0)).toMatchObject({ model: 'gpt-6-luna', effort: 'low' })
@@ -206,6 +244,7 @@ describe('resident Codex segments', () => {
     const brain = createCodexBrain({
       spawnStream: spawn,
       which: foundWhich,
+      catalog,
       mcpConnector: connector,
       spawn: (_c, args) => {
         calls.push(args)
@@ -230,9 +269,20 @@ describe('resident Codex segments', () => {
 
   it('prewarms the program and thread, and the first message goes into it', async () => {
     const { spawn, procs } = fakeAppServer(() => [], scripted())
-    const brain = createCodexBrain({ spawnStream: spawn, which: foundWhich, mcpConnector: connector })
+    const brain = createCodexBrain({
+      spawnStream: spawn,
+      which: foundWhich,
+      catalog,
+      mcpConnector: connector,
+    })
     await brain.prewarm?.({ system: 'sys' })
-    expect(procs[0]?.methods).toEqual(['initialize', 'initialized', 'thread/start'])
+    expect(procs[0]?.methods).toEqual([
+      'initialize',
+      'initialized',
+      'config/read',
+      'thread/start',
+      'mcpServerStatus/list',
+    ])
     const ev = await collect(brain.run(input('sys', ['user', 'A']), handle()))
     expect(text(ev)).toBe('ok 1')
     expect(procs).toHaveLength(1)
@@ -244,7 +294,12 @@ describe('resident Codex segments', () => {
 
   it('gives a work sub-agent a forked copy of the thread and an explore a fresh one', async () => {
     const { spawn, procs } = fakeAppServer(() => [], scripted())
-    const brain = createCodexBrain({ spawnStream: spawn, which: foundWhich, mcpConnector: connector })
+    const brain = createCodexBrain({
+      spawnStream: spawn,
+      which: foundWhich,
+      catalog,
+      mcpConnector: connector,
+    })
     await collect(brain.run(input('sys', ['user', 'A']), handle()))
     const work = brain.subAgent?.({ kind: 'work' })
     const explore = brain.subAgent?.({ kind: 'explore' })
@@ -278,7 +333,12 @@ describe('resident Codex segments', () => {
         return extra(method, params, proc)
       },
     )
-    const brain = createCodexBrain({ spawnStream: spawn, which: foundWhich, mcpConnector: connector })
+    const brain = createCodexBrain({
+      spawnStream: spawn,
+      which: foundWhich,
+      catalog,
+      mcpConnector: connector,
+    })
     const ev = await collect(
       brain.run(
         input('sys', ['user', 'A']),
@@ -312,6 +372,7 @@ function caseBrain(name: string, onPolicyViolation = vi.fn()) {
     brain: createCodexBrain({
       spawnStream: spawn,
       which: foundWhich,
+      catalog,
       mcpConnector: connector,
       onPolicyViolation,
     }),
