@@ -47,6 +47,11 @@ export interface BrainConfig {
    * goes back to a fresh program per round.
    */
   resident?: boolean
+  /**
+   * 'codex' only: keep one resident `codex app-server` per conversation segment. Default on; DOOL2_CODEX_RESIDENT=0
+   * goes back to one `codex exec --json` per round.
+   */
+  codexResident?: boolean
 }
 
 /** The model the pi brain requests when none is configured. The user overrides it with DOOL2_MODEL. */
@@ -78,6 +83,7 @@ export function brainConfigFromEnv(env: NodeJS.ProcessEnv = process.env): BrainC
       : {}),
     ...(isOn(env.DOOL2_BRAIN_EXPERIMENTAL) ? { experimental: true } : {}),
     ...(isOff(env.DOOL2_CLAUDE_RESIDENT) ? { resident: false } : {}),
+    ...(isOff(env.DOOL2_CODEX_RESIDENT) ? { codexResident: false } : {}),
   }
 }
 
@@ -102,7 +108,10 @@ export function chooseBrain(config: BrainConfig = {}, deps: ChooseBrainDeps = {}
           'DOOL2_BRAIN=codex is experimental: Codex keeps a built-in command tool that cannot be fully switched off, so Dool2 aborts any turn that uses it. Set DOOL2_BRAIN_EXPERIMENTAL=1 to try it anyway, or use DOOL2_BRAIN=claude or =pi.',
         )
       }
-      return createCodexBrain(cliOptions(config, deps))
+      return createCodexBrain({
+        ...cliOptions(config, deps),
+        ...(config.codexResident !== undefined ? { resident: config.codexResident } : {}),
+      })
     case 'pi': {
       const apiKey = config.apiKey?.trim()
       if (!apiKey) {

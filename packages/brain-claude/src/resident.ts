@@ -19,36 +19,20 @@ import {
   neutralCwd,
   renderTranscript,
   SessionMcp,
+  unseenMessages,
 } from '@dool2/brain-cli-util'
 import type { RunHandle, TurnEvent, TurnInput } from '@dool2/core'
 import { buildClaudeArgs } from './args.js'
 import { ClaudeSession } from './session.js'
 import type { ClaudeBrainOptions, ClaudeForkPoint } from './types.js'
 
-/** How far back the last message the program took may sit (steering lines the daemon's history may not carry). */
-const MATCH_WINDOW = 4
+export { unseenMessages }
 
 /** What a program was started with: a change means a restart (`--resume` within the same conversation). */
 function flagsKey(input: TurnInput, opts: ClaudeBrainOptions): string {
   return createHash('sha256')
     .update(JSON.stringify([input.system, opts.model ?? '']))
     .digest('hex')
-}
-
-/**
- * Which user messages of `users` the program has not seen, given the ones it took (`seen`, oldest first). Undefined
- * when `users` does not continue `seen` (a new segment).
- */
-export function unseenMessages(seen: string[], users: string[]): string[] | undefined {
-  if (seen.length === 0 || users.length < 2) return undefined
-  const recent = seen.slice(-MATCH_WINDOW)
-  // The latest message of `users` (other than the newest) that the program took; everything after it is new.
-  for (let i = users.length - 2; i >= 0; i--) {
-    if (!recent.includes(users[i] as string)) continue
-    const fresh = users.slice(i + 1)
-    return fresh.length > 0 ? fresh : undefined
-  }
-  return undefined
 }
 
 export class ResidentClaude {

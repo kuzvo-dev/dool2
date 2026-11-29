@@ -52,7 +52,7 @@ const LEGACY_VIOLATIONS = new Set([
 /** New-shape item types that mean Codex used a built-in hand. */
 const ITEM_VIOLATIONS = new Set(['command_execution', 'file_change', 'web_search', 'collab_tool_call'])
 
-const defaultViolationLog = (v: CodexPolicyViolation): void => {
+export const defaultViolationLog = (v: CodexPolicyViolation): void => {
   console.warn(
     `[dool2] codex policy violation: built-in ${v.event}${v.server ? ` (server ${v.server})` : ''} used outside Dool2's tools; turn aborted`,
   )
