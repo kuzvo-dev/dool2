@@ -88,6 +88,7 @@ const SUPPORTED = [
   'pdf',
   'fetch',
   'screencast',
+  'describe',
 ] as const
 
 /**
@@ -499,6 +500,54 @@ const CLICK_PREP_FN = `function(target, R){
   };
 }`
 
+/**
+ * Describe the element behind a ref (or, with target 0, the focused element) for the autonomy gate: its role, its
+ * accessible name, the closest short text around it, and its form's action and submit button. Read-only: it does not
+ * scroll, focus or click. Field VALUES are never read (only labels and placeholders), so nothing typed leaves the page.
+ */
+const DESCRIBE_FN = `function(target, R){
+  ${WALK_HELPERS}
+  var el = target > 0 ? findNth(target) : document.activeElement;
+  if (!el || el === document.body || el === document.documentElement) return { found: false };
+  function txt(s){ return String(s || '').replace(/s+/g, ' ').trim().slice(0, 200); }
+  function nameOfEl(e){
+    var tag = e.tagName.toLowerCase();
+    var type = (e.getAttribute('type') || '').toLowerCase();
+    var label = e.getAttribute('aria-label') || e.getAttribute('title') || e.getAttribute('alt');
+    if (label) return txt(label);
+    if (tag === 'input'){
+      if (type === 'submit' || type === 'button' || type === 'reset') return txt(e.value);
+      return txt(e.getAttribute('placeholder'));
+    }
+    if (tag === 'textarea' || tag === 'select') return txt(e.getAttribute('placeholder'));
+    return txt(e.innerText || e.textContent);
+  }
+  var out = {
+    found: true,
+    tag: el.tagName.toLowerCase(),
+    type: (el.getAttribute('type') || '').toLowerCase(),
+    role: roleOf(el) || '',
+    name: nameOfEl(el),
+    origin: location.origin,
+  };
+  var near = '';
+  for (var p = el.parentElement, i = 0; p && i < 3; p = p.parentElement, i++){
+    var t = txt(p.innerText);
+    if (t){ near = t; break; }
+  }
+  out.near = near;
+  var form = el.form || (el.closest ? el.closest('form') : null);
+  if (form){
+    var sub = form.querySelector('button[type=submit],input[type=submit],button:not([type])');
+    out.form = {
+      action: form.getAttribute('action') ? String(form.action) : '',
+      method: (form.getAttribute('method') || 'get').toLowerCase(),
+      submit: sub ? nameOfEl(sub) : '',
+    };
+  }
+  return out;
+}`
+
 /** Resolve a ref for typing: find the Nth element, scroll it in, focus it, and select any existing value so insertText replaces it */
 const TYPE_PREP_FN = `function(target, R){
   ${WALK_HELPERS}
@@ -709,6 +758,8 @@ export class CdpBrowserCaller {
         return this.fetch(args, timeoutMs)
       case 'screencast':
         return this.screencast(args, timeoutMs)
+      case 'describe':
+        return this.describe(args, timeoutMs)
       default:
         throw new Error(
           `Dool2's built-in browser cannot "${cmd}" yet. It can so far: ${SUPPORTED.join(', ')}. ` +
@@ -1314,6 +1365,44 @@ export class CdpBrowserCaller {
     await this.dispatchClick(tab.page, prep.x + loc.offsetX, prep.y + loc.offsetY, t)
     await this.settle(tab)
     return { url: tab.url, ...(delivered ? {} : { delivered: false }) }
+  }
+
+  /**
+   * Describe the element a ref points at, or the focused element when no ref is given, for the autonomy gate (role,
+   * accessible name, nearby text, form action and submit name). Read-only. A ref that is gone returns `{ found: false }`
+   * rather than throwing, so the gate can fall back to what it already knows.
+   */
+  private async describe(
+    args: Record<string, unknown>,
+    timeoutMs?: number,
+  ): Promise<Record<string, unknown>> {
+    const tab = this.tab(args)
+    const t = timeoutMs ?? 10_000
+    const ref = typeof args.ref === 'string' ? args.ref : ''
+    if (!ref) {
+      const frameId = await this.topFrameId(tab, t)
+      const send: SessionSend = (m, pp, tt) => tab.page.send(m, pp, tt)
+      return (
+        (await this.evalFrame<Record<string, unknown>>(
+          send,
+          frameId,
+          DESCRIBE_FN,
+          [0, SNAP_ROLE_WORDS],
+          t,
+        )) ?? {
+          found: false,
+        }
+      )
+    }
+    const loc = await this.resolveRef(tab, ref, t)
+    const r = await this.evalFrame<Record<string, unknown>>(
+      loc.send,
+      loc.frameId,
+      DESCRIBE_FN,
+      [loc.index, SNAP_ROLE_WORDS],
+      t,
+    )
+    return r ?? { found: false }
   }
 
   /** Point input the daemon sends for point clicks and image-keypad taps: raw CSS pixels on the tab */

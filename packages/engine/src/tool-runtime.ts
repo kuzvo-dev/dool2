@@ -18,13 +18,16 @@ import {
 import {
   type HostBridges,
   type PageSnapshot,
+  type PcSnapshot,
   type RunContext,
   Sandbox,
   type SandboxLimits,
   type SandboxResult,
+  type TargetDescription,
 } from '@dool2/sandbox'
 import { maskSecretsInText } from '@dool2/vault'
 import { type ActionClassifier, defaultClassify, type SafeWritePolicy } from './classify.js'
+import { isSubmitKey } from './effects.js'
 
 /** One decision the gate made while a tool ran, for the activity log / dashboard. */
 export interface GateDecisionLog {
@@ -114,9 +117,34 @@ export function createToolRuntime(opts: ToolRuntimeOptions): ToolRuntime {
 
   // Remember the latest page snapshot so the classifier can read the acted node (pay button, amount, ...).
   let lastSnapshot: PageSnapshot | undefined
-  const bridges = wrapBridges(opts.bridges, (s) => {
-    lastSnapshot = s
-  })
+  let lastPcSnapshot: PcSnapshot | undefined
+  // The ref last typed into: what has focus when Enter follows, if the page cannot be described live.
+  let focusRef: string | undefined
+  const bridges = wrapBridges(
+    opts.bridges,
+    (s) => {
+      lastSnapshot = s
+    },
+    (s) => {
+      lastPcSnapshot = s
+    },
+  )
+
+  // Read the live target of a click (the ref's element) or of Enter/Space (the focused element) from the page, so the
+  // classifier weighs what the action really presses rather than its label. Read-only; a failure falls back to the
+  // snapshot (the classifier unions both, so a missing description never lowers a tier).
+  const describe = async (action: GatedAction): Promise<TargetDescription | undefined> => {
+    const fn = opts.bridges.page.describe
+    const t = action.target
+    if (!fn || !t) return undefined
+    try {
+      if (t.kind === 'page-ref' && t.method === 'click') return await fn.call(opts.bridges.page, t.ref)
+      if (t.kind === 'page-key' && isSubmitKey(t.key)) return await fn.call(opts.bridges.page)
+    } catch {
+      return undefined
+    }
+    return undefined
+  }
 
   // Pending approvals per `code` tool call, keyed by the call id. A CLI brain can issue several MCP tool calls at once;
   // each call's outcomes stay with that call, so one call's approval card never lands in (or is lost from) another's
@@ -124,10 +152,15 @@ export function createToolRuntime(opts: ToolRuntimeOptions): ToolRuntime {
   const pendingByCall = new Map<string, ApprovalOutcome[]>()
 
   const onAction = async (action: GatedAction, run: RunContext): Promise<void> => {
+    const described = await describe(action)
     const refined = classify(action, {
       ...(lastSnapshot !== undefined ? { snapshot: lastSnapshot } : {}),
+      ...(described !== undefined ? { described } : {}),
+      ...(focusRef !== undefined ? { focusRef } : {}),
+      ...(lastPcSnapshot !== undefined ? { pcSnapshot: lastPcSnapshot } : {}),
       ...(opts.isSafeWrite !== undefined ? { isSafeWrite: opts.isSafeWrite } : {}),
     })
+    if (action.target?.kind === 'page-ref' && action.target.method === 'type') focusRef = action.target.ref
     const ctx = {
       ...(refined.amountKrw !== undefined ? { amountKrw: refined.amountKrw } : {}),
       ...(refined.merchantKnown !== undefined ? { merchantKnown: refined.merchantKnown } : {}),
@@ -267,10 +300,22 @@ function formatSandboxResult(result: SandboxResult): { content: string; isError?
   return { content: parts.length > 0 ? parts.join('\n') : '(no output)' }
 }
 
-/** Wrap the host bridges so the runtime can observe page snapshots (for gate refinement). */
-function wrapBridges(bridges: HostBridges, onSnapshot: (s: PageSnapshot) => void): HostBridges {
+/** Wrap the host bridges so the runtime can observe page and PC snapshots (for gate refinement). */
+function wrapBridges(
+  bridges: HostBridges,
+  onSnapshot: (s: PageSnapshot) => void,
+  onPcSnapshot: (s: PcSnapshot) => void,
+): HostBridges {
   return {
     ...bridges,
+    pc: {
+      ...bridges.pc,
+      async snapshot(): Promise<PcSnapshot> {
+        const snapshot = await bridges.pc.snapshot()
+        onPcSnapshot(snapshot)
+        return snapshot
+      },
+    },
     page: {
       ...bridges.page,
       async snapshot(): Promise<PageSnapshot> {

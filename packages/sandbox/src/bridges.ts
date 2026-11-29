@@ -20,6 +20,24 @@ export interface PageSnapshot {
   nodes: PageNode[]
 }
 
+/**
+ * What the live page says about an element, for the autonomy gate: its role, accessible name, the short text around
+ * it, and the form it would submit. Never a field value. Produced by {@link PageBridge.describe}.
+ */
+export interface TargetDescription {
+  found: boolean
+  role?: string
+  name?: string
+  tag?: string
+  type?: string
+  /** The closest short text around the element (a few ancestors up), for unnamed icon buttons. */
+  near?: string
+  /** The page origin the element lives on. */
+  origin?: string
+  /** The element's form: where it posts and what its submit button says. */
+  form?: { action?: string; method?: string; submit?: string }
+}
+
 export interface FetchOptions {
   method?: string
   headers?: Record<string, string>
@@ -52,6 +70,13 @@ export interface PageBridge {
    * fall back to {@link type} when it is absent.
    */
   fill?(ref: string, value: string): Promise<void>
+  /**
+   * Describe the element behind `ref` (or the focused element when `ref` is omitted) from the LIVE page, read-only.
+   * The gate uses it to classify an action by what it really targets rather than by its label. Host-only like
+   * {@link fill}: not in {@link BRIDGE_METHODS}. Optional so in-memory fakes stay valid; the gate falls back to the
+   * latest snapshot when it is absent.
+   */
+  describe?(ref?: string): Promise<TargetDescription>
 }
 
 // --- vault --------------------------------------------------------------------------------------------------------

@@ -26,6 +26,7 @@ import {
   type PageBridge,
   type PageNode,
   type PageSnapshot,
+  type TargetDescription,
 } from '@dool2/sandbox'
 
 /**
@@ -194,6 +195,15 @@ export function createPageBridge(caller: BrowserCallerLike, opts: CreatePageBrid
       await call('press', { tabId: id, key })
     },
 
+    // Read-only element description for the gate (host-only, not brain-facing). Never reported to onAction.
+    async describe(ref?: string): Promise<TargetDescription> {
+      const id = requireTab('describe')
+      const r = (await call('describe', { tabId: id, ...(ref !== undefined ? { ref } : {}) })) as
+        | Partial<TargetDescription>
+        | undefined
+      return toDescription(r)
+    },
+
     // The vault's secret fill. It maps to the same browser `type` command as {@link type}, but is a distinct host
     // method that is NOT exposed to the brain (it is absent from @dool2/sandbox BRIDGE_METHODS). It is not reported to
     // `onAction`: the fill is a sub-step of an already-gated vault action (vault.fillLogin/fillTotp/fillPaymentPin), so
@@ -203,4 +213,30 @@ export function createPageBridge(caller: BrowserCallerLike, opts: CreatePageBrid
       await call('type', { tabId: id, ref, text: value })
     },
   }
+}
+
+function str(v: unknown): string | undefined {
+  return typeof v === 'string' && v ? v : undefined
+}
+
+/** Narrow the caller's describe result to the sandbox contract, dropping anything unexpected. */
+function toDescription(r: Partial<TargetDescription> | undefined): TargetDescription {
+  if (!r || r.found !== true) return { found: false }
+  const form = r.form && typeof r.form === 'object' ? r.form : undefined
+  const out: TargetDescription = { found: true }
+  for (const key of ['role', 'name', 'tag', 'type', 'near', 'origin'] as const) {
+    const v = str(r[key])
+    if (v !== undefined) out[key] = v
+  }
+  if (form) {
+    const f: NonNullable<TargetDescription['form']> = {}
+    const action = str(form.action)
+    const method = str(form.method)
+    const submit = str(form.submit)
+    if (action !== undefined) f.action = action
+    if (method !== undefined) f.method = method
+    if (submit !== undefined) f.submit = submit
+    out.form = f
+  }
+  return out
 }
