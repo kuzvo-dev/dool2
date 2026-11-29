@@ -19,8 +19,10 @@ import {
   type RecordingBrowserCaller,
   recordSession,
   type SessionRecorder,
+  TabLedger,
 } from '@dool2/browser'
 import type { AutonomyLevel } from '@dool2/core'
+import type { TabRequest, TaskTab } from '@dool2/engine'
 import { createPageBridge } from '@dool2/page-bridge'
 import { type HostBridges, makeFakeBridges, type PageBridge } from '@dool2/sandbox'
 import type { SkillMeta } from '@dool2/skill-sdk'
@@ -92,6 +94,13 @@ export interface BuiltBridges {
    * screencast and the person's input, ADR 0056). Undefined for the fake page.
    */
   caller?: HandoffCaller
+  /**
+   * A hidden tab of its own for a sub-agent (ADR 0062, 0070): a lease on the browser (tab-lease.ts in @dool2/browser)
+   * with its own page bridge (and a vault bound to that page). The lease is read-only for an explore sub-agent, holds
+   * the sites its tabs are on (one sub-agent per site), and closing the tab closes every tab of the lease. Present only
+   * when a browser caller exists; undefined for the fake page.
+   */
+  openTab?: (req: TabRequest) => Promise<TaskTab>
   /** Shut down anything the bridges opened (the hidden browser). Safe to call when nothing was launched. */
   close(): Promise<void>
 }
@@ -142,12 +151,31 @@ export function buildHostBridges(opts: BuildBridgesOptions = {}): BuiltBridges {
           recordSession(caller as RecordingBrowserCaller, recorderOpts)
       : undefined
 
+  const ledger = caller ? new TabLedger(caller) : undefined
+  const openTab = ledger
+    ? async (req: TabRequest): Promise<TaskTab> => {
+        const lease = ledger.lease({ owner: req.id, readOnly: req.kind === 'explore' })
+        const tabPage = createPageBridge(lease.caller)
+        return {
+          bridges: {
+            page: tabPage,
+            vault: makeVaultBridge(vault, { ...vaultDeps, page: tabPage }),
+            pc: fake.pc,
+            fs: fake.fs,
+          },
+          close: () => lease.release(),
+        }
+      }
+    : undefined
+
   return {
     bridges: { page, vault: makeVaultBridge(vault, vaultDeps), pc: fake.pc, fs: fake.fs },
     vault,
     ...(newRecorder ? { newRecorder } : {}),
     ...(caller ? { caller } : {}),
+    ...(openTab ? { openTab } : {}),
     async close() {
+      await ledger?.releaseAll()
       // Only a caller we constructed is ours to close; an injected one is the injector's to manage.
       if (cdp) await cdp.closeBrowser()
     },

@@ -62,6 +62,7 @@ import {
   runTurn,
   type StatusItem,
   subAgentBrief,
+  type TabRequest,
   type TaskKind,
   type TaskSpec,
   type TaskTab,
@@ -347,7 +348,7 @@ export interface AgentdOptions {
   /** Replaces the local keyword ranking (an embedding engine). */
   memoryRetriever?: MemoryRetriever
   /** A hidden tab of its own for each sub-agent (ADR 0062). Omitted → sub-agents share the session's bridges. */
-  openTab?: () => Promise<TaskTab>
+  openTab?: (req: TabRequest) => Promise<TaskTab>
   /** The brain a sub-agent runs on (a resident brain should hand out a fresh one). Omitted → the session's brain. */
   subBrain?: (kind: TaskKind) => Brain
   /** Events of background task sessions, which outlive the turn that started them (ADR 0062). */
@@ -1094,7 +1095,11 @@ export class Agentd {
     const startedAt = this.#now()
     const emit = this.#onBackground
     const run = async (): Promise<void> => {
-      const tab = await this.#openTab?.().catch(() => undefined)
+      const tab = await this.#openTab?.({
+        id,
+        kind: spec.kind,
+        ...(spec.site ? { site: spec.site } : {}),
+      }).catch(() => undefined)
       let stop: 'done' | 'error' | 'aborted' = 'error'
       let summary = ''
       try {

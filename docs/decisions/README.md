@@ -70,6 +70,7 @@ We record decisions that affect the structure of the project, together with why 
 | [0065](0065-forget-lost-phone.md) | Forget a lost phone, from this PC only | Accepted |
 | [0067](0067-brain-choice-in-the-app.md) | The person picks Dool2's AI in the app; the built-in browser is on by default | Accepted |
 | [0069](0069-proactive-checks-v2.md) | Proactive checks and routines: hourly daytime look at due done items and RRULE routines in hidden sessions; only news reaches the person | Accepted |
+| [0070](0070-sub-agent-tabs.md) | A hidden tab of its own for each sub-agent: a browser lease scoped to its tabs, one per site, read-only for explore, closed when it ends | Accepted |
 
 ## How to write a new decision
 

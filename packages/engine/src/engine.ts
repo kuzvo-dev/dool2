@@ -492,7 +492,11 @@ export async function runTurn(opts: EngineOptions, request: TurnRequest): Promis
     emit({ kind: 'task', id, taskKind: spec.kind, phase: 'start', goal: spec.goal })
     let tab: Awaited<ReturnType<NonNullable<TaskHost['openTab']>>> | undefined
     try {
-      tab = await opts.tasks?.openTab?.()
+      tab = await opts.tasks?.openTab?.({
+        id,
+        kind: spec.kind,
+        ...(spec.site ? { site: spec.site } : {}),
+      })
       const sub = await runTurn(
         {
           ...opts,

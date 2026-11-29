@@ -1796,10 +1796,10 @@ export class CdpBrowserCaller {
   }
 
   /** A new page registered as tab `tabId`, with dialogs, frame auto-attach and (when wanted) Network turned on */
-  private async newTab(tabId: number): Promise<Tab> {
+  private async newTab(tabId: number, focus = true): Promise<Tab> {
     const browser = await this.getBrowser()
     const page = guardPage(await browser.openPage('about:blank'))
-    return this.setUpTab(page, tabId, true)
+    return this.setUpTab(page, tabId, focus)
   }
 
   /** Registers a page as tab `tabId` and turns on what Dool2 needs on it (dialogs, frames, hooks, file chooser) */
@@ -1845,7 +1845,8 @@ export class CdpBrowserCaller {
   ): Promise<{ tabId: number } & LoadResult> {
     const url = String(args.url ?? 'about:blank')
     const tabId = this.nextTabId++
-    const tab = await this.newTab(tabId)
+    // `background: true` (a sub-agent's tab, tab-lease.ts) keeps the active tab the person's mirror follows
+    const tab = await this.newTab(tabId, args.background !== true)
     tab.url = url
     // A tab that could not load its first page still opens (it shows the error page); the result says why
     const load = await this.goTo(tab, url, timeoutMs ?? 30_000)

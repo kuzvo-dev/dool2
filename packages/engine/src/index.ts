@@ -107,7 +107,7 @@ export { scriptedBrain } from './scripted-brain.js'
 export type { SideJobOptions, SideJobRequest, SideJobs } from './side-jobs.js'
 export { createSideJobs, parseJsonObject } from './side-jobs.js'
 export { skillExtrasSection, skillPrelude, withSkillRisk } from './skill-hand.js'
-export type { SubRunResult, TaskHost, TaskKind, TaskSpec, TaskTab } from './subagents.js'
+export type { SubRunResult, TabRequest, TaskHost, TaskKind, TaskSpec, TaskTab } from './subagents.js'
 export {
   exploreRestriction,
   formatSubResult,
