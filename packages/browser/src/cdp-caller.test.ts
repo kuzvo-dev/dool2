@@ -1,5 +1,11 @@
 import { describe, expect, it } from 'vitest'
-import { CdpBrowserCaller, type CdpBrowserLike, type CdpPageLike } from './cdp-caller.js'
+import {
+  assertUndetectable,
+  CdpBrowserCaller,
+  type CdpBrowserLike,
+  type CdpPageLike,
+  guardPage,
+} from './cdp-caller.js'
 
 // The daemon's SNAP_ROLES (apps/daemon/src/region/kr/browser.ts) and parseRefs regex, inlined so this package test
 // stays independent. A snapshot's text must carry marks this matches.
@@ -54,6 +60,12 @@ class FakeSession {
   /** How many DOM walks (FRAME_WALK_FN callFunctionOn) this session ran — the cache spy asserts against it */
   walks = 0
   private readonly ctxFrame = new Map<number, string>()
+  /** Contexts gone with their document (a navigation); a call into one fails the way DevTools does */
+  private readonly dead = new Set<number>()
+  /** Simulates the frame navigating: every isolated-world context made so far is gone */
+  dropContexts(): void {
+    for (const ctx of this.ctxFrame.keys()) this.dead.add(ctx)
+  }
   private nextCtx = 10
   constructor(
     private readonly topFrameId: string,
@@ -72,6 +84,8 @@ class FakeSession {
       return { executionContextId: ctx } as unknown as T
     }
     if (method === 'Runtime.callFunctionOn') {
+      if (this.dead.has(Number(params.executionContextId)))
+        throw new Error('Cannot find context with specified id')
       const fn = String(params.functionDeclaration ?? '')
       const frameId = this.ctxFrame.get(Number(params.executionContextId)) ?? this.topFrameId
       if (fn.includes('maxChars')) {
@@ -137,7 +151,7 @@ class FakePage implements CdpPageLike {
   lastEvalExpr = ''
   /** Element count the cheap signature probe reads; bump it to simulate a real DOM change between snapshots */
   elementCount = 10
-  private readonly session: FakeSession
+  readonly session: FakeSession
   constructor(
     id: string,
     private readonly opts: PageOpts,
@@ -167,10 +181,29 @@ class FakePage implements CdpPageLike {
       this.lastEvalExpr = String(params.expression ?? '')
       return { result: { value: this.opts.fetchResult ?? {} } } as unknown as T
     }
+    if (method === 'Runtime.callFunctionOn') {
+      // Dool2's small probes (readiness, url/title, signature, viewport) run in its isolated world like the walks do.
+      // They carry no walk helpers, so tell them apart from the DOM walks/ref resolvers by that.
+      const fn = String(params.functionDeclaration ?? '')
+      if (!fn.includes('function roleOf')) {
+        this.session.handle(method, params) // still recorded, and the context must exist
+        return { result: { value: this.probe(fn) } } as unknown as T
+      }
+    }
     if (method === 'Page.createIsolatedWorld' || method === 'Runtime.callFunctionOn')
       return this.session.handle<T>(method, params)
     return {} as T
   }
+  /** Answers an isolated-world probe the caller makes (no real JS runs) */
+  private probe(fn: string): unknown {
+    if (fn.includes('readyState')) return true
+    if (fn.includes('innerWidth')) return { w: 1000, h: 800 }
+    if (fn.includes('getElementsByTagName')) return { u: this.opts.url, n: this.elementCount }
+    if (fn.includes('location.href')) return { url: this.opts.url, title: this.opts.title }
+    return undefined
+  }
+  /** The page's main world is used only by the data-path fetch (Runtime.evaluate); this counts any other use */
+  mainWorldEvals = 0
   /** DOM walks run on this page's session (the cache test asserts the walk ran exactly once) */
   get walkCount(): number {
     return this.session.walks
@@ -179,14 +212,8 @@ class FakePage implements CdpPageLike {
     this.navigated.push(url)
     return {}
   }
-  async evaluate<T = unknown>(expression: string): Promise<T> {
-    if (expression.includes('readyState')) return true as unknown as T
-    if (expression.includes('innerWidth')) return { w: 1000, h: 800 } as unknown as T
-    // The cheap page signature probe (url + element count) for the snapshot cache
-    if (expression.includes('getElementsByTagName'))
-      return { u: this.opts.url, n: this.elementCount } as unknown as T
-    if (expression.includes('location.href'))
-      return { url: this.opts.url, title: this.opts.title } as unknown as T
+  async evaluate<T = unknown>(): Promise<T> {
+    this.mainWorldEvals++
     return undefined as unknown as T
   }
   async close(): Promise<unknown> {
@@ -986,5 +1013,52 @@ describe('CdpBrowserCaller fast snapshots', () => {
     const forced = (await c.call('snapshot', { tabId, mode: 'full' })) as { cached?: boolean }
     expect(forced.cached).toBeFalsy()
     expect(page.walkCount).toBe(2) // forced full re-walked despite a valid cache
+  })
+})
+
+describe('CdpBrowserCaller stays undetectable', () => {
+  it('the send guard throws for Runtime.enable, Console.enable and Log.enable on a page', async () => {
+    for (const m of ['Runtime.enable', 'Console.enable', 'Log.enable']) {
+      expect(() => assertUndetectable(m)).toThrow(/sites can notice/)
+      const raw = new FakePage('G', { url: 'https://a.test/', title: 'a' })
+      await expect(guardPage(raw).send(m)).rejects.toThrow(m)
+      expect(raw.sent.some((x) => x.method === m)).toBe(false) // never reached the page
+    }
+    expect(() => assertUndetectable('Page.enable')).not.toThrow()
+    expect(() => assertUndetectable('Runtime.callFunctionOn')).not.toThrow()
+  })
+
+  it('runs every probe in the "dool2" isolated world, reuses it, and never uses the main world except fetch', async () => {
+    const { c, browser } = caller(
+      (i) => new FakePage(`T${i}`, { url: 'https://a.test/', title: 'a', snapshot: SNAP_TEXT }),
+    )
+    const { tabId } = (await c.call('open', { url: 'https://a.test/' })) as { tabId: number }
+    await c.call('snapshot', { tabId })
+    await c.call('click', { tabId, ref: 'e2' })
+    await c.call('click', { tabId, at: { x: 500, y: 500 } })
+    await c.call('type', { tabId, ref: 'e1', text: 'x' })
+    await c.call('navigate', { tabId, url: 'https://a.test/2' })
+    await c.call('back', { tabId })
+    await c.call('tabs')
+    const page = browser.pages[0] as FakePage
+    expect(page.mainWorldEvals).toBe(0)
+    expect(page.sent.some((x) => x.method === 'Runtime.evaluate')).toBe(false)
+    const worlds = page.sent.filter((x) => x.method === 'Page.createIsolatedWorld')
+    expect(worlds.every((x) => x.params?.worldName === 'dool2')).toBe(true)
+    // One world for the top frame, reused by every later call (no world per call)
+    expect(worlds).toHaveLength(1)
+    expect(page.sent.filter((x) => x.method === 'Runtime.callFunctionOn').length).toBeGreaterThan(5)
+  })
+
+  it('makes a new world when the old one went away with a navigation', async () => {
+    const { c, browser } = caller(
+      (i) => new FakePage(`T${i}`, { url: 'https://a.test/', title: 'a', snapshot: SNAP_TEXT }),
+    )
+    const { tabId } = (await c.call('open', { url: 'https://a.test/' })) as { tabId: number }
+    const page = browser.pages[0] as FakePage
+    page.session.dropContexts()
+    const snap = (await c.call('snapshot', { tabId })) as { text: string }
+    expect(snap.text).toContain('[e2 버튼 "검색"]')
+    expect(page.sent.filter((x) => x.method === 'Page.createIsolatedWorld')).toHaveLength(2)
   })
 })
