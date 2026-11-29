@@ -77,6 +77,8 @@ class V1Phone {
   private key!: Awaited<ReturnType<typeof linkKey>>
   private seq = 0
   readonly outbox: Envelope[] = []
+  /** Checks waiting for a message to land (see {@link V1Phone.waitFor}); each runs on every delivery. */
+  private readonly waiters = new Set<() => Promise<void>>()
   /** The P-256 secure-chip keys (plain signs now; pay signs after the phone lock). */
   readonly plain = generateKeyPairSync('ec', { namedCurve: 'prime256v1' })
   readonly pay = generateKeyPairSync('ec', { namedCurve: 'prime256v1' })
@@ -104,6 +106,32 @@ class V1Phone {
       ...(pub ? { pub } : {}),
     }
     await this.link.handle(await seal(this.key, header, body))
+  }
+
+  /** The link's send hook: capture the envelope and wake every waiter. */
+  deliver(env: Envelope): void {
+    this.outbox.push(env)
+    for (const check of this.waiters) void check()
+  }
+
+  /**
+   * Resolve with the first received message that matches, as soon as it lands (no fixed sleep or poll budget, so a
+   * slow machine only makes it later, never fail). The test's own timeout bounds the wait.
+   */
+  waitFor<T extends PcToPhone>(match: (m: PcToPhone) => m is T): Promise<T> {
+    return new Promise<T>((resolve, reject) => {
+      const check = async (): Promise<void> => {
+        try {
+          const found = (await this.received()).find(match)
+          if (found && this.waiters.delete(check)) resolve(found)
+        } catch (e) {
+          this.waiters.delete(check)
+          reject(e)
+        }
+      }
+      this.waiters.add(check)
+      void check()
+    })
   }
 
   /** Open every daemon→phone envelope captured so far (the link pushes raw envelopes into outbox synchronously). */
@@ -213,7 +241,7 @@ async function setup(
     relayUrl: 'https://relay.example.com',
     pcName: 'Dool2 PC',
     ...(now ? { now } : {}),
-    send: (env) => phone.outbox.push(env),
+    send: (env) => phone.deliver(env),
   })
   const phone = new V1Phone(link, pc.id, pc.boxPub)
   await phone.init()
@@ -399,7 +427,8 @@ function textBrain(text: string): Brain {
 }
 
 /** A brain that says a line, then blocks on `gate` before ending — lets a test cancel while a turn is in flight. */
-function gatedBrain(text: string, gate: Promise<void>): Brain {
+/** A brain that streams `text`, calls `entered` once it is inside the turn, then holds the turn open until `gate`. */
+function gatedBrain(text: string, gate: Promise<void>, entered: () => void = () => {}): Brain {
   return {
     id: 'pi',
     label: 'gated',
@@ -408,6 +437,7 @@ function gatedBrain(text: string, gate: Promise<void>): Brain {
     },
     async *run() {
       yield { kind: 'text', text }
+      entered()
       await gate
       yield { kind: 'turn_end', stop: 'done' }
     },
@@ -503,11 +533,16 @@ describe('v1-compat phone chat', () => {
     const gate = new Promise<void>((r) => {
       release = r
     })
-    const h = await setup(gatedBrain('working…', gate))
+    let entered = (): void => {}
+    const inside = new Promise<void>((r) => {
+      entered = r
+    })
+    const h = await setup(gatedBrain('working…', gate, entered))
     await h.phone.pair()
 
     const running = h.phone.ask('do the thing') // blocks inside the turn on the gate
-    await new Promise((r) => setTimeout(r, 0)) // let the user-save + busy status flush
+    // Cancel only once the turn is really running: a cancel that lands before the turn starts has nothing to stop.
+    await inside
     await h.phone.cancel()
     release()
     await running
@@ -557,15 +592,10 @@ describe('v1-compat phone chat', () => {
     await h.phone.registerApproveKeys()
     // The app sends the message through `ask`; the pay action pauses for a signature.
     await h.phone.ask('pay for the order')
-    // The card is announced from the turn's event stream (not awaited by ask), so give it a few ticks to land.
-    let announced: Extract<PcToPhone, { kind: 'approval' }> | undefined
-    for (let i = 0; i < 50 && !announced; i++) {
-      announced = (await h.phone.received()).find(
-        (m): m is Extract<PcToPhone, { kind: 'approval' }> => m.kind === 'approval',
-      )
-      if (!announced) await new Promise((r) => setTimeout(r, 5))
-    }
-    if (!announced) throw new Error('expected an announced approval view')
+    // The card is announced from the turn's event stream (not awaited by ask): wait for it to land.
+    const announced = await h.phone.waitFor(
+      (m): m is Extract<PcToPhone, { kind: 'approval' }> => m.kind === 'approval',
+    )
     const view = announced.approval
     expect(view.kind).toBe('money')
 
