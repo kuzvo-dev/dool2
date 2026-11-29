@@ -57,7 +57,7 @@ export function coverageText(coverage: CoverageStats, t: AppText): string {
   return `${t.review.coverage(coverage.covered, coverage.total)} · ${t.review.clickFree(pct)}`
 }
 
-/** The outcome of an approve/discard call. `wired` is false while the daemon route is a stated TODO (another PR). */
+/** The outcome of an approve/discard call. `wired` is false where no daemon stands behind the panel (the smoke run). */
 export interface DraftActionResult {
   ok: boolean
   /** Whether the daemon actually persisted the change (false = the UI updated but the daemon side is pending). */

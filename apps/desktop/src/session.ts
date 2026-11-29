@@ -12,11 +12,19 @@
 //     reports every acting call to the gate, so wiring it here too would gate the same action twice (see
 //     agentd/bridges.ts).
 
-import { Agentd, type DaemonStore, InMemoryVault, makeVaultBridge, PersistentVault } from '@dool2/agentd'
+import {
+  Agentd,
+  buildHostBridges,
+  type DaemonStore,
+  InMemoryVault,
+  LearnController,
+  openSkillLibrary,
+  PersistentVault,
+  skillDirs,
+} from '@dool2/agentd'
 import type { Brain } from '@dool2/brains'
 import { CdpBrowserCaller } from '@dool2/browser'
 import type { AutonomyLevel } from '@dool2/core'
-import { createPageBridge } from '@dool2/page-bridge'
 import { type HostBridges, makeFakeBridges } from '@dool2/sandbox'
 import { type StopMirror, startBrowserMirror } from './mirror.js'
 
@@ -37,6 +45,8 @@ export interface SessionOptions {
 
 export interface Session {
   agentd: Agentd
+  /** The skill library the turns read (built-in + installed pack + approved local skills), when a dataDir was given. */
+  library?: ReturnType<typeof openSkillLibrary>
   /**
    * The in-memory vault behind the `vault` bridge, when the built-in browser is on (else undefined — the offline fake
    * bridges hold no real vault). The vault starts LOCKED (ADR 0047); the main process calls vault.unlock()/lock() to
@@ -64,21 +74,28 @@ export function createSession(opts: SessionOptions): Session {
   let caller: CdpBrowserCaller | undefined
   let bridges: HostBridges
   let vault: InMemoryVault | undefined
+  // The skill library (built-in + installed pack + approved local skills), re-read every turn by the daemon.
+  const dirs = opts.dataDir ? skillDirs(opts.dataDir) : undefined
+  const library = dirs ? openSkillLibrary(dirs) : undefined
+  // Learn-by-watching: records turns on the real browser into review-pending drafts the person can approve.
+  const learn = new LearnController()
 
   if (opts.builtinBrowser) {
     if (!opts.dataDir) throw new Error('builtinBrowser requires a dataDir for the downloaded Chromium')
     caller = new CdpBrowserCaller({ dataDir: opts.dataDir })
-    const page = createPageBridge(caller)
-    const fake = makeFakeBridges()
     vault = opts.store ? new PersistentVault(opts.store) : new InMemoryVault()
-    bridges = {
-      page,
-      // level/accessPolicy/unlocked default to the live session level and the vault's own lock + policy state, so the
-      // vault starts locked until the app drives vault.unlock() (ADR 0047).
-      vault: makeVaultBridge(vault, { page, level: () => agentd.level }),
-      pc: fake.pc,
-      fs: fake.fs,
-    }
+    // accessPolicy/unlocked default to the vault's own lock + policy state, so the vault starts locked until the app
+    // drives vault.unlock() (ADR 0047).
+    const built = buildHostBridges({
+      caller,
+      vault,
+      level: () => agentd.level,
+      ...(library ? { skills: () => library.skills().map((s) => s.meta) } : {}),
+      learn: true,
+      recorderSink: learn,
+    })
+    if (built.newRecorder) learn.setFactory(built.newRecorder)
+    bridges = built.bridges
   } else {
     bridges = makeFakeBridges()
   }
@@ -90,6 +107,8 @@ export function createSession(opts: SessionOptions): Session {
     bridges,
     level: opts.level ?? 'ask',
     ...(store ? { memory: store.memoryStore() } : {}),
+    learn,
+    ...(library && dirs ? { skills: library, localSkills: { dir: dirs.local, library } } : {}),
     ...(deviceKey ? { devicePublicKeyPem: deviceKey } : {}),
     ...(store ? { onDeviceKey: (pem: string) => store.saveDeviceKey(pem) } : {}),
   })
@@ -116,6 +135,7 @@ export function createSession(opts: SessionOptions): Session {
 
   return {
     agentd,
+    ...(library ? { library } : {}),
     ...(vault !== undefined ? { vault } : {}),
     captureFrame,
     watchBrowser(onFrame) {

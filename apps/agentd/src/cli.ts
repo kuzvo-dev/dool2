@@ -18,14 +18,13 @@
 import { randomBytes } from 'node:crypto'
 import { homedir } from 'node:os'
 import { join } from 'node:path'
-import type { SkillMeta } from '@dool2/skill-sdk'
-import { loadBuiltinSkillMetas } from '@dool2/skills'
 import { Agentd, type AgentdEvent } from './agentd.js'
 import { brainConfigFromEnv, chooseBrain } from './brain-config.js'
 import { buildHostBridges } from './bridges.js'
 import { startHttpServer } from './http.js'
 import { LearnController } from './learn.js'
 import { RecipeBook } from './recipes.js'
+import { openSkillLibrary, skillDirs } from './skills.js'
 
 interface Args {
   command: string
@@ -88,9 +87,10 @@ function makeAgentd(
   const config = brainConfigFromEnv()
   const demoUrl = builtinBrowserOn() ? url : undefined
   const brain = chooseBrain(config, { ...(demoUrl !== undefined ? { demoUrl } : {}) })
-  // Load the built-in site-skill pack once; the vault reads each skill's `login` hints to find the right login fields
-  // (Korean names included) on the matched site. Done once at startup; a getter hands the frozen list to the vault.
-  const skills: readonly SkillMeta[] = loadBuiltinSkillMetas()
+  // The skill library: built-in skills + the installed pack + the person's own approved skills (skills.ts). The engine
+  // re-reads it every turn; the vault reads each skill's `login` hints to find the right login fields on a site.
+  const dirs = skillDirs(dataDir())
+  const library = openSkillLibrary(dirs)
   // Learn-by-watching: the controller is the recorder sink (page/vault report acting steps to it) AND the draft
   // store. The browser caller lives inside buildHostBridges, so it hands back the recorder factory, which we set on
   // the controller afterwards (breaking the construction order).
@@ -98,7 +98,7 @@ function makeAgentd(
   const built = buildHostBridges({
     builtinBrowser: builtinBrowserOn(),
     dataDir: dataDir(),
-    skills: () => skills,
+    skills: () => library.skills().map((s) => s.meta),
     learn: learnOn(),
     recorderSink: learn,
   })
@@ -110,8 +110,10 @@ function makeAgentd(
     bridges: built.bridges,
     level,
     learn,
+    skills: library,
+    localSkills: { dir: dirs.local, library },
     finishCheck: realBrain,
-    ...(recipesOn() ? { recipes: new RecipeBook({ dir: join(dataDir(), 'recipes') }) } : {}),
+    ...(recipesOn() ? { recipes: new RecipeBook({ dir: dirs.recipes }) } : {}),
     ...(config.model ? { model: config.model } : {}),
   })
   // Tab hand-offs (ADR 0056) show and drive the live browser tab.
