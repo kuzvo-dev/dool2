@@ -187,6 +187,9 @@ export const REMOTE_OPERATIONS: Readonly<Record<string, 'paired' | 'signed'>> = 
   // The remote screen of a tab handed to the person (ADR 0056): a frame and input, only for a tab handed over now.
   screen: 'paired',
   remote: 'paired',
+  // The fields-only view of that same tab (ADR 0084): only for a tab handed over now, only into the fields it listed.
+  form: 'paired',
+  'form-fill': 'paired',
 }
 
 /** The shared end-to-end key type, taken from linkKey so we never name a DOM/global CryptoKey directly. */
@@ -738,6 +741,9 @@ export class LegacyPhoneLink {
         return this.#sendScreen(phone, Number(msg.tabId))
       case 'remote':
         return this.#receiveRemote(phone, msg)
+      case 'form':
+      case 'form-fill':
+        return this.#receiveForm(phone, msg)
       default:
         return
     }
@@ -783,6 +789,34 @@ export class LegacyPhoneLink {
       })
     }
     return this.#sendScreen(phone, tabId)
+  }
+
+  /**
+   * The fields-only view (ADR 0084): `form` lists the handed-over tab's fields and buttons; `form-fill` types the
+   * person's values into exactly those fields, presses the named button, then sends a fresh frame and form. The values
+   * go into the page only: they are not logged, kept or shown to Dool2.
+   */
+  async #receiveForm(
+    phone: LegacyPhone,
+    msg: Extract<PhoneToPc, { kind: 'form' } | { kind: 'form-fill' }>,
+  ): Promise<void> {
+    const tabId = Number(msg.tabId)
+    const handoff = this.#agentd.handoff
+    if (!Number.isInteger(tabId) || !handoff.get(tabId))
+      return this.#send2(phone, { kind: 'form', tabId, error: this.#copy.screenNotHanded })
+    if (msg.kind === 'form-fill') {
+      const r = await handoff.formFill(tabId, msg.values, msg.press)
+      if (!r.ok) return this.#send2(phone, { kind: 'form', tabId, error: this.#copy.screenUnavailable })
+      // A press may have changed the screen: a fresh frame first, then the form of the page as it is now.
+      await this.#sendScreen(phone, tabId)
+    }
+    const f = await handoff.form(tabId)
+    return this.#send2(
+      phone,
+      f.ok
+        ? { kind: 'form', tabId, form: f.form }
+        : { kind: 'form', tabId, error: this.#copy.screenUnavailable },
+    )
   }
 
   // --- conversation --------------------------------------------------------------------------------------------------

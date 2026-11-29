@@ -1408,3 +1408,20 @@ describe('store app settings rows (ADR 0083)', () => {
     expect(saved.trail).toEqual([{ at: 1, what: 'open approval' }])
   })
 })
+
+describe('the fields-only view over the store-app link (ADR 0084)', () => {
+  it('answers a form request for a tab that is not handed over with an error, never a form', async () => {
+    const h = await setup(textBrain('ok'))
+    await h.phone.pair()
+    await h.phone.raw({ kind: 'form', tabId: 3 })
+    await h.phone.raw({ kind: 'form-fill', tabId: 3, values: [{ id: 'e1', value: 'secret' }], press: 'e2' })
+    const forms = (await h.phone.received()).filter(
+      (m): m is Extract<PcToPhone, { kind: 'form' }> => m.kind === 'form',
+    )
+    expect(forms).toHaveLength(2)
+    for (const f of forms) {
+      expect(f.form).toBeUndefined()
+      expect(f.error).toBeTruthy()
+    }
+  })
+})

@@ -15,7 +15,9 @@
 // hand-off message only from a paired device. Input is accepted only for a tab that is handed over now. Frames are page
 // pixels (the same as a screenshot): they are passed on, never logged, never written to disk.
 
+import type { RemoteForm } from '@dool2/protocol'
 import type { HostBridges, PageBridge, VaultBridge } from '@dool2/sandbox'
+import { HandoffForms } from './handoff-form.js'
 
 /** Who holds a tab now. */
 export type TabOwner = 'dool2' | 'handedToPerson' | 'person'
@@ -160,6 +162,8 @@ export class HandoffController {
   readonly #entries = new Map<number, Entry>()
   readonly #casts = new Map<number, Cast>()
   readonly #listeners = new Set<(change: HandoffChange) => void>()
+  /** The fields-only view of handed-over tabs (handoff-form.ts, ADR 0084). */
+  readonly #forms = new HandoffForms()
   #seq = 0
 
   constructor(opts: HandoffOptions = {}) {
@@ -267,6 +271,41 @@ export class HandoffController {
     this.claim(tabId)
     try {
       await this.#caller.call('remote', { tabId, ...input }, 10_000)
+      return { ok: true }
+    } catch {
+      return { ok: false, reason: 'failed' }
+    }
+  }
+
+  /**
+   * The fields-only form of a handed-over tab (ADR 0084): its text fields (labels, never values) and buttons. Only
+   * while the tab is handed over; opening it counts as the person taking the tab.
+   */
+  async form(
+    tabId: number,
+  ): Promise<
+    { ok: true; form: RemoteForm } | { ok: false; reason: 'not-handed-over' | 'no-browser' | 'failed' }
+  > {
+    if (!this.#entries.has(tabId)) return { ok: false, reason: 'not-handed-over' }
+    if (!this.#caller) return { ok: false, reason: 'no-browser' }
+    this.claim(tabId)
+    try {
+      return { ok: true, form: await this.#forms.form(this.#caller, tabId) }
+    } catch {
+      return { ok: false, reason: 'failed' }
+    }
+  }
+
+  /**
+   * Type the person's values into the fields the form listed for this tab and press the named button (ADR 0084). Only
+   * while the tab is handed over; values go into the page, never anywhere else.
+   */
+  async formFill(tabId: number, values: unknown, press: unknown): Promise<RemoteInputResult> {
+    if (!this.#entries.has(tabId)) return { ok: false, reason: 'not-handed-over' }
+    if (!this.#caller) return { ok: false, reason: 'no-browser' }
+    this.claim(tabId)
+    try {
+      await this.#forms.fill(this.#caller, tabId, values, press)
       return { ok: true }
     } catch {
       return { ok: false, reason: 'failed' }
@@ -407,6 +446,7 @@ export class HandoffController {
     const e = this.#entries.get(tabId)
     if (!e) return false
     this.#entries.delete(tabId)
+    this.#forms.forget(tabId)
     this.#stopCast(tabId)
     e.resolve(end)
     this.#emit({ type: 'end', view: { ...e.view }, end })
