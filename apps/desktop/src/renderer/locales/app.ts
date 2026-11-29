@@ -109,6 +109,21 @@ export interface AppText {
     connected: string
     hint: string
   }
+  /** Lost-phone recovery (ADR 0065): the recovery code shown once, and "forget this phone" (this PC only). */
+  forget: {
+    codeTitle: string
+    codeBody: string
+    codeKept: string
+    button: string
+    confirmTitle: string
+    confirmBody: string
+    codeLabel: string
+    withOs: string
+    withCode: string
+    cancel: string
+    done: string
+    failed: (reason: string) => string
+  }
   /** Approval card shown inline in the chat (phone-signed; this screen only shows what needs signing). */
   approvalTitle: string
   approvalHint: string
@@ -212,6 +227,29 @@ const KO: AppText = {
     waiting: '폰 연결을 기다리고 있어요',
     connected: '폰이 연결됐어요',
     hint: '코드는 이 컴퓨터에서만 보여요. 폰은 공개 키만 보내고, 서명 키는 폰에만 남아요.',
+  },
+  forget: {
+    codeTitle: '복구 코드',
+    codeBody:
+      '폰을 잃어버리면 이 코드로 이 컴퓨터에서 폰 연결을 풀 수 있어요. 종이에 적어 두세요. 다시 보여 드리지 않아요.',
+    codeKept: '적어 뒀어요',
+    button: '이 폰 잊기',
+    confirmTitle: '연결된 폰을 잊을까요?',
+    confirmBody:
+      '폰을 잃어버렸을 때 써요. 잊으면 그 폰으로는 승인할 수 없고, 기다리던 승인과 하던 일도 멈춰요. 새 폰은 다시 연결하면 돼요.',
+    codeLabel: '복구 코드',
+    withOs: '내 컴퓨터 잠금으로 확인하고 잊기',
+    withCode: '복구 코드로 잊기',
+    cancel: '취소',
+    done: '폰을 잊었어요. 새 폰을 연결해 주세요.',
+    failed: (reason) =>
+      reason === 'bad-code'
+        ? '복구 코드가 맞지 않아요.'
+        : reason === 'locked'
+          ? '여러 번 틀려서 15분 동안 잠겼어요.'
+          : reason === 'code-needed'
+            ? '복구 코드를 넣어 주세요.'
+            : '지금은 잊을 수 없어요.',
   },
   approvalTitle: '폰에서 승인해 주세요',
   approvalHint: '돈 쓰는 일이라 폰에서 한 번 확인이 필요해요.',
@@ -325,6 +363,29 @@ const EN: AppText = {
     waiting: 'Waiting for a phone to connect',
     connected: 'A phone is connected',
     hint: 'The code only shows on this computer. The phone sends just its public key; its signing key stays on the phone.',
+  },
+  forget: {
+    codeTitle: 'Recovery code',
+    codeBody:
+      "If you lose your phone, this code lets you unpair it from this computer. Write it down; it won't be shown again.",
+    codeKept: "I've written it down",
+    button: 'Forget this phone',
+    confirmTitle: 'Forget the connected phone?',
+    confirmBody:
+      'Use this if you lost your phone. That phone can no longer approve anything, and waiting approvals and running work stop. Connect a new phone afterwards.',
+    codeLabel: 'Recovery code',
+    withOs: 'Confirm with my computer lock and forget',
+    withCode: 'Forget with the recovery code',
+    cancel: 'Cancel',
+    done: 'The phone is forgotten. Connect your new phone.',
+    failed: (reason) =>
+      reason === 'bad-code'
+        ? "That recovery code doesn't match."
+        : reason === 'locked'
+          ? 'Too many wrong tries; locked for 15 minutes.'
+          : reason === 'code-needed'
+            ? 'Please enter the recovery code.'
+            : "The phone can't be forgotten right now.",
   },
   approvalTitle: 'Please approve on your phone',
   approvalHint: 'This spends money, so it needs one confirmation on your phone.',

@@ -45,6 +45,15 @@ export {
   verifyDeviceChange,
 } from './device-change.js'
 export {
+  type AuditEntry,
+  checkRecoveryCode,
+  type ForgetResult,
+  hashRecoveryCode,
+  type LocalPresence,
+  newRecoveryCode,
+  normalizeRecoveryCode,
+} from './forget-phone.js'
+export {
   HandoffBusyError,
   type HandoffCaller,
   type HandoffChange,

@@ -65,6 +65,7 @@ We record decisions that affect the structure of the project, together with why 
 | [0061](0061-memory-ledger-v2.md) | What Dool2 knows: one ledger of facts, done items and the person's words; only relevant lines are injected, as data | Accepted |
 | [0062](0062-sub-agents-v2.md) | Sub-agents: read-only explore on the small model and work forks, each in its own tab; they never talk to the person | Accepted |
 | [0064](0064-big-stop.md) | One big stop on every screen | Accepted |
+| [0065](0065-forget-lost-phone.md) | Forget a lost phone, from this PC only | Accepted |
 
 ## How to write a new decision
 

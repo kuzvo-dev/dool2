@@ -350,6 +350,11 @@ export class LegacyPhoneLink {
     this.#agentd.onStopped((summary) => {
       this.#stopping = this.#afterStop(summary)
     })
+    // Lost-phone recovery (ADR 0065): the forgotten phone is no longer paired here either.
+    this.#agentd.onDeviceForgotten(() => {
+      for (const id of [...this.#phones.keys()]) this.#phones.delete(id)
+      this.#keyCache.clear()
+    })
     // A tab handed to the person shows as a "do this yourself" card in the conversation; its button opens the remote
     // screen. The record carries no secret: the tab id and Dool2's own words for the step.
     this.#agentd.handoff.onChange((change) => {

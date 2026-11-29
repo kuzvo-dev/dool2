@@ -128,6 +128,15 @@ export function createSession(opts: SessionOptions): Session {
     ...(library && dirs ? { skills: library, localSkills: { dir: dirs.local, library } } : {}),
     ...(deviceKey ? { devicePublicKeyPem: deviceKey } : {}),
     ...(store ? { onDeviceKey: (pem: string) => store.saveDeviceKey(pem) } : {}),
+    // Lost-phone recovery (ADR 0065): the recovery code's hash, the forgotten key and the audit log live in the store.
+    ...(store
+      ? {
+          ...(store.recoveryCodeHash() ? { recoveryCodeHash: store.recoveryCodeHash() as string } : {}),
+          onRecoveryCodeHash: (hash: string | undefined) => store.saveRecoveryCodeHash(hash),
+          onDeviceForgotten: () => store.clearDeviceKey(),
+          audit: (entry: { at: number; kind: string }) => store.appendAudit(entry),
+        }
+      : {}),
   })
   // Tab hand-offs (ADR 0056) show the handed-over tab live and pass the person's input into it.
   if (caller) agentd.handoff.setCaller(caller)

@@ -711,3 +711,34 @@ svg.i {
 .workcard.handoff-on .screen-frame {
   cursor: pointer;
 }
+
+/* ── Lost-phone recovery (ADR 0065) ─────────────────────── */
+.recovery,
+.forget-sheet {
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-2);
+  margin-top: var(--space-3);
+  padding: var(--space-3);
+  border-radius: var(--radius-md);
+  background: var(--butter-soft);
+}
+.recovery-title,
+.forget-title {
+  font-weight: 700;
+}
+.recovery-code {
+  font-size: 20px;
+  letter-spacing: 0.08em;
+}
+.forget {
+  margin-top: var(--space-3);
+}
+.forget-actions {
+  display: flex;
+  flex-wrap: wrap;
+  gap: var(--space-2);
+}
+.forget-result:empty {
+  display: none;
+}
