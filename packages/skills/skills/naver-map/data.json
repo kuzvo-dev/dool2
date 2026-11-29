@@ -1,0 +1,40 @@
+{
+  "paths": [
+    {
+      "name": "places_all",
+      "url": "https://pcmap.place.naver.com/{{kind}}/list?query={{query|url}}",
+      "method": "GET",
+      "embedded": "script after __APOLLO_STATE__",
+      "pick": "*",
+      "notes": "JSON embedded in the page HTML; read by v1 tool places"
+    },
+    {
+      "name": "place_page",
+      "url": "https://pcmap.place.naver.com/place/{{place_id}}/home",
+      "method": "GET",
+      "embedded": "script after __APOLLO_STATE__",
+      "notes": "JSON embedded in the page HTML; read by v1 tool place"
+    },
+    {
+      "name": "chargers_spot_page",
+      "url": "https://pcmap.place.naver.com/place/list?query={{where|url}}",
+      "method": "GET",
+      "embedded": "script after __APOLLO_STATE__",
+      "notes": "JSON embedded in the page HTML; read by v1 tool chargers"
+    },
+    {
+      "name": "chargers_ev_page",
+      "url": "https://pcmap.place.naver.com/rest/evcs?query={{#spots.0.x}}%EC%A0%84%EA%B8%B0%EC%B0%A8%EC%B6%A9%EC%A0%84%EC%86%8C&x={{spots.0.x}}&y={{spots.0.y}}{{/spots.0.x}}{{^spots.0.x}}{{where|url}}%20%EC%A0%84%EA%B8%B0%EC%B0%A8%EC%B6%A9%EC%A0%84%EC%86%8C{{/spots.0.x}}&chargingspeed={{min_kw}}%3A999{{#public_only}}&evcsProperties=public{{/public_only}}",
+      "method": "GET",
+      "embedded": "script after __APOLLO_STATE__",
+      "notes": "JSON embedded in the page HTML; read by v1 tool chargers"
+    },
+    {
+      "name": "charger_page",
+      "url": "https://pcmap.place.naver.com/place/{{place_id}}/home",
+      "method": "GET",
+      "embedded": "script after __APOLLO_STATE__",
+      "notes": "JSON embedded in the page HTML; read by v1 tool charger"
+    }
+  ]
+}

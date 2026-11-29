@@ -1,0 +1,116 @@
+{
+  "paths": [
+    {
+      "name": "orders_p0",
+      "url": "https://mc.coupang.com/ssr/desktop/order/list?{{#item}}isSearch=true&keyword={{item|url}}&{{/item}}{{#year}}requestYear={{year}}&{{/year}}{{^year}}{{#all}}requestYear={{today|yyyy}}&{{/all}}{{/year}}pageIndex={{page}}",
+      "method": "GET",
+      "embedded": "script#__NEXT_DATA__",
+      "pick": "props.pageProps.domains.desktopOrder.orderPagination",
+      "notes": "JSON embedded in the page HTML; read by v1 tool orders"
+    },
+    {
+      "name": "orders_found",
+      "url": "https://mc.coupang.com/ssr/desktop/order/list?{{#item}}isSearch=true&keyword={{item|url}}&{{/item}}{{#year}}requestYear={{year}}&{{/year}}{{^year}}{{#all}}requestYear={{today|yyyy}}&{{/all}}{{/year}}pageIndex={{page}}",
+      "method": "GET",
+      "embedded": "script#__NEXT_DATA__",
+      "pick": "props.pageProps.domains.desktopOrder.orderList",
+      "notes": "JSON embedded in the page HTML; read by v1 tool orders"
+    },
+    {
+      "name": "orders_p1",
+      "url": "https://mc.coupang.com/ssr/desktop/order/list?isSearch=true&keyword={{item|url}}&requestYear={{today|yyyy}}&pageIndex=0",
+      "method": "GET",
+      "embedded": "script#__NEXT_DATA__",
+      "pick": "props.pageProps.domains.desktopOrder.orderPagination",
+      "notes": "JSON embedded in the page HTML; read by v1 tool orders"
+    },
+    {
+      "name": "orders_found",
+      "url": "https://mc.coupang.com/ssr/desktop/order/list?isSearch=true&keyword={{item|url}}&requestYear={{today|yyyy}}&pageIndex=0",
+      "method": "GET",
+      "embedded": "script#__NEXT_DATA__",
+      "pick": "props.pageProps.domains.desktopOrder.orderList",
+      "notes": "JSON embedded in the page HTML; read by v1 tool orders"
+    },
+    {
+      "name": "orders_p2",
+      "url": "https://mc.coupang.com/ssr/desktop/order/list?isSearch=true&keyword={{item|url}}&requestYear={{today|yyyy|dec}}&pageIndex=0",
+      "method": "GET",
+      "embedded": "script#__NEXT_DATA__",
+      "pick": "props.pageProps.domains.desktopOrder.orderPagination",
+      "notes": "JSON embedded in the page HTML; read by v1 tool orders"
+    },
+    {
+      "name": "orders_found",
+      "url": "https://mc.coupang.com/ssr/desktop/order/list?isSearch=true&keyword={{item|url}}&requestYear={{today|yyyy|dec}}&pageIndex=0",
+      "method": "GET",
+      "embedded": "script#__NEXT_DATA__",
+      "pick": "props.pageProps.domains.desktopOrder.orderList",
+      "notes": "JSON embedded in the page HTML; read by v1 tool orders"
+    },
+    {
+      "name": "orders_p3",
+      "url": "https://mc.coupang.com/ssr/desktop/order/list?isSearch=true&keyword={{item|url}}&requestYear={{today|yyyy|dec|dec}}&pageIndex=0",
+      "method": "GET",
+      "embedded": "script#__NEXT_DATA__",
+      "pick": "props.pageProps.domains.desktopOrder.orderPagination",
+      "notes": "JSON embedded in the page HTML; read by v1 tool orders"
+    },
+    {
+      "name": "orders_found",
+      "url": "https://mc.coupang.com/ssr/desktop/order/list?isSearch=true&keyword={{item|url}}&requestYear={{today|yyyy|dec|dec}}&pageIndex=0",
+      "method": "GET",
+      "embedded": "script#__NEXT_DATA__",
+      "pick": "props.pageProps.domains.desktopOrder.orderList",
+      "notes": "JSON embedded in the page HTML; read by v1 tool orders"
+    },
+    {
+      "name": "orders_p4",
+      "url": "https://mc.coupang.com/ssr/desktop/order/list?isSearch=true&keyword={{item|url}}&requestYear={{today|yyyy|dec|dec|dec}}&pageIndex=0",
+      "method": "GET",
+      "embedded": "script#__NEXT_DATA__",
+      "pick": "props.pageProps.domains.desktopOrder.orderPagination",
+      "notes": "JSON embedded in the page HTML; read by v1 tool orders"
+    },
+    {
+      "name": "orders_found",
+      "url": "https://mc.coupang.com/ssr/desktop/order/list?isSearch=true&keyword={{item|url}}&requestYear={{today|yyyy|dec|dec|dec}}&pageIndex=0",
+      "method": "GET",
+      "embedded": "script#__NEXT_DATA__",
+      "pick": "props.pageProps.domains.desktopOrder.orderList",
+      "notes": "JSON embedded in the page HTML; read by v1 tool orders"
+    },
+    {
+      "name": "orders_p5",
+      "url": "https://mc.coupang.com/ssr/desktop/order/list?isSearch=true&keyword={{item|url}}&requestYear={{today|yyyy|dec|dec|dec|dec}}&pageIndex=0",
+      "method": "GET",
+      "embedded": "script#__NEXT_DATA__",
+      "pick": "props.pageProps.domains.desktopOrder.orderPagination",
+      "notes": "JSON embedded in the page HTML; read by v1 tool orders"
+    },
+    {
+      "name": "orders_found",
+      "url": "https://mc.coupang.com/ssr/desktop/order/list?isSearch=true&keyword={{item|url}}&requestYear={{today|yyyy|dec|dec|dec|dec}}&pageIndex=0",
+      "method": "GET",
+      "embedded": "script#__NEXT_DATA__",
+      "pick": "props.pageProps.domains.desktopOrder.orderList",
+      "notes": "JSON embedded in the page HTML; read by v1 tool orders"
+    },
+    {
+      "name": "orders_p6",
+      "url": "https://mc.coupang.com/ssr/desktop/order/list?isSearch=true&keyword={{item|url}}&requestYear={{today|yyyy|dec|dec|dec|dec|dec}}&pageIndex=0",
+      "method": "GET",
+      "embedded": "script#__NEXT_DATA__",
+      "pick": "props.pageProps.domains.desktopOrder.orderPagination",
+      "notes": "JSON embedded in the page HTML; read by v1 tool orders"
+    },
+    {
+      "name": "orders_found",
+      "url": "https://mc.coupang.com/ssr/desktop/order/list?isSearch=true&keyword={{item|url}}&requestYear={{today|yyyy|dec|dec|dec|dec|dec}}&pageIndex=0",
+      "method": "GET",
+      "embedded": "script#__NEXT_DATA__",
+      "pick": "props.pageProps.domains.desktopOrder.orderList",
+      "notes": "JSON embedded in the page HTML; read by v1 tool orders"
+    }
+  ]
+}

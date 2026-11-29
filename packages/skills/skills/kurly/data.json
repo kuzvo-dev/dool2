@@ -1,0 +1,11 @@
+{
+  "paths": [
+    {
+      "name": "search_found",
+      "url": "https://kurly.com/search/v*/sites/market/normal-search",
+      "method": "GET",
+      "pick": "data.listSections.0.data.items",
+      "notes": "the page loads this itself (response URL regex //search/v\\d+/sites/market/normal-search\\?/); try page.fetch on it with the page's own query"
+    }
+  ]
+}

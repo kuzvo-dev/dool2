@@ -1,0 +1,16 @@
+{
+  "points": [
+    {
+      "effect": "contact",
+      "text": "^\\s*보내기\\s*$",
+      "on": "*.mail.naver.com/*",
+      "note": "v1 tool send (contact): button named in the v1 hand-off"
+    },
+    {
+      "effect": "contact",
+      "text": "^\\s*(?:보내기|전송|등록|게시)\\s*$",
+      "on": "*.mail.naver.com/*",
+      "note": "v1 tool send (contact): common final buttons"
+    }
+  ]
+}

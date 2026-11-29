@@ -1,0 +1,11 @@
+{
+  "paths": [
+    {
+      "name": "search_blocks",
+      "url": "https://bunjang.co.kr/api/search/v8/pw/product/specs/keyword",
+      "method": "GET",
+      "pick": "data.searchSpec.uiBlockList",
+      "notes": "the page loads this itself (response URL regex //api/search/v8/pw/product/specs/keyword\\?/); try page.fetch on it with the page's own query"
+    }
+  ]
+}

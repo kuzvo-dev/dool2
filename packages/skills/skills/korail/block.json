@@ -1,0 +1,10 @@
+{
+  "engine": "chrome",
+  "blocks": [
+    {
+      "text": "미허가 도구|비정상적인 접근|Access Denied",
+      "note": "코레일이 이 브라우저의 조회를 막았어요(매크로 의심 안내). 같은 구간은 SRT(srt 도구)나 웹 검색으로 이어서 찾아볼게요."
+    }
+  ],
+  "minIntervalSec": 300
+}

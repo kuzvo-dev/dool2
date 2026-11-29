@@ -1,0 +1,10 @@
+{
+  "paths": [
+    {
+      "name": "search_res",
+      "url": "https://lotteon.com/csearch/search/search*render=qapi",
+      "method": "GET",
+      "notes": "the page loads this itself (response URL regex //csearch/search/search\\?.*render=qapi/); try page.fetch on it with the page's own query"
+    }
+  ]
+}

@@ -7,8 +7,21 @@ describe('built-in skill pack', () => {
   const metas = loadBuiltinSkillMetas()
 
   it('ships the seed skills', () => {
-    const ids = skills.map((s) => s.meta.id).sort()
-    expect(ids).toEqual(['coupang', 'gov24', 'naver'])
+    const ids = skills.map((s) => s.meta.id)
+    expect(ids).toEqual(expect.arrayContaining(['coupang', 'gov24', 'naver']))
+  })
+
+  it('loads every skill and its sibling files without a problem', () => {
+    for (const s of skills)
+      expect({ id: s.meta.id, issues: s.issues ?? [] }).toEqual({ id: s.meta.id, issues: [] })
+  })
+
+  it('marks every converted skill as a draft from the builtin source', () => {
+    for (const s of skills) expect(s.meta.source).toBe('builtin')
+    const converted = skills.filter((s) => s.body.includes('Converted from the v1 connector'))
+    for (const s of converted) expect(s.meta.status).toBe('draft')
+    // Every converted function is marked untested.
+    for (const s of skills) for (const f of s.functions ?? []) expect(f.draft).toBe(true)
   })
 
   it('parses valid frontmatter for each seed skill', () => {
@@ -39,6 +52,12 @@ describe('built-in skill pack', () => {
     const top = resolveSkills({ message: '쿠팡에서 지난주 주문 배송 어디까지 왔어?' }, metas)[0]
     expect(top?.skill.id).toBe('coupang')
     expect(top?.reasons.some((r) => r.kind === 'keyword')).toBe(true)
+  })
+
+  it('keeps hand-written stable skills above converted drafts on their own sites', () => {
+    const top = resolveSkills({ url: 'https://www.coupang.com/np/search?q=x' }, metas)[0]
+    expect(top?.skill.id).toBe('coupang')
+    expect(top?.skill.status).toBeUndefined()
   })
 
   it('resolves naver for a naver login message', () => {

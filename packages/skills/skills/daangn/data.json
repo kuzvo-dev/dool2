@@ -1,0 +1,27 @@
+{
+  "paths": [
+    {
+      "name": "search_shell",
+      "url": "https://www.daangn.com/kr/search/buy-sell/?q={{keyword|url}}{{#on_sale}}&only_on_sale=true{{/on_sale}}",
+      "method": "GET",
+      "embedded": "script after window.__remixContext =",
+      "pick": "state.loaderData.routes/_buy-sell-shell",
+      "notes": "JSON embedded in the page HTML; read by v1 tool search"
+    },
+    {
+      "name": "search_places",
+      "url": "https://daangn.com/kr/api/v1/regions/keyword",
+      "method": "GET",
+      "pick": "locations",
+      "notes": "the page loads this itself (response URL regex //kr/api/v1/regions/keyword\\?/); try page.fetch on it with the page's own query"
+    },
+    {
+      "name": "search_shell",
+      "url": "https://www.daangn.com/kr/search/buy-sell/?q={{keyword|url}}{{#on_sale}}&only_on_sale=true{{/on_sale}}&in={{places.0.name|url}}-{{places.0.id}}",
+      "method": "GET",
+      "embedded": "script after window.__remixContext =",
+      "pick": "state.loaderData.routes/_buy-sell-shell",
+      "notes": "JSON embedded in the page HTML; read by v1 tool search"
+    }
+  ]
+}

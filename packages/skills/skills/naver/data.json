@@ -1,0 +1,34 @@
+{
+  "paths": [
+    {
+      "name": "shopping_res",
+      "url": "https://search.shopping.naver.com/search/all?query={{query|url}}&sort={{sort}}{{#min_price}}&minPrice={{min_price}}{{/min_price}}{{#max_price}}&maxPrice={{max_price}}{{/max_price}}",
+      "method": "GET",
+      "embedded": "script#__NEXT_DATA__",
+      "pick": "props.pageProps.compositeList",
+      "notes": "JSON embedded in the page HTML; read by v1 tool shopping"
+    },
+    {
+      "name": "stock_all",
+      "url": "https://www.naver.com/stock.naver.com/acq=",
+      "method": "GET",
+      "pick": "items",
+      "notes": "the page loads this itself (response URL regex /stock\\.naver\\.com/ac\\?q=/); try page.fetch on it with the page's own query"
+    },
+    {
+      "name": "stock_qs",
+      "url": "https://m.stock.naver.com/worldstock/stock/{{pick.0.reuters}}/total",
+      "method": "GET",
+      "embedded": "script#__NEXT_DATA__",
+      "pick": "props.pageProps.dehydratedState.queries",
+      "notes": "JSON embedded in the page HTML; read by v1 tool stock"
+    },
+    {
+      "name": "stock_wb",
+      "url": "https://www.naver.com/front-api/stock/foreign/basiccode={{pick.0.reuters|url|re}}",
+      "method": "GET",
+      "pick": "result",
+      "notes": "the page loads this itself (response URL regex //front-api/stock/foreign/basic\\?code={{pick.0.reuters|url|re}}/); try page.fetch on it with the page's own query"
+    }
+  ]
+}
