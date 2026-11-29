@@ -46,13 +46,15 @@ export interface UnlockOptions {
 }
 
 /**
- * A seam that asks the user (phone-first) for a login the vault does not yet hold, stores it, and resolves to the new
- * item's id. Set by the phone link (legacy-phone.ts) via {@link InMemoryVault.setLoginRequester}; read by the vault
- * bridge's fillLogin so the engine can obtain a credential mid-task instead of giving up. The secret the user types on
- * the phone goes phone->vault only — it never crosses to the AI. Resolves to undefined when nothing was provided
- * (cancelled or the seam is unwired), so the fill falls back to a clear broad-hand error.
+ * A seam that asks the user (phone-first) for a login the vault does not yet hold. Set by the phone link
+ * (legacy-phone.ts) via {@link InMemoryVault.setLoginRequester}; read by the vault bridge's fillLogin so the engine can
+ * obtain a credential mid-task instead of giving up. It only PUTS the request to the person and returns at once:
+ * true when a login sheet is now showing (or already was) on a paired phone, false when nobody can be asked (no phone
+ * paired, or the seam is unwired). It never waits for the answer — a sandbox run is short, and a fill must never
+ * happen after the turn that asked has ended, against a page that may have moved on. The answer goes phone->vault only
+ * (never the AI), and the phone link starts the follow-up turn that does the fill against the then-current tab.
  */
-export type LoginRequester = (ctx: { url: string }) => Promise<string | undefined>
+export type LoginRequester = (ctx: { url: string }) => boolean
 
 /**
  * One agent fill, recorded for the activity log (ADR 0047). No secret: only the opaque id, the kind, a masked
@@ -121,9 +123,9 @@ export class InMemoryVault {
     this.#requester = fn
   }
 
-  /** Ask the user for a login the vault lacks (phone-first). Resolves to a new item id, or undefined when unwired/cancelled. */
-  async requestLogin(ctx: { url: string }): Promise<string | undefined> {
-    return this.#requester ? this.#requester(ctx) : undefined
+  /** Ask the user for a login the vault lacks (phone-first), without waiting. Whether a request is now open. */
+  requestLogin(ctx: { url: string }): boolean {
+    return this.#requester ? this.#requester(ctx) : false
   }
 
   // --- phone-facing credential ops (secret stays here; only masked views cross the relay) -------------------------
@@ -324,6 +326,15 @@ export function defaultVaultItems(): VaultItem[] {
   ]
 }
 
+/** The host of a url, or '' when it does not parse. Non-secret; used in tool results. */
+function hostOf(url: string): string {
+  try {
+    return new URL(url).host
+  } catch {
+    return ''
+  }
+}
+
 /** Build a PageFiller that types a value into a field by ref, preferring the secret-safe `fill` over `type`. */
 function pageFiller(page: PageBridge): PageFiller {
   return {
@@ -446,12 +457,12 @@ export interface VaultBridgeDeps {
   onLoginFields?: (fields: { username?: string; password?: string; submit?: string; totp?: string }) => void
   /**
    * The phone-first login seam (ADR 0011/0014/0047): called by {@link VaultBridge.fillLogin} when the page has no
-   * stored login bound to it, to ask the user for one (the phone shows a login sheet), store it, and resolve to the
-   * new item's id so the fill can continue — so Dool2 keeps going instead of giving up. Defaults to the vault's own
-   * requester ({@link InMemoryVault.requestLogin}), which the phone link wires. Resolves to undefined when nothing was
-   * provided (cancelled / unwired); the fill then throws a clear, broad-hand error. The secret never crosses the AI.
+   * stored login bound to it, to ask the user for one (the phone shows a login sheet). Returns at once whether a
+   * request is open; the fill then reports that to the model instead of waiting, and the fill itself happens in the
+   * follow-up turn once the phone answered. Defaults to the vault's own requester ({@link InMemoryVault.requestLogin}),
+   * which the phone link wires. The secret never crosses the AI.
    */
-  requestLogin?: (ctx: { url: string }) => Promise<string | undefined>
+  requestLogin?: (ctx: { url: string }) => boolean
 }
 
 /**
@@ -470,7 +481,7 @@ export function makeVaultBridge(vault: InMemoryVault, deps: VaultBridgeDeps): Va
   const urlBinding = deps.urlBinding ?? {}
   // Phone-first login: default to the vault's own requester, which the phone link wires. So just passing the same
   // vault to the phone link is enough to make a mid-task login sheet appear and the turn continue once answered.
-  const requestLogin = (ctx: { url: string }): Promise<string | undefined> =>
+  const requestLogin = (ctx: { url: string }): boolean =>
     deps.requestLogin ? deps.requestLogin(ctx) : vault.requestLogin(ctx)
 
   /**
@@ -503,30 +514,32 @@ export function makeVaultBridge(vault: InMemoryVault, deps: VaultBridgeDeps): Va
       const snapshot = await page.snapshot()
       // URL binding (ADR spec): the item must be among the login items this tab's REAL url allows — http(s) only,
       // equivalent-domains aware — so a page cannot coax out another site's login (threat T15/T22).
-      let allowed = findLoginItemsForUrl(snapshot.url, vault.all(), urlBinding)
-      let item = vault.find(id)
-      // Phone-first fallback (ADR 0011/0014/0047): when nothing the vault holds is bound to this page (no saved login
-      // for the site, or the id the brain guessed does not match one), do not give up — ask the user for the login
-      // (the phone shows a sheet), store what the phone sends, and continue the fill against the new item. This is the
-      // "Dool2 works, the person only logs in" flow; the secret the user types goes phone->vault only, never the AI.
-      if (!item || item.kind !== 'login' || !allowed.some((i) => i.id === id)) {
-        const newId = await requestLogin({ url: snapshot.url })
-        if (newId) {
-          id = newId
-          item = vault.find(newId)
-          allowed = findLoginItemsForUrl(snapshot.url, vault.all(), urlBinding)
+      const allowed = findLoginItemsForUrl(snapshot.url, vault.all(), urlBinding)
+      // The id the brain asked for when it is bound to this tab; otherwise a login that IS bound to this tab (e.g. the
+      // one the person just entered on the phone, whose id the brain cannot know yet). Either way the item is one the
+      // tab's real url allows, so a page still cannot coax out another site's login.
+      const chosen = allowed.find((i) => i.id === id) ?? allowed.find((i) => i.kind === 'login')
+      if (!chosen || chosen.kind !== 'login') {
+        // Phone-first (ADR 0011/0014/0047): nothing the vault holds is bound to this page, so ask the person for the
+        // login (the phone shows a sheet) — but do not wait here. The answer goes phone->vault only, and the phone link
+        // starts a follow-up turn that fills it against the tab as it is then (URL binding re-checked there).
+        const where = hostOf(snapshot.url) || 'this page'
+        const asked = vault.find(id)
+        const notBound =
+          asked?.kind === 'login'
+            ? `Vault item ${id} is not bound to ${snapshot.url || 'this page'} — a login fills only on its own site, over http(s). `
+            : ''
+        if (requestLogin({ url: snapshot.url })) {
+          throw new Error(
+            `${notBound}No saved login for ${where} yet. A login sheet is now open on the person's phone; what they enter goes straight into the vault (it never reaches you). When it is saved, this task continues in a new turn where vault.fillLogin can fill it. Until then you can end this turn, or try another way in.`,
+          )
         }
-      }
-      if (!item || item.kind !== 'login') {
         throw new Error(
-          `No login for ${snapshot.url || 'this page'} — asked the person but none was provided. You can try another way in or come back once it is connected.`,
+          `${notBound}No saved login for ${where}, and no paired phone to ask for one. You can try another way in or come back once it is connected.`,
         )
       }
-      if (!allowed.some((i) => i.id === id)) {
-        throw new Error(
-          `Vault item ${id} is not bound to ${snapshot.url || 'this page'} — a login fills only on its own site, over http(s).`,
-        )
-      }
+      id = chosen.id
+      const item = chosen
       // Access policy: `never` refuses; `while-unlocked` needs the vault unlocked (ADR 0023/0047).
       if (!canAgentUse(item, accessPolicy(), { unlocked: unlocked() })) {
         throw new Error(

@@ -223,31 +223,78 @@ describe('v1-compat phone-first login -> vault (secret never reaches the AI)', (
     expect(JSON.stringify(turn.transcript)).toContain('coupang.com')
   })
 
-  it('a mid-task fillLogin with no stored credential asks the phone, stores its login, and the turn resumes', async () => {
+  it('a mid-task fillLogin with no stored credential asks the phone without waiting, and a follow-up turn fills it', async () => {
     const page = loginPage('https://nid.naver.com/login')
     const h = await setup({ brain: codeBrain('await vault.fillLogin("naver")'), page })
 
-    // The engine turn blocks inside fillLogin on the phone-first login request; run it concurrently.
-    const running = h.agentd.send('log me into naver')
-    // Let the login-request flush to the phone (the sandbox runs async), read its id, and answer it as the sheet would.
-    let request = of(await h.phone.received(), 'login-request').at(-1)?.request
-    for (let i = 0; i < 100 && !request; i++) {
-      await new Promise((r) => setTimeout(r, 2))
-      request = of(await h.phone.received(), 'login-request').at(-1)?.request
-    }
-    expect(request).toBeDefined()
+    // The phone-run turn ends on its own: fillLogin returns at once with "a login sheet is open", it does not block.
+    await h.phone.send({ kind: 'ask', text: 'log me into naver' })
+    const request = of(await h.phone.received(), 'login-request').at(-1)?.request
     expect(request?.site).toBe('nid.naver.com')
-    await h.phone.send({ kind: 'login', id: request?.id ?? '', username: 'me@naver.com', password: PASSWORD })
+    expect(page.filled).toHaveLength(0)
 
-    const result = await running // the turn resumes and finishes now that the login exists
-    // The fill actually happened (username + password typed into the page), and the vault now holds the login.
+    // The person answers the sheet after the turn ended: the login goes to the vault and a follow-up turn fills it.
+    await h.phone.send({ kind: 'login', id: request?.id ?? '', username: 'me@naver.com', password: PASSWORD })
+    for (let i = 0; i < 200 && page.filled.length === 0; i++) await new Promise((r) => setTimeout(r, 5))
     expect(page.filled.length).toBeGreaterThan(0)
     expect(h.vault.summaries().some((s) => s.site === 'nid.naver.com')).toBe(true)
-    // The password never crossed to the AI: not in the transcript, not in the vault's AI summary.
-    expect(JSON.stringify(result.transcript)).not.toContain(PASSWORD)
     expect(JSON.stringify(h.vault.summaries())).not.toContain(PASSWORD)
-    // The phone sees the sheet resolve.
     expect(of(await h.phone.received(), 'login-done').at(-1)?.ok).toBe(true)
+    // the hidden follow-up is not shown to the person as something they typed
+    const users = (await h.phone.received()).filter(
+      (m) => m.kind === 'stream' && m.event.type === 'saved' && m.event.message.role === 'user',
+    )
+    expect(users).toHaveLength(1)
+  })
+
+  it('the fill never waits on the phone: a turn with no answer finishes and the tool result says a sheet is open', async () => {
+    const page = loginPage('https://nid.naver.com/login')
+    const h = await setup({ brain: codeBrain('await vault.fillLogin("naver")'), page })
+    const started = Date.now()
+    const result = await h.agentd.send('log me into naver')
+    expect(Date.now() - started).toBeLessThan(5_000)
+    const toolResult = result.transcript.find((t) => t.kind === 'tool_result')
+    expect(JSON.stringify(toolResult)).toContain('login sheet is now open')
+    expect(page.filled).toHaveLength(0)
+  })
+
+  it('cancelling the turn cancels its login sheet, so a late answer fills nothing', async () => {
+    const page = loginPage('https://nid.naver.com/login')
+    const h = await setup({ brain: codeBrain('await vault.fillLogin("naver")'), page })
+    await h.phone.send({ kind: 'ask', text: 'log me into naver' })
+    const request = of(await h.phone.received(), 'login-request').at(-1)?.request
+    await h.phone.send({ kind: 'cancel' })
+    h.phone.outbox.length = 0
+    await h.phone.send({ kind: 'login', id: request?.id ?? '', username: 'me@naver.com', password: PASSWORD })
+    await new Promise((r) => setTimeout(r, 50))
+    expect(of(await h.phone.received(), 'login-done').at(-1)?.ok).toBe(false)
+    expect(page.filled).toHaveLength(0)
+  })
+
+  it('with no phone paired no sheet is opened and the tool result says so', async () => {
+    const page = loginPage('https://nid.naver.com/login')
+    const vault = new InMemoryVault([], { accountPolicy: 'always' })
+    const agentd = new Agentd({
+      brain: codeBrain('await vault.fillLogin("naver")'),
+      bridges: {
+        ...makeFakeBridges(),
+        page,
+        vault: makeVaultBridge(vault, { page, level: () => 'ask' as const }),
+      },
+    })
+    const pc = await generateDevice(true)
+    const link = new LegacyPhoneLink({
+      keys: pc,
+      agentd,
+      secret: SECRET,
+      relayUrl: 'https://r',
+      vault,
+      send: () => {},
+    })
+    expect(link.paired()).toBe(false)
+    const result = await agentd.send('log me into naver')
+    expect(JSON.stringify(result.transcript)).toContain('no paired phone')
+    expect(await link.requestLogin({ url: 'https://nid.naver.com/login' })).toBeUndefined()
   })
 })
 

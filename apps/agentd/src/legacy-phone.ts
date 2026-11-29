@@ -223,6 +223,8 @@ export class LegacyPhoneLink {
       view: LoginRequestView
       resolve: (id: string | undefined) => void
       timer: ReturnType<typeof setTimeout>
+      /** The phone-run turn that asked (a mid-task fill). Cancelling that turn cancels the request. */
+      turn?: TurnState
     }
   >()
   /** Open info requests awaiting the phone (otp / pick an account / a prompt), keyed by request id. */
@@ -232,8 +234,14 @@ export class LegacyPhoneLink {
       view: InfoRequestView
       resolve: (value: string | undefined) => void
       timer: ReturnType<typeof setTimeout>
+      turn?: TurnState
     }
   >()
+  /**
+   * Hidden follow-up turns waiting for the current turn to end: the "the login you asked for is saved now, carry on"
+   * message after a mid-task login sheet was answered. Not shown as a user message on the phone.
+   */
+  #resumes: string[] = []
   /** Monotonic counter for stable login/info request ids within the session. */
   #reqSeq = 0
 
@@ -252,9 +260,10 @@ export class LegacyPhoneLink {
     this.#now = opts.now ?? Date.now
     this.#log = opts.log ?? (() => {})
     // Wire the phone-first login seam: when the engine's vault bridge needs a login it does not hold, it asks the
-    // phone through this link (a login sheet), and the phone's reply goes straight into this same vault. Passing the
-    // vault is all it takes — no separate plumbing — because the vault bridge reads the requester off the vault.
-    this.#vault?.setLoginRequester((ctx) => this.requestLogin({ url: ctx.url }))
+    // phone through this link (a login sheet) WITHOUT waiting, and the phone's reply goes straight into this same
+    // vault; then a follow-up turn does the fill (see #askLoginForTurn). The vault bridge reads the requester off the
+    // vault, so passing the vault is all it takes.
+    this.#vault?.setLoginRequester((ctx) => this.#askLoginForTurn(ctx.url))
   }
 
   /** The v1 PairInvite the desktop encodes into a QR for the shipped app's `startPairing`. */
@@ -476,7 +485,7 @@ export class LegacyPhoneLink {
    * first (so the app's optimistic "sending" bubble resolves), then Agentd.send's events are mapped to `stream`
    * messages, then the assistant answer is saved and the turn is closed with `end`. `conversation-status` frames busy.
    */
-  async #runTurn(text: string): Promise<void> {
+  async #runTurn(text: string, opts: { hidden?: boolean } = {}): Promise<void> {
     const turn: TurnState = { aborted: false }
     this.#turn = turn
     this.#busy = true
@@ -487,8 +496,11 @@ export class LegacyPhoneLink {
     // below, so the NEXT turn's history includes both this message and this answer.
     const history = this.#history()
 
-    const user = this.#addMessage('user', text)
-    await this.#broadcastStream({ type: 'saved', message: user })
+    // A hidden follow-up (a resume after a login sheet) is not something the person typed, so it is not saved or shown.
+    if (!opts.hidden) {
+      const user = this.#addMessage('user', text)
+      await this.#broadcastStream({ type: 'saved', message: user })
+    }
     await this.#broadcastStatus()
 
     let answer = ''
@@ -517,7 +529,10 @@ export class LegacyPhoneLink {
       await this.#broadcastStatus()
     }
 
-    // Drain the next queued message (if any), whether this turn ended normally or was cancelled.
+    // Drain the next queued message (if any), whether this turn ended normally or was cancelled. A resume after a
+    // login goes first: it continues the task the person already asked for.
+    const resume = this.#resumes.shift()
+    if (resume !== undefined) return this.#runTurn(resume, { hidden: true })
     const next = this.#queued.shift()
     if (next !== undefined) {
       await this.#broadcastStatus()
@@ -603,6 +618,9 @@ export class LegacyPhoneLink {
   /** Stop the current run: drop its streamed output, clear busy, and close the stream so the app leaves "working". */
   async #cancel(): Promise<void> {
     if (this.#turn) this.#turn.aborted = true
+    // The turn's open login / info sheets go with it: an answer arriving later must not start a fill nobody wants.
+    this.#cancelTurnRequests()
+    this.#resumes = []
     this.#turn = undefined
     this.#busy = false
     await this.#broadcastStream({ type: 'end' })
@@ -730,6 +748,54 @@ export class LegacyPhoneLink {
     connect?: boolean
     serviceId?: string
   }): Promise<string | undefined> {
+    // Nobody to ask: answer at once instead of leaving a request open that no phone will ever see.
+    if (this.#phones.size === 0) return undefined
+    return new Promise<string | undefined>((resolve) => this.#openLogin(ctx, resolve))
+  }
+
+  /**
+   * The vault bridge's mid-task seam: put a login sheet on the phone for `url` and return at once (true = a sheet is
+   * open, false = no phone is paired). It never waits — the sandbox run that asked is short, and a late answer must
+   * not fill a page the turn has already left. When the phone answers, the login is stored in the vault and, if the
+   * request came from a phone-run turn that was not cancelled, a hidden follow-up turn continues the task; that turn's
+   * fillLogin re-reads the tab and re-checks the URL binding, so a login only ever fills inside an active turn.
+   */
+  #askLoginForTurn(url: string): boolean {
+    if (this.#phones.size === 0) return false
+    const site = hostOf(url)
+    for (const pending of this.#pendingLogins.values()) {
+      if (pending.view.site === site) return true // a sheet for this site is already showing
+    }
+    const turn = this.#turn
+    this.#openLogin(
+      { url },
+      (newId) => {
+        if (!newId || !turn || turn.aborted) return
+        // Internal note to the engine (not user-facing copy): what happened and what is possible next.
+        this.#resume(
+          `The login for ${site} that the person entered on their phone is saved in the vault now. Carry on with the task; vault.fillLogin can fill it on that site.`,
+        )
+      },
+      turn,
+    )
+    return true
+  }
+
+  /** Run a hidden follow-up turn now, or right after the turn that is answering. */
+  #resume(text: string): void {
+    if (this.#busy) {
+      this.#resumes.push(text)
+      return
+    }
+    void this.#runTurn(text, { hidden: true })
+  }
+
+  /** Open one login request on every paired phone, resolved by its answer, a cancel, or the timeout (undefined). */
+  #openLogin(
+    ctx: { url: string; connect?: boolean },
+    resolve: (id: string | undefined) => void,
+    turn?: TurnState,
+  ): void {
     const id = `lr${++this.#reqSeq}`
     const now = this.#now()
     const site = hostOf(ctx.url)
@@ -743,18 +809,32 @@ export class LegacyPhoneLink {
       createdAt: new Date(now).toISOString(),
       expiresAt: new Date(now + this.#requestTtlMs).toISOString(),
     }
-    return new Promise<string | undefined>((resolve) => {
-      const timer = setTimeout(() => {
-        if (this.#pendingLogins.delete(id)) {
-          resolve(undefined)
-          void this.#broadcastState()
-        }
-      }, this.#requestTtlMs)
-      if (typeof timer === 'object' && 'unref' in timer) timer.unref()
-      this.#pendingLogins.set(id, { view, resolve, timer })
-      void this.#broadcast({ kind: 'login-request', request: view })
-      void this.#broadcastState()
-    })
+    const timer = setTimeout(() => {
+      if (this.#pendingLogins.delete(id)) {
+        resolve(undefined)
+        void this.#broadcastState()
+      }
+    }, this.#requestTtlMs)
+    if (typeof timer === 'object' && 'unref' in timer) timer.unref()
+    this.#pendingLogins.set(id, { view, resolve, timer, ...(turn ? { turn } : {}) })
+    void this.#broadcast({ kind: 'login-request', request: view })
+    void this.#broadcastState()
+  }
+
+  /** Cancel the login sheets a phone-run turn opened, and every open info request (they only exist for a turn). */
+  #cancelTurnRequests(): void {
+    for (const [id, pending] of this.#pendingLogins) {
+      if (!pending.turn) continue
+      clearTimeout(pending.timer)
+      this.#pendingLogins.delete(id)
+      pending.resolve(undefined)
+    }
+    for (const [id, pending] of this.#pendingInfos) {
+      clearTimeout(pending.timer)
+      this.#pendingInfos.delete(id)
+      pending.resolve(undefined)
+    }
+    void this.#broadcastState()
   }
 
   /**
@@ -763,6 +843,8 @@ export class LegacyPhoneLink {
    * value goes into that field only and is not stored or shown to the AI. Mirrors v1 `info-request`/`info-answer`.
    */
   async requestInfo(req: Omit<InfoRequestView, 'id' | 'status' | 'expiresAt'>): Promise<string | undefined> {
+    if (this.#phones.size === 0) return undefined
+    const turn = this.#turn
     const id = `ir${++this.#reqSeq}`
     const view: InfoRequestView = {
       ...req,
@@ -778,7 +860,7 @@ export class LegacyPhoneLink {
         }
       }, this.#requestTtlMs)
       if (typeof timer === 'object' && 'unref' in timer) timer.unref()
-      this.#pendingInfos.set(id, { view, resolve, timer })
+      this.#pendingInfos.set(id, { view, resolve, timer, ...(turn ? { turn } : {}) })
       void this.#broadcast({ kind: 'info-request', request: view })
       void this.#broadcastState()
     })
