@@ -8,7 +8,7 @@
 // run() again. A plain answer ends at the `result` line with stop 'done'.
 
 import type { CliExit, CliStreamParser, MakeParserOptions } from '@dool2/brain-cli-util'
-import type { ToolCall, ToolName, TurnEvent } from '@dool2/core'
+import type { TokenUsage, ToolCall, ToolName, TurnEvent } from '@dool2/core'
 
 type Json = Record<string, unknown>
 const isObj = (v: unknown): v is Json => typeof v === 'object' && v !== null
@@ -100,9 +100,21 @@ class ClaudeParser implements CliStreamParser {
     const isError =
       msg.is_error === true ||
       (typeof msg.subtype === 'string' && msg.subtype !== 'success' && msg.subtype.startsWith('error'))
-    if (isError) return [{ kind: 'turn_end', stop: 'error' }]
-    return [{ kind: 'turn_end', stop: this.terminalStop() }]
+    const usage = usageOf(msg.usage)
+    const pre: TurnEvent[] = usage ? [{ kind: 'usage', usage }] : []
+    if (isError) return [...pre, { kind: 'turn_end', stop: 'error' }]
+    return [...pre, { kind: 'turn_end', stop: this.terminalStop() }]
   }
+}
+
+/** The token counts the CLI's `result` line reports for the turn (ADR 0050: cache hit rate per turn). */
+function usageOf(u: unknown): TokenUsage | undefined {
+  if (!isObj(u)) return undefined
+  const n = (v: unknown): number => (typeof v === 'number' && Number.isFinite(v) ? v : 0)
+  const out: TokenUsage = { input: n(u.input_tokens), output: n(u.output_tokens) }
+  if (n(u.cache_read_input_tokens)) out.cacheRead = n(u.cache_read_input_tokens)
+  if (n(u.cache_creation_input_tokens)) out.cacheWrite = n(u.cache_creation_input_tokens)
+  return out
 }
 
 /** A fresh parser for one Claude turn. */

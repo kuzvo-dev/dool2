@@ -4,6 +4,7 @@
 // claude-cli user agent — it does not impersonate the official CLI.
 
 import {
+  type TokenUsage,
   type ToolCall,
   type ToolName,
   type ToolSpec,
@@ -93,6 +94,42 @@ export function toWireMessages(input: TurnInput): WireMessage[] {
   return out
 }
 
+/** Anthropic's prompt-cache marker (ADR 0050). The default life is 5 minutes, renewed on every hit. */
+const EPHEMERAL = { type: 'ephemeral' } as const
+
+/**
+ * The system prompt as blocks, with a cache breakpoint at the end of the stable prefix (the last cacheable part), so
+ * tools + persona + rules + pinned instructions are read from the cache on every request of a turn and across turns.
+ * Without parts it stays one string, as before.
+ */
+function toWireSystem(input: TurnInput): string | unknown[] {
+  const parts = input.systemParts
+  if (!parts?.length || !parts.some((p) => p.cacheable)) return input.system
+  const last = parts.map((p) => p.cacheable === true).lastIndexOf(true)
+  return parts.map((p, i) => ({
+    type: 'text',
+    text: p.text,
+    ...(i === last ? { cache_control: EPHEMERAL } : {}),
+  }))
+}
+
+/**
+ * A second breakpoint on the last message, so the next request of the same turn (after a tool round) reads the whole
+ * conversation so far from the cache and pays full price only for what was added.
+ */
+function withMessageBreakpoint(messages: WireMessage[]): unknown[] {
+  return messages.map((m, i) =>
+    i === messages.length - 1
+      ? {
+          role: m.role,
+          content: m.content.map((block, j) =>
+            j === m.content.length - 1 ? { ...block, cache_control: EPHEMERAL } : block,
+          ),
+        }
+      : m,
+  )
+}
+
 /** Declare each tool with its real argument schema (@dool2/core TOOL_INPUT_SCHEMAS). */
 function toWireTools(tools: ToolSpec[]): unknown[] {
   return tools.map((t) => ({
@@ -104,11 +141,13 @@ function toWireTools(tools: ToolSpec[]): unknown[] {
 
 function buildRequest(args: BuildRequestArgs): ProviderRequest {
   const body = {
-    model: args.model,
+    model: args.input.model ?? args.model,
     max_tokens: args.maxTokens,
     stream: true,
-    system: args.input.system,
-    messages: toWireMessages(args.input),
+    system: toWireSystem(args.input),
+    messages: args.input.systemParts?.some((p) => p.cacheable)
+      ? withMessageBreakpoint(toWireMessages(args.input))
+      : toWireMessages(args.input),
     tools: toWireTools(args.tools),
   }
   return {
@@ -122,8 +161,17 @@ function buildRequest(args: BuildRequestArgs): ProviderRequest {
   }
 }
 
+interface AnthropicUsage {
+  input_tokens?: number
+  output_tokens?: number
+  cache_read_input_tokens?: number
+  cache_creation_input_tokens?: number
+}
+
 interface AnthropicEvent {
   type?: string
+  message?: { usage?: AnthropicUsage }
+  usage?: AnthropicUsage
   content_block?: { type?: string; id?: string; name?: string }
   delta?: {
     type?: string
@@ -160,10 +208,31 @@ async function* parseStream(events: AsyncIterable<unknown>): AsyncGenerator<Turn
   let pending: PendingTool | undefined
   let toolCalls = 0
   let errored: TurnErrorReason | undefined
+  const usage: TokenUsage = { input: 0, output: 0 }
+  let sawUsage = false
+  const addUsage = (u: AnthropicUsage | undefined): void => {
+    if (!u) return
+    sawUsage = true
+    usage.input += u.input_tokens ?? 0
+    usage.output += u.output_tokens ?? 0
+    if (u.cache_read_input_tokens) usage.cacheRead = (usage.cacheRead ?? 0) + u.cache_read_input_tokens
+    if (u.cache_creation_input_tokens)
+      usage.cacheWrite = (usage.cacheWrite ?? 0) + u.cache_creation_input_tokens
+  }
 
   for await (const raw of events) {
     const e = raw as AnthropicEvent
     switch (e.type) {
+      case 'message_start':
+        addUsage(e.message?.usage)
+        break
+      case 'message_delta':
+        // The final output count; the prompt counts already came with message_start.
+        if (e.usage?.output_tokens !== undefined) {
+          sawUsage = true
+          usage.output = e.usage.output_tokens
+        }
+        break
       case 'content_block_start': {
         const block = e.content_block
         if (block?.type === 'tool_use') {
@@ -200,6 +269,7 @@ async function* parseStream(events: AsyncIterable<unknown>): AsyncGenerator<Turn
     }
   }
 
+  if (sawUsage) yield { kind: 'usage', usage }
   if (errored) yield { kind: 'turn_end', stop: 'error', reason: errored }
   else yield { kind: 'turn_end', stop: toolCalls > 0 ? 'tool' : 'done' }
 }
