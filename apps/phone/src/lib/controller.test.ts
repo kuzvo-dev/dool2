@@ -229,3 +229,27 @@ describe('a tab handed to the person (ADR 0056)', () => {
     expect((await c.typeText('x')).ok).toBe(false)
   })
 })
+
+describe('the big stop (ADR 0064)', () => {
+  it('stops over the relay, closes the open view and keeps what was stopped for the line', async () => {
+    const c = new PhoneController({ keystore: new InMemoryKeyStore() })
+    let stopped = 0
+    c.setHandoffTransport({
+      handoffs: async () => [{ id: 'h1', tabId: 2, reason: 'Verify', why: 'identity', owner: 'person' }],
+      watchHandoff: async () => async () => {},
+      handoffInput: async () => ({ ok: true }),
+      handoffDone: async () => ({ ok: true }),
+      stop: async () => {
+        stopped++
+        return { turn: true, approvals: 0, handoffs: 1, requests: 0, tasks: 0 }
+      },
+    })
+    await c.refreshHandoffs()
+    await c.openHandoff(2)
+    expect(await c.stop()).toBe(true)
+    expect(stopped).toBe(1)
+    expect(c.state.viewing).toBeUndefined()
+    expect(c.state.handoff).toBeUndefined()
+    expect(c.state.stopped).toEqual({ turn: true, approvals: 0, handoffs: 1, requests: 0, tasks: 0 })
+  })
+})

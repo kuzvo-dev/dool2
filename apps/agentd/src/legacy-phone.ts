@@ -64,8 +64,8 @@ import {
   verifyText,
 } from '@dool2/protocol/e2e'
 import { approvalSignText, approveKeysSignText, vaultOpSignText } from '@dool2/protocol/link'
-import { codeHandLabel, workStatus } from '@dool2/protocol/rich'
-import type { Agentd, AgentdEvent, ApprovalCard } from './agentd.js'
+import { appNote, codeHandLabel, workStatus } from '@dool2/protocol/rich'
+import type { Agentd, AgentdEvent, ApprovalCard, StopSummary } from './agentd.js'
 import { type PhoneCopy, phoneCopy } from './locales/phone.js'
 import { type DaemonStore, type StoredPhone, WriteThroughMap, WriteThroughSet } from './store.js'
 import type { InMemoryVault } from './vault.js'
@@ -303,6 +303,8 @@ export class LegacyPhoneLink {
    * message after a mid-task login sheet was answered. Not shown as a user message on the phone.
    */
   #resumes: string[] = []
+  /** The phones being told about the last big stop (awaited by the phone's own stop, so its reply comes in order). */
+  #stopping: Promise<void> | undefined
   /** Monotonic counter for stable login/info request ids within the session. */
   #reqSeq = 0
 
@@ -337,6 +339,11 @@ export class LegacyPhoneLink {
     // vault; then a follow-up turn does the fill (see #askLoginForTurn). The vault bridge reads the requester off the
     // vault, so passing the vault is all it takes.
     this.#vault?.setLoginRequester((ctx) => this.#askLoginForTurn(ctx.url))
+    // The big stop (ADR 0064), from any screen: this link drops its turn, sheets and queue, then tells every phone.
+    this.#agentd.addStopper(() => ({ requests: this.#stopLocal() }))
+    this.#agentd.onStopped((summary) => {
+      this.#stopping = this.#afterStop(summary)
+    })
     // A tab handed to the person shows as a "do this yourself" card in the conversation; its button opens the remote
     // screen. The record carries no secret: the tab id and Dool2's own words for the step.
     this.#agentd.handoff.onChange((change) => {
@@ -777,18 +784,53 @@ export class LegacyPhoneLink {
     })
   }
 
-  /** Stop the current run: drop its streamed output, clear busy, and close the stream so the app leaves "working". */
+  /**
+   * The phone's stop button is the big stop (ADR 0064): the running turn and its sub-agents, waiting approvals, hand-offs,
+   * sign-in sheets and queued messages all stop at once. The link's own part runs in its stopper; the phones are told
+   * in {@link #afterStop}.
+   */
   async #cancel(): Promise<void> {
+    this.#agentd.stopAll()
+    await this.#stopping
+  }
+
+  /**
+   * This link's part of the big stop: drop the running turn's output, close every open sign-in / info sheet (an answer
+   * arriving later must not start a fill nobody wants), and forget queued and hidden follow-up messages. Returns how
+   * many sheets it closed.
+   */
+  #stopLocal(): number {
     if (this.#turn) this.#turn.aborted = true
-    // The turn's open login / info sheets go with it: an answer arriving later must not start a fill nobody wants.
-    this.#cancelTurnRequests()
+    let closed = 0
+    for (const [id, pending] of this.#pendingLogins) {
+      clearTimeout(pending.timer)
+      this.#pendingLogins.delete(id)
+      pending.resolve(undefined)
+      closed++
+    }
+    for (const [id, pending] of this.#pendingInfos) {
+      clearTimeout(pending.timer)
+      this.#pendingInfos.delete(id)
+      pending.resolve(undefined)
+      closed++
+    }
     this.#resumes = []
-    // Stop the engine turn itself, not only its output (ADR 0049).
-    this.#agentd.abort()
+    this.#queued = []
     this.#turn = undefined
     this.#busy = false
+    return closed
+  }
+
+  /** After a big stop: close the stream, refresh state (the cards are gone) and say in the chat what was stopped. */
+  async #afterStop(summary: StopSummary): Promise<void> {
     await this.#broadcastStream({ type: 'end' })
-    return this.#broadcastStatus()
+    await this.#broadcastStatus()
+    await this.#broadcastState()
+    const note = this.#copy.stopped(summary)
+    if (note) {
+      const message = this.#addMessage('user', appNote(note))
+      await this.#broadcastStream({ type: 'saved', message })
+    }
   }
 
   /** Remove a still-queued message (the app's "take back" on a line not yet read). */
@@ -982,22 +1024,6 @@ export class LegacyPhoneLink {
     if (typeof timer === 'object' && 'unref' in timer) timer.unref()
     this.#pendingLogins.set(id, { view, resolve, timer, ...(turn ? { turn } : {}) })
     void this.#broadcast({ kind: 'login-request', request: view })
-    void this.#broadcastState()
-  }
-
-  /** Cancel the login sheets a phone-run turn opened, and every open info request (they only exist for a turn). */
-  #cancelTurnRequests(): void {
-    for (const [id, pending] of this.#pendingLogins) {
-      if (!pending.turn) continue
-      clearTimeout(pending.timer)
-      this.#pendingLogins.delete(id)
-      pending.resolve(undefined)
-    }
-    for (const [id, pending] of this.#pendingInfos) {
-      clearTimeout(pending.timer)
-      this.#pendingInfos.delete(id)
-      pending.resolve(undefined)
-    }
     void this.#broadcastState()
   }
 

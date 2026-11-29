@@ -126,7 +126,7 @@ describe('phone <-> daemon over the relay', () => {
     expect(frames).not.toContain('PUBLIC KEY')
     expect(frames).not.toContain('PRIVATE')
     // A scoped token was issued, scoped to pending+approve (never admin).
-    expect(phone.scope).toEqual(['pending', 'approve', 'handoff'])
+    expect(phone.scope).toEqual(['pending', 'approve', 'handoff', 'stop'])
     expect(phone.token).toBeTruthy()
   })
 
@@ -296,5 +296,19 @@ describe('a handed-over tab over the relay (ADR 0056)', () => {
     await expect(ended).resolves.toEqual({ outcome: 'done', by: 'phone' })
     await new Promise((r) => setTimeout(r, 100))
     expect(gotEnd).toBe(true)
+  })
+})
+
+describe('the big stop from the phone over the relay (ADR 0064)', () => {
+  it('a paired phone stops everything and hears what was stopped', async () => {
+    harness = await setup()
+    const phone = makePhone(harness)
+    await pairDevice(phone, new InMemoryKeyStore(), { deviceId: phone.deviceId })
+    const res = await harness.agentd.send('pay for the order')
+    expect(res.approvalsNeeded).toHaveLength(1)
+    const handed = harness.agentd.handoff.begin({ tabId: 4, reason: 'Verify', why: 'identity' })
+    expect(await phone.stop()).toEqual({ turn: false, approvals: 1, handoffs: 1, requests: 0, tasks: 0 })
+    expect(harness.agentd.pending()).toEqual([])
+    await expect(handed).resolves.toEqual({ outcome: 'cancelled' })
   })
 })

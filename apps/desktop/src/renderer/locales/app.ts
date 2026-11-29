@@ -114,6 +114,14 @@ export interface AppText {
   approvalHint: string
   amount: (krw: number) => string
   blocked: (label: string) => string
+  /** What the big stop stopped, as one line in the chat (ADR 0064). */
+  stopped: (s: {
+    turn: boolean
+    approvals: number
+    handoffs: number
+    requests: number
+    tasks: number
+  }) => string
   /** A tab handed to the person for a CAPTCHA or an identity check (ADR 0056). */
   handoff: {
     title: string
@@ -209,6 +217,14 @@ const KO: AppText = {
   approvalHint: '돈 쓰는 일이라 폰에서 한 번 확인이 필요해요.',
   amount: (krw) => `₩${krw.toLocaleString('ko-KR')}`,
   blocked: (label) => `"${label}"은(는) 지금은 할 수 없어요.`,
+  stopped: (s) =>
+    stoppedLine('멈췄어요: ', [
+      [s.turn ? 1 : 0, () => '하던 일'],
+      [s.tasks, (n) => `맡긴 일 ${n}개`],
+      [s.approvals, (n) => `승인 요청 ${n}개`],
+      [s.handoffs, (n) => `직접 해 달라던 화면 ${n}개`],
+      [s.requests, (n) => `입력 요청 ${n}개`],
+    ]) || '멈출 일이 없었어요.',
   handoff: {
     title: '직접 해 주세요',
     showHere: '이 PC에서 보기',
@@ -314,6 +330,14 @@ const EN: AppText = {
   approvalHint: 'This spends money, so it needs one confirmation on your phone.',
   amount: (krw) => `₩${krw.toLocaleString('en-US')}`,
   blocked: (label) => `"${label}" can't be done right now.`,
+  stopped: (s) =>
+    stoppedLine('Stopped: ', [
+      [s.turn ? 1 : 0, () => 'the current work'],
+      [s.tasks, (n) => `${n} background task${n === 1 ? '' : 's'}`],
+      [s.approvals, (n) => `${n} approval request${n === 1 ? '' : 's'}`],
+      [s.handoffs, (n) => `${n} screen${n === 1 ? '' : 's'} handed to you`],
+      [s.requests, (n) => `${n} sign-in or info request${n === 1 ? '' : 's'}`],
+    ]) || 'Nothing was running.',
   handoff: {
     title: 'Please do this yourself',
     showHere: 'Show on this PC',
@@ -336,6 +360,12 @@ const EN: AppText = {
     continuing: 'Something is still left, so I am carrying on',
     compacting: 'Tidying up a long conversation',
   },
+}
+
+/** "Stopped: a, b, c" from the parts that were not zero; empty when nothing was running. */
+function stoppedLine(head: string, parts: [number, (n: number) => string][]): string {
+  const said = parts.filter(([n]) => n > 0).map(([n, word]) => word(n))
+  return said.length ? head + said.join(', ') : ''
 }
 
 const TEXT: Record<Lang, AppText> = { ko: KO, en: EN }

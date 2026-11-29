@@ -6,7 +6,7 @@
 //
 // What it does NOT do: it never puts the daemon's loopback admin token on the wire. Pairing is authorized by the
 // short CODE the desktop shows (single-use, short-TTL); on success the daemon mints a SCOPED token (capabilities
-// `pending`+`approve`+`handoff`, bound to that device) and returns it to the phone over the relay. Every later pending/approve
+// `pending`+`approve`+`handoff`+`stop`, bound to that device) and returns it to the phone over the relay. Every later pending/approve
 // request carries that scoped token, which can do nothing admin. The daemon's own loopback HTTP guard (http.ts) is
 // untouched and stays strict — the phone never touches it.
 
@@ -274,6 +274,10 @@ export async function startRelayBridge(opts: RelayBridgeOptions): Promise<RelayB
         const r = opts.agentd.approve(req.hash, req.signature, now())
         return { rid: req.rid, t: 'approve', ok: r.ok, ...(r.ok ? {} : { reason: r.reason }) }
       }
+      case 'stop':
+        // The big stop (ADR 0064). It only takes power away, so any paired phone may press it.
+        if (!can(req.token, 'stop')) return { rid: req.rid, t: 'stop', ok: false, reason: 'forbidden' }
+        return { rid: req.rid, t: 'stop', ok: true, stopped: opts.agentd.stopAll() }
       case 'handoffs': {
         if (!can(req.token, 'handoff')) return { rid: req.rid, t: 'handoffs', ok: false, reason: 'forbidden' }
         const handoffs: PairRpcHandoff[] = opts.agentd.handoff.active().map((h) => ({

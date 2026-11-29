@@ -16,6 +16,8 @@
 //                                               POST /level's job (full-auto needs the signed consent there).
 //   POST /approve { hash, signature } -> the ApproveResult (phone signature verified + consumed)
 //   GET  /pending                     -> the approval cards still awaiting a signature
+//   POST /stop                        -> the big stop (ADR 0064): stop the turn, its sub-agents, waiting approvals,
+//                                        hand-offs and sheets; returns what was stopped (StopSummary)
 //   GET  /drafts                      -> the review-pending learned site-skill drafts + the library coverage KPIs
 //   GET  /memory                      -> what Dool2 knows (ADR 0061): every ledger line, newest first
 //   POST /memory { kind, what, value, source?, nextCheckAt? } -> add/replace a line the person wrote
@@ -200,6 +202,11 @@ async function handle(
     const result = opts.agentd.setLevel(body.level, consent)
     log(`setLevel ${body.level} -> ${result.ok ? 'ok' : result.reason}`)
     return void sendJson(res, result.ok ? 200 : 400, result)
+  }
+
+  // The big stop (ADR 0064): everything Dool2 is doing, at once. Returns what was stopped.
+  if (req.method === 'POST' && path === '/stop') {
+    return void sendJson(res, 200, { ok: true, stopped: opts.agentd.stopAll() })
   }
 
   // Turn full-auto off (a revoke or a device lock).

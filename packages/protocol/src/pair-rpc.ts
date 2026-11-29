@@ -24,13 +24,13 @@ export const PAIRING_OFFER_VERSION = 1
  * spending cap, or do anything else the loopback admin token can. `admin` exists only so that boundary is testable:
  * no token minted over the relay ever carries it.
  */
-export type Capability = 'pending' | 'approve' | 'handoff' | 'admin'
+export type Capability = 'pending' | 'approve' | 'handoff' | 'stop' | 'admin'
 
 /**
- * The capability set every scoped phone token gets at pairing: read cards + sign them, and see and drive a tab Dool2
- * handed to the person (ADR 0056). Nothing admin.
+ * The capability set every scoped phone token gets at pairing: read cards + sign them, see and drive a tab Dool2
+ * handed to the person (ADR 0056), and the big stop (ADR 0064; it only takes power away). Nothing admin.
  */
-export const PHONE_SCOPE: readonly Capability[] = ['pending', 'approve', 'handoff']
+export const PHONE_SCOPE: readonly Capability[] = ['pending', 'approve', 'handoff', 'stop']
 
 /**
  * The envelope kind that carries live hand-off frames to the phone. The relay never queues it (a frame only matters to
@@ -181,7 +181,24 @@ export interface HandoffDoneReq {
   tabId: number
 }
 
+/** The big stop (ADR 0064): stop everything Dool2 is doing now. Needs the `stop` capability. */
+export interface StopReq {
+  rid: string
+  t: 'stop'
+  token: string
+}
+
+/** What the big stop stopped (mirrors @dool2/agentd StopSummary). */
+export interface PairRpcStopped {
+  turn: boolean
+  approvals: number
+  handoffs: number
+  requests: number
+  tasks: number
+}
+
 export type PairRpcRequest =
+  | StopReq
   | PairReq
   | PendingReq
   | ApproveReq
@@ -228,4 +245,6 @@ export type PairRpcResponse =
   | { rid: string; t: 'handoffs'; ok: true; handoffs: PairRpcHandoff[] }
   | { rid: string; t: 'handoffs'; ok: false; reason: string }
   | { rid: string; t: 'handoff-watch' | 'handoff-input' | 'handoff-done'; ok: boolean; reason?: string }
+  | { rid: string; t: 'stop'; ok: true; stopped: PairRpcStopped }
+  | { rid: string; t: 'stop'; ok: false; reason: string }
   | { rid: string; t: 'error'; reason: string }

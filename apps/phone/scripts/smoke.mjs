@@ -5,7 +5,8 @@
 //
 // Run with:  pnpm --filter @dool2/phone-app smoke   (build + this)
 // Override:  DOOL2_SMOKE_SCREEN=pair  captures the phone pairing screen instead.
-//            DOOL2_SMOKE_SCREEN=handoff  captures the remote view of a tab handed to the person (ADR 0055).
+//            DOOL2_SMOKE_SCREEN=handoff  captures the remote view of a tab handed to the person (ADR 0056).
+//            DOOL2_SMOKE_SCREEN=stop     captures the home right after the big stop (ADR 0064).
 //            DOOL2_SMOKE_THEME=dark   captures the dark view.
 
 import { mkdir, writeFile } from 'node:fs/promises'
@@ -35,13 +36,13 @@ async function main() {
     webPreferences: { backgroundThrottling: false },
   })
 
-  const query = SCREEN === 'pair' ? '?screen=pair' : SCREEN === 'handoff' ? '?screen=handoff' : ''
+  const query = SCREEN === 'approve' ? '' : `?screen=${SCREEN}`
   await win.loadFile(join(appRoot, 'dist/renderer/index.html'), { search: query })
   // Let fonts, the character webp and the seeded DOM settle before capturing.
   await new Promise((r) => setTimeout(r, 1200))
 
   const outDir = process.env.DOOL2_SMOKE_OUT ?? join(appRoot, 'out')
-  const name = SCREEN === 'pair' ? 'smoke-pair.png' : SCREEN === 'handoff' ? 'smoke-handoff.png' : 'smoke.png'
+  const name = SCREEN === 'approve' ? 'smoke.png' : `smoke-${SCREEN}.png`
   await mkdir(outDir, { recursive: true })
   const img = await win.webContents.capturePage()
   await writeFile(join(outDir, name), img.toPNG())

@@ -18,7 +18,7 @@
 
 import type { ApprovalNeeded, KeyStore, RespondResult } from '@dool2/phone'
 import { DaemonHttpClient, pairDevice, RelayPhoneClient } from '@dool2/phone'
-import type { HandoffInputReq, PairingOffer, PairRpcHandoff } from '@dool2/protocol/pair-rpc'
+import type { HandoffInputReq, PairingOffer, PairRpcHandoff, PairRpcStopped } from '@dool2/protocol/pair-rpc'
 import type { PendingCard } from './card.js'
 import { signPending } from './card.js'
 
@@ -48,6 +48,8 @@ export interface HandoffTransport {
   ): Promise<() => Promise<void>>
   handoffInput(tabId: number, input: HandoffInputReq['input']): Promise<RespondResult>
   handoffDone(tabId: number): Promise<RespondResult>
+  /** The big stop (ADR 0064). */
+  stop?(): Promise<PairRpcStopped>
 }
 
 export interface PhoneState {
@@ -64,6 +66,8 @@ export interface PhoneState {
   handoff?: PairRpcHandoff
   /** The open remote view of a handed-over tab. */
   viewing?: HandoffViewState
+  /** What the last big stop stopped (shown as one line until the next change). */
+  stopped?: PairRpcStopped
 }
 
 export interface ConnectInput {
@@ -299,6 +303,35 @@ export class PhoneController {
   /** Demo/offline: show the remote view of a seeded hand-off with a still picture (the smoke screenshot). */
   showDemoHandoff(handoff: PairRpcHandoff, frame: string): void {
     this.#set({ mode: 'demo', handoff, viewing: { tabId: handoff.tabId, reason: handoff.reason, frame } })
+  }
+
+  /**
+   * The big stop (ADR 0064): stop everything Dool2 is doing on the PC — the running work, waiting approvals, screens
+   * handed over, sheets. The open card and remote view close; the line says what was stopped.
+   */
+  async stop(): Promise<boolean> {
+    if (!this.#handoffs?.stop) return false
+    try {
+      const stopped = await this.#handoffs.stop()
+      await this.closeHandoff()
+      this.#set({ stopped, card: undefined, outcome: undefined, handoff: undefined })
+      return true
+    } catch (err) {
+      this.#set({ error: err instanceof Error ? err.message : 'stop-failed' })
+      return false
+    }
+  }
+
+  /** Demo/offline: the connected home right after a big stop (the smoke screenshot). */
+  showDemoStopped(stopped: PairRpcStopped): void {
+    this.#set({
+      mode: 'demo',
+      connected: true,
+      stopped,
+      card: undefined,
+      handoff: undefined,
+      viewing: undefined,
+    })
   }
 
   /** Close the sheet after an outcome (back to the home screen). */

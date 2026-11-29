@@ -22,6 +22,8 @@ export {
   type SetCapResult,
   type SetLevelResult,
   type SignedCapUpdate,
+  type Stopper,
+  type StopSummary,
 } from './agentd.js'
 export {
   type BrainChoice,

@@ -523,6 +523,13 @@ describe('v1-compat phone chat', () => {
     )
     expect(status.at(-1)?.busy).toBe(false)
     expect(streams(msgs).some((e) => e.type === 'end')).toBe(true)
+    // The stop is the big stop (ADR 0064): the chat says what was stopped, as an app note.
+    const notes = streams(msgs).flatMap((e) =>
+      e.type === 'saved' && e.message.role === 'user' && e.message.text.includes('멈췄어요')
+        ? [e.message.text]
+        : [],
+    )
+    expect(notes[0]).toContain('하던 일')
   })
 
   it('threads the running conversation into the next turn, so a follow-up has context', async () => {
