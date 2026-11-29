@@ -156,7 +156,7 @@ interface LastSnap {
   text: string
   /** ref → its exact mark substring (e.g. `[e3 button "OK"]`), so a diff reuses byte-identical marks, never re-synthesizing them */
   marks: Map<string, string>
-  /** Cheap page signature (url + element count) captured for this snapshot; a later probe equal to it means no change */
+  /** Cheap page signature (url + element count + visible-text hash); a later probe equal to it means no change */
   signature: string
   /** The scope this snapshot was taken at; a cache hit or diff baseline only applies when the next call matches it */
   scope: SnapScope
@@ -350,14 +350,66 @@ function diffMarks(prev: Map<string, string>, cur: Map<string, string>): MarkDif
  * and page-bridge still parses them; removed entries name only the ref. No brackets appear outside a real mark, so a
  * reader (or parseNodes) sees exactly the refs that still exist.
  */
-function renderDiff(diff: MarkDiff, cur: Map<string, string>): string {
-  if (diff.count === 0) return '(diff) unchanged'
+function renderDiff(diff: MarkDiff, cur: Map<string, string>, newText: string[] = []): string {
+  const text = newText.length ? `\nnew text:\n${newText.join('\n')}` : ''
+  if (diff.count === 0) return `(diff) ${newText.length ? 'no ref changed' : 'unchanged'}${text}`
   const seg: string[] = []
   if (diff.changed.length) seg.push(`changed ${diff.changed.map((r) => cur.get(r)).join(' ')}`)
   if (diff.added.length) seg.push(`added ${diff.added.map((r) => cur.get(r)).join(' ')}`)
   if (diff.removed.length) seg.push(`removed ${diff.removed.join(', ')}`)
-  return `(diff) ${seg.join('; ')}`
+  return `(diff) ${seg.join('; ')}${text}`
 }
+
+/** At most this many new text lines (and characters) ride along in a diff */
+const DIFF_TEXT_LINES = 20
+const DIFF_TEXT_CHARS = 2_000
+
+/**
+ * The text lines of a walk that were not in the previous walk (marks stripped, so a ref never appears twice), capped.
+ * A diff carries them so a change with no ref change — a price, "payment complete" — is not reported as "unchanged".
+ */
+function newTextLines(prev: string, cur: string): string[] {
+  const strip = (line: string) =>
+    line
+      .replace(/\[(?:f\d+)?e\d+ [^\]]*\]/g, ' ')
+      .replace(/\s+/g, ' ')
+      .trim()
+  const before = new Set(prev.split('\n').map(strip))
+  const out: string[] = []
+  let chars = 0
+  for (const raw of cur.split('\n')) {
+    const line = strip(raw)
+    if (!line || before.has(line) || /^\[frame f\d+\]$/.test(line)) continue
+    if (out.length >= DIFF_TEXT_LINES || chars + line.length > DIFF_TEXT_CHARS) {
+      out.push('…')
+      break
+    }
+    out.push(line)
+    chars += line.length
+  }
+  return out
+}
+
+/**
+ * The page-signature probe (see pageSignature): url, element count, and a 32-bit FNV-1a hash of the visible text of
+ * the top document and its same-origin frames (a cross-origin frame cannot be read from here; it counts by its url).
+ */
+const SIGNATURE_EXPR = `(function(){
+  var h = 0x811c9dc5;
+  function mix(s){ for (var i = 0; i < s.length; i++){ h ^= s.charCodeAt(i); h = Math.imul(h, 0x01000193); } }
+  function doc(d, depth){
+    mix(String((d.body && d.body.innerText) || ''));
+    if (depth > 3) return;
+    var fs = d.querySelectorAll('iframe, frame');
+    for (var i = 0; i < fs.length && i < 24; i++){
+      var cd = null;
+      try { cd = fs[i].contentDocument; } catch (e) {}
+      if (cd) doc(cd, depth + 1); else mix('|' + (fs[i].getAttribute('src') || ''));
+    }
+  }
+  doc(document, 0);
+  return { u: location.href, n: document.getElementsByTagName('*').length, h: (h >>> 0).toString(36) };
+})()`
 
 /**
  * The viewport affordance: a one-line note of how many interactive marks sit out of view, so the brain knows to scroll
@@ -1431,7 +1483,7 @@ export class CdpBrowserCaller {
     if ((mode === 'diff' || mode === 'auto') && canDiff) {
       const diff = diffMarks(prev!.marks, marks)
       if (mode === 'diff' || diff.count <= DIFF_THRESHOLD) {
-        outText = renderDiff(diff, marks)
+        outText = renderDiff(diff, marks, newTextLines(prev?.text ?? '', full))
         outMode = 'diff'
       } else {
         outText = `${full}\n\n(page changed a lot since last snapshot — full list)`
@@ -1468,18 +1520,20 @@ export class CdpBrowserCaller {
   }
 
   /**
-   * A cheap page signature for the no-change cache: the url plus the element count, read in one tiny main-world eval (no
-   * DOM walk, no Runtime.enable). Equal signature + no acting call since ⇒ nothing worth re-walking. A probe that fails
-   * returns a value that never matches, so the cache simply turns off rather than ever returning something stale.
+   * A cheap page signature for the no-change cache: the url, the element count and a hash of the visible text (the top
+   * document's and each same-origin frame's innerText), read in one small isolated-world eval (no DOM walk, no
+   * Runtime.enable). The text hash is what catches a change that adds no element: a price, a stock count, "payment
+   * complete" replacing a spinner's text. Equal signature + no acting call since ⇒ nothing worth re-walking. A probe that
+   * fails returns a value that never matches, so the cache simply turns off rather than ever returning something stale.
    */
   private async pageSignature(tab: Tab, timeoutMs: number): Promise<string> {
-    const got = await this.evalTop<{ u: string; n: number }>(
+    const got = await this.evalTop<{ u: string; n: number; h: string }>(
       tab,
-      `({ u: location.href, n: document.getElementsByTagName('*').length })`,
+      SIGNATURE_EXPR,
       Math.min(timeoutMs, 8_000),
     ).catch(() => undefined)
     if (!got) return `?${Date.now()}-${Math.random()}`
-    return `${got.u}#${got.n}`
+    return `${got.u}#${got.n}#${got.h}`
   }
 
   /**

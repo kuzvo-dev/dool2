@@ -305,6 +305,8 @@ class FakePage implements CdpPageLike {
   lastEvalExpr = ''
   /** Element count the cheap signature probe reads; bump it to simulate a real DOM change between snapshots */
   elementCount = 10
+  /** Hash of the visible text the signature probe reads; change it to simulate a text-only change */
+  textHash = 'h0'
   readonly session: FakeSession
   constructor(
     id: string,
@@ -374,7 +376,8 @@ class FakePage implements CdpPageLike {
   private probe(fn: string): unknown {
     if (fn.includes('readyState')) return this.opts.readiness ?? { state: 'complete', text: true }
     if (fn.includes('innerWidth')) return { w: 1000, h: 800 }
-    if (fn.includes('getElementsByTagName')) return { u: this.opts.url, n: this.elementCount }
+    if (fn.includes('getElementsByTagName'))
+      return { u: this.opts.url, n: this.elementCount, h: this.textHash }
     if (fn.includes('location.href')) return { url: this.opts.url, title: this.opts.title }
     return undefined
   }
@@ -1430,5 +1433,45 @@ describe('CdpBrowserCaller navigation results', () => {
     expect(r.outcome).toBe('loaded')
     const page = browser.pages[0] as FakePage
     expect(page.sent.find((x) => x.method === 'Page.navigateToHistoryEntry')?.params).toEqual({ entryId: 0 })
+  })
+})
+
+describe('CdpBrowserCaller snapshot signature', () => {
+  it('a text-only change (same elements) is not served from the cache, and the diff carries the new text', async () => {
+    const shared: Record<string, FrameWalkFake> = { 'F-T0': { text: '합계 32,000원\n[e1 버튼 "결제하기"]' } }
+    const { c, browser } = caller(
+      (i) => new FakePage(`T${i}`, { url: 'https://pay.test/', title: 'pay', frameWalk: shared }),
+    )
+    const { tabId } = (await c.call('open', { url: 'https://pay.test/' })) as { tabId: number }
+    const page = browser.pages[0] as FakePage
+    await c.call('snapshot', { tabId })
+    // Same url, same element count: only the visible text changed
+    shared['F-T0'] = { text: '결제 완료\n[e1 버튼 "결제하기"]' }
+    page.textHash = 'h1'
+    const snap = (await c.call('snapshot', { tabId })) as { text: string; cached?: boolean; mode: string }
+    expect(snap.cached).toBeFalsy()
+    expect(page.walkCount).toBe(2)
+    expect(snap.mode).toBe('diff')
+    expect(snap.text).toContain('no ref changed')
+    expect(snap.text).toContain('new text:\n결제 완료')
+    expect(snap.text).not.toContain('[e1') // the unchanged mark is not repeated
+    // Nothing changed since: the cache answers again
+    const again = (await c.call('snapshot', { tabId })) as { cached?: boolean }
+    expect(again.cached).toBe(true)
+  })
+
+  it('the signature probe hashes visible text in the isolated world', async () => {
+    const { c, browser } = caller(
+      (i) => new FakePage(`T${i}`, { url: 'https://a.test/', title: 'a', snapshot: SNAP_TEXT }),
+    )
+    const { tabId } = (await c.call('open', { url: 'https://a.test/' })) as { tabId: number }
+    await c.call('snapshot', { tabId })
+    const probe = (browser.pages[0] as FakePage).sent.find(
+      (x) =>
+        x.method === 'Runtime.callFunctionOn' &&
+        String(x.params?.functionDeclaration).includes('getElementsByTagName'),
+    )
+    expect(String(probe?.params?.functionDeclaration)).toContain('innerText')
+    expect(probe?.params?.executionContextId).toBeDefined()
   })
 })

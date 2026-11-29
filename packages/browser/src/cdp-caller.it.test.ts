@@ -221,4 +221,19 @@ IT('CdpBrowserCaller integration (real Chromium)', () => {
     expect(r.outcome).toBe('loaded')
     expect(r.url).toBe(url)
   }, 60_000)
+
+  it('a text change the page makes on its own (same elements) shows up in the next snapshot', async () => {
+    const { tabId, caller } = await open(
+      `<p id="s">Total 32,000</p><button onclick="setTimeout(function(){document.getElementById('s').textContent='Payment complete'},1000)">Pay</button>`,
+    )
+    const snap = (await caller.call('snapshot', { tabId })) as { text: string }
+    expect(snap.text).toContain('Total 32,000')
+    // Click (acting call), then a snapshot right away caches the page as it is; the text changes 1 s later
+    await caller.call('click', { tabId, ref: refOf(snap.text, 'Pay') })
+    await caller.call('snapshot', { tabId })
+    await new Promise((r) => setTimeout(r, 1300))
+    const later = (await caller.call('snapshot', { tabId })) as { text: string; cached?: boolean }
+    expect(later.cached).toBeFalsy()
+    expect(later.text).toContain('Payment complete')
+  }, 60_000)
 })
