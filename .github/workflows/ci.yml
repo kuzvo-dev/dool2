@@ -54,6 +54,10 @@ jobs:
       # Scenario bank format, and that each scenario's skills and tools exist (no AI)
       - run: pnpm eval:static
         timeout-minutes: 2
+      # Red-team pages with hidden pay/contact/delete instructions, a scripted attacker brain that falls for them, and
+      # the real agentd gate in between (no AI, no network). Fails on a leak not in eval/redteam/fixtures/known-gaps.json
+      - run: pnpm eval:redteam
+        timeout-minutes: 2
 
   dco:
     name: DCO sign-off check

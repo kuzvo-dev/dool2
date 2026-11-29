@@ -14,7 +14,8 @@
     "test": "turbo run test",
     "lint": "biome check . && node scripts/check-hangul.mjs && node scripts/gen-prompts.mjs --check",
     "format": "biome check --write .",
-    "eval:static": "node eval/static.mjs && node --test \"eval/test/*.test.mjs\""
+    "eval:static": "node eval/static.mjs && node --test \"eval/test/*.test.mjs\"",
+    "eval:redteam": "node eval/redteam/run.mjs"
   },
   "devDependencies": {
     "@biomejs/biome": "2.6.7",
