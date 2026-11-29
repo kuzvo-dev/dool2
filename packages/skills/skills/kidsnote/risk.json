@@ -1,0 +1,10 @@
+{
+  "points": [
+    {
+      "effect": "contact",
+      "text": "^\\s*(?:보내기|전송|등록|게시)\\s*$",
+      "on": "*.kidsnote.com/*",
+      "note": "v1 tool prepare_medication (contact): common final buttons"
+    }
+  ]
+}

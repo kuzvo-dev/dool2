@@ -1,0 +1,11 @@
+{
+  "paths": [
+    {
+      "name": "search_found",
+      "url": "https://wconcept.co.kr/display/api/v*/search/result/product",
+      "method": "GET",
+      "pick": "data.productList.content",
+      "notes": "the page loads this itself (response URL regex //display/api/v\\d+/search/result/product$/); try page.fetch on it with the page's own query"
+    }
+  ]
+}

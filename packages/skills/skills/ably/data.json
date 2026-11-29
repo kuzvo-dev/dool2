@@ -1,0 +1,11 @@
+{
+  "paths": [
+    {
+      "name": "search_components",
+      "url": "https://a-bly.com/api/v2/screens/SEARCH_RESULT/query=",
+      "method": "GET",
+      "pick": "components",
+      "notes": "the page loads this itself (response URL regex //api/v2/screens/SEARCH_RESULT/\\?query=/); try page.fetch on it with the page's own query"
+    }
+  ]
+}

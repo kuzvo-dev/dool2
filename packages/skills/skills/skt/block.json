@@ -1,0 +1,6 @@
+{
+  "loginMarkers": [
+    "T ID로 T world에|로그인해 보세요|비밀번호 마스킹|아이디 찾기|비밀번호 찾기"
+  ],
+  "minIntervalSec": 3600
+}

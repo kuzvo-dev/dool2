@@ -1,0 +1,11 @@
+{
+  "paths": [
+    {
+      "name": "store_stock_res",
+      "url": "https://abcmart.a-rt.com/product/stock/get-store-stock-list",
+      "method": "GET",
+      "pick": "page",
+      "notes": "the page loads this itself (response URL regex //product/stock/get-store-stock-list/); try page.fetch on it with the page's own query"
+    }
+  ]
+}

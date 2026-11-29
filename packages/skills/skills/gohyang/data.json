@@ -1,0 +1,10 @@
+{
+  "paths": [
+    {
+      "name": "gifts_data",
+      "url": "https://ilovegohyang.go.kr/api/item/list/list-new*itemsPerPage=48",
+      "method": "GET",
+      "notes": "the page loads this itself (response URL regex //api/item/list/list-new\\?.*itemsPerPage=48/); try page.fetch on it with the page's own query"
+    }
+  ]
+}

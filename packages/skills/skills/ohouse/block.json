@@ -1,0 +1,6 @@
+{
+  "loginMarkers": [
+    "비밀번호 재설정|SNS계정으로 간편 로그인|로그인 상태 유지"
+  ],
+  "minIntervalSec": 600
+}

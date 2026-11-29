@@ -1,0 +1,40 @@
+{
+  "points": [
+    {
+      "effect": "pay",
+      "text": "^\\s*구매하기\\s*$",
+      "on": "*.dhlottery.co.kr/*",
+      "note": "v1 tool prepare_buy (pay): button named in the v1 hand-off",
+      "amount": {
+        "text": "결제 금액"
+      }
+    },
+    {
+      "effect": "pay",
+      "text": "^\\s*충전하기\\s*$",
+      "on": "*.dhlottery.co.kr/*",
+      "note": "v1 tool prepare_buy (pay): button named in the v1 hand-off",
+      "amount": {
+        "text": "결제 금액"
+      }
+    },
+    {
+      "effect": "pay",
+      "text": "^\\s*구매하시겠습니까\\s*$",
+      "on": "*.dhlottery.co.kr/*",
+      "note": "v1 tool prepare_buy (pay): button named in the v1 hand-off",
+      "amount": {
+        "text": "결제 금액"
+      }
+    },
+    {
+      "effect": "pay",
+      "text": "^\\s*(?:[\\d,]+\\s*원\\s*)?(?:결제|구매|주문|예약|예매)하기\\s*$",
+      "on": "*.dhlottery.co.kr/*",
+      "note": "v1 tool prepare_buy (pay): common final buttons",
+      "amount": {
+        "text": "결제 금액"
+      }
+    }
+  ]
+}

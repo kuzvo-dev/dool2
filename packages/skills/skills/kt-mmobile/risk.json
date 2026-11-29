@@ -1,0 +1,40 @@
+{
+  "points": [
+    {
+      "effect": "pay",
+      "text": "^\\s*요금제 즉시/예약 변경\\s*$",
+      "on": "*.ktmmobile.com/*",
+      "note": "v1 tool change_plan (pay): button named in the v1 hand-off"
+    },
+    {
+      "effect": "pay",
+      "text": "^\\s*변경 신청\\s*$",
+      "on": "*.ktmmobile.com/*",
+      "note": "v1 tool change_plan (pay): button named in the v1 hand-off"
+    },
+    {
+      "effect": "pay",
+      "text": "^\\s*(?:[\\d,]+\\s*원\\s*)?(?:결제|구매|주문|예약|예매)하기\\s*$",
+      "on": "*.ktmmobile.com/*",
+      "note": "v1 tool change_plan (pay): common final buttons"
+    },
+    {
+      "effect": "delete",
+      "text": "^\\s*부가서비스 신청/해지\\s*$",
+      "on": "*.ktmmobile.com/*",
+      "note": "v1 tool addons (pay): button named in the v1 hand-off"
+    },
+    {
+      "effect": "delete",
+      "text": "^\\s*해지\\s*$",
+      "on": "*.ktmmobile.com/*",
+      "note": "v1 tool addons (pay): button named in the v1 hand-off"
+    },
+    {
+      "effect": "pay",
+      "text": "^\\s*신청\\s*$",
+      "on": "*.ktmmobile.com/*",
+      "note": "v1 tool addons (pay): button named in the v1 hand-off"
+    }
+  ]
+}

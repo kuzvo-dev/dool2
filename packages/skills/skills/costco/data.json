@@ -1,0 +1,10 @@
+{
+  "paths": [
+    {
+      "name": "search_res",
+      "url": "https://costco.co.kr/api/v2/sites/korea/search",
+      "method": "GET",
+      "notes": "the page loads this itself (response URL regex //api/v2/sites/korea/search\\?/); try page.fetch on it with the page's own query"
+    }
+  ]
+}

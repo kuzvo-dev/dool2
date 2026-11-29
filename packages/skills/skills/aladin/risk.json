@@ -1,0 +1,22 @@
+{
+  "points": [
+    {
+      "effect": "pay",
+      "text": "^\\s*바로구매\\s*$",
+      "on": "*.aladin.co.kr/*",
+      "note": "v1 tool prepare_order (pay): button named in the v1 hand-off",
+      "amount": {
+        "text": "최종 결제 금액"
+      }
+    },
+    {
+      "effect": "pay",
+      "text": "^\\s*(?:[\\d,]+\\s*원\\s*)?(?:결제|구매|주문|예약|예매)하기\\s*$",
+      "on": "*.aladin.co.kr/*",
+      "note": "v1 tool prepare_order (pay): common final buttons",
+      "amount": {
+        "text": "최종 결제 금액"
+      }
+    }
+  ]
+}

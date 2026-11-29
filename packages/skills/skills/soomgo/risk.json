@@ -1,0 +1,22 @@
+{
+  "points": [
+    {
+      "effect": "contact",
+      "text": "^\\s*요청서 보내기\\s*$",
+      "on": "*.soomgo.com/*",
+      "note": "v1 tool prepare_request (contact): button named in the v1 hand-off"
+    },
+    {
+      "effect": "contact",
+      "text": "^\\s*(?:보내기|전송|등록|게시)\\s*$",
+      "on": "*.soomgo.com/*",
+      "note": "v1 tool prepare_request (contact): common final buttons"
+    },
+    {
+      "effect": "contact",
+      "text": "^\\s*전송\\s*$",
+      "on": "*.soomgo.com/*",
+      "note": "v1 tool send_message (contact): button named in the v1 hand-off"
+    }
+  ]
+}

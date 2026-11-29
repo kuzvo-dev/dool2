@@ -1,0 +1,22 @@
+{
+  "points": [
+    {
+      "effect": "delete",
+      "text": "^\\s*구독 해지\\s*$",
+      "on": "*.watcha.com/*",
+      "note": "v1 tool cancel (pay): button named in the v1 hand-off"
+    },
+    {
+      "effect": "delete",
+      "text": "^\\s*정기 결제 해지\\s*$",
+      "on": "*.watcha.com/*",
+      "note": "v1 tool cancel (pay): button named in the v1 hand-off"
+    },
+    {
+      "effect": "pay",
+      "text": "^\\s*(?:[\\d,]+\\s*원\\s*)?(?:결제|구매|주문|예약|예매)하기\\s*$",
+      "on": "*.watcha.com/*",
+      "note": "v1 tool cancel (pay): common final buttons"
+    }
+  ]
+}

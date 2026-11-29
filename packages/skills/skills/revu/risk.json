@@ -1,0 +1,22 @@
+{
+  "points": [
+    {
+      "effect": "contact",
+      "text": "^\\s*신청하기\\s*$",
+      "on": "*.revu.net/*",
+      "note": "v1 tool apply (contact): button named in the v1 hand-off"
+    },
+    {
+      "effect": "contact",
+      "text": "^\\s*신청\\s*$",
+      "on": "*.revu.net/*",
+      "note": "v1 tool apply (contact): button named in the v1 hand-off"
+    },
+    {
+      "effect": "contact",
+      "text": "^\\s*(?:보내기|전송|등록|게시)\\s*$",
+      "on": "*.revu.net/*",
+      "note": "v1 tool apply (contact): common final buttons"
+    }
+  ]
+}

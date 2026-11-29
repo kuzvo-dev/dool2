@@ -1,0 +1,11 @@
+{
+  "paths": [
+    {
+      "name": "content_ld",
+      "url": "https://watcha.com/ko/contents/{{content_id}}",
+      "method": "GET",
+      "embedded": "script[type=\"application/ld+json\"]",
+      "notes": "JSON embedded in the page HTML; read by v1 tool content"
+    }
+  ]
+}
