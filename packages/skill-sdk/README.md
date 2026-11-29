@@ -74,3 +74,109 @@ live session (the `page.fetch` data path, ADR 0046) when one exists; the UI
 `login` fill here is the fallback for sites that only offer a form. Human steps
 (간편인증 / 공동인증서 / CAPTCHA) are always handed off to the person — the vault
 fills only machine fields, never those.
+
+## Skill shape: optional sibling files
+
+A skill is a folder. Only `SKILL.md` is required; the rest are optional and
+loaded by `loadSkillsFromDir` (broken parts are left out and listed in
+`issues`, never crash the library):
+
+```
+<id>/
+  SKILL.md           frontmatter + site tips
+  functions/*.js     named functions for the code hand: skills.<id>.<name>(args)
+  data.json          data paths (internal GET endpoints the site's pages call)
+  risk.json          risk points (what spends money, contacts people, deletes)
+  block.json         how the site blocks automation, pacing, login life
+```
+
+**Frontmatter `status`.** `stable` (default) or `draft`. A draft (converted or
+learned, not yet tested on the real site) keeps `DRAFT_FACTOR` (0.5) of its
+resolver score, so a stable skill with the same match outranks it.
+
+**`functions/<name>.js`.** One `async function <name>(args) { ... }` per file,
+named like the file. No `import`/`export`/`require` (the sandbox has none). The
+first line of a leading `/** ... */` comment is the description shown to the
+brain; `@draft` in it marks an untested function. `buildSkillsPrelude(skills)`
+turns the functions of the skills **resolved for the turn** into one script the
+engine runs in the turn's sandbox before the first `code` call. It defines a
+frozen `skills` object; each function body runs in a closure that receives
+`page` (the same gated page bridge the brain's own code uses) and `kit` (pure
+helpers: `fill` for `{{name|filter}}` templates, `pick` for dotted paths,
+`waitFor`, `has`, `find`, `stop`, `getJson`, `embedded`, `mapRows`,
+`filterRows`, `clickText`, `typeInto`). `vault`, `pc` and `fs` are shadowed by
+name; the real boundary is the gate, which weighs every acting call a function
+makes exactly like one the brain wrote. Skills that did not match contribute no
+code.
+
+**`data.json`.**
+
+```json
+{
+  "paths": [
+    {
+      "name": "orderList",
+      "url": "https://shop.example/api/orders?page={{page}}",
+      "method": "GET",
+      "headers": ["x-requested-with"],
+      "pick": "data.list",
+      "notes": "price is in won; 20 rows per page"
+    }
+  ]
+}
+```
+
+`method` must be `GET` (data paths read; writes go through the screen and the
+gate). `headers` lists header **names** only, never values. `embedded` (e.g.
+`script#__NEXT_DATA__`) marks JSON embedded in a page's HTML instead.
+
+**`risk.json`.**
+
+```json
+{
+  "points": [
+    {
+      "effect": "pay",
+      "text": "결제하기|주문하기",
+      "on": "shop.example/checkout*",
+      "amount": { "text": "최종 결제 금액" }
+    },
+    { "effect": "contact", "endpoint": "shop.example/api/message/*" }
+  ]
+}
+```
+
+`effect` is `pay`, `contact` or `delete`. A point matches by `text` (regex on
+the acted element's visible name, optionally scoped to pages matching `on`),
+`endpoint` (URL glob of the page or the call target) or `selector` (a hint for
+classifiers that see the DOM). `raiseTier(subject, risks)` returns the highest
+of the base tier and every matched effect: **a skill can only raise a tier,
+never lower it**, and reads are never raised.
+
+**`block.json`.**
+
+```json
+{
+  "engine": "chrome",
+  "blocks": [{ "text": "Access Denied", "note": "blocks automation browsers" }],
+  "loginMarkers": ["비밀번호 찾기"],
+  "minIntervalSec": 300,
+  "loginLifetimeMin": 60
+}
+```
+
+`engine` is `builtin` (Dool2's own browser), `chrome` (the user's Chrome) or
+`any`.
+
+## Trust levels and reload
+
+Each loaded skill records `meta.source`: `builtin` (ships with the app) >
+`official-pack` (arrived in a pack signed with the official key) >
+`user-local` (the user's own folder, learn-by-watching drafts).
+`mergeSkillSources` keeps the most trusted copy when two sources carry the
+same id, so a downloaded skill can add sites but never replace a built-in one;
+the resolver also breaks score ties toward the more trusted source.
+
+`new SkillLibrary([{ dir, source }, ...])` merges several roots; `reload()`
+rescans them so the daemon can pick up a newly installed pack from the next
+turn without restarting.

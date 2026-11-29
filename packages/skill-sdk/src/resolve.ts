@@ -17,7 +17,8 @@
  * "pay" inside "payment". See the tests for the Hangul examples.
  */
 
-import type { AutoInject, LoginHints } from './frontmatter.js'
+import type { SkillSource } from './extras.js'
+import type { AutoInject, LoginHints, SkillStatus } from './frontmatter.js'
 import { globSpecificity, matchUrlGlob } from './url-glob.js'
 
 /** The minimum a skill needs to expose to take part in resolution. */
@@ -36,6 +37,10 @@ export interface SkillMeta {
   disabled?: boolean
   /** Login field hints for this site, consulted by the vault when it fills a login. */
   login?: LoginHints
+  /** `draft` skills rank below stable ones (see {@link DRAFT_FACTOR}). */
+  status?: SkillStatus
+  /** Where the skill came from; breaks ties toward the more trusted source. */
+  source?: SkillSource
 }
 
 /** Why a skill matched: a tab-URL glob or a message keyword. */
@@ -65,6 +70,10 @@ export interface ResolveOptions {
 /** A URL match is the strongest signal; a keyword is a lighter one. */
 const URL_WEIGHT = 10
 const KEYWORD_WEIGHT = 4
+/** A draft skill (converted or learned, untested) keeps this share of its score, so a stable match outranks it. */
+export const DRAFT_FACTOR = 0.5
+/** Tiny per-source bonus so equal matches prefer builtin > official-pack > user-local. */
+const SOURCE_BONUS: Record<SkillSource, number> = { builtin: 0.003, 'official-pack': 0.002, 'user-local': 0 }
 
 /**
  * Score a tab URL against a skill's `autoInject.url` globs.
@@ -116,7 +125,8 @@ export function keywordMatchScore(
 /**
  * Resolve the skills to auto-inject for `input`, highest score first.
  *
- * Disabled skills and skills that score zero are dropped. Ties break on skill
+ * Disabled skills and skills that score zero are dropped. Draft skills keep {@link DRAFT_FACTOR} of their score,
+ * and a more trusted source wins a tie. Ties break on skill
  * id so the ordering is deterministic. Pass `options.limit` to cap the list.
  */
 export function resolveSkills(
@@ -129,8 +139,10 @@ export function resolveSkills(
     if (skill.disabled) continue
     const url = urlMatchScore(input.url, skill.autoInject?.url)
     const keyword = keywordMatchScore(input.message, skill.autoInject?.keywords)
-    const score = url.score + keyword.score
+    let score = url.score + keyword.score
     if (score <= 0) continue
+    if (skill.status === 'draft') score *= DRAFT_FACTOR
+    score += SOURCE_BONUS[skill.source ?? 'user-local'] ?? 0
     scored.push({ skill, score, reasons: [...url.reasons, ...keyword.reasons] })
   }
   scored.sort((a, b) => b.score - a.score || a.skill.id.localeCompare(b.skill.id))

@@ -17,6 +17,7 @@ export { Engine, runTurn } from './engine.js'
 export type { AssembledPrompt, EngineSkill, InjectedSkill, PromptContext } from './prompt.js'
 export { assembleSystemPrompt, BASE_PROMPT } from './prompt.js'
 export { scriptedBrain } from './scripted-brain.js'
+export { skillExtrasSection, skillPrelude, withSkillRisk } from './skill-hand.js'
 export type {
   ApprovalOutcome,
   GateDecisionLog,

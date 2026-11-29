@@ -36,7 +36,7 @@ export function builtinSkillsDir(): string {
  * s.meta)` to `resolveSkills` to pick the skill for a turn.
  */
 export function loadBuiltinSkills(): LoadedSkill[] {
-  return loadSkillsFromDir(builtinSkillsDir())
+  return loadSkillsFromDir(builtinSkillsDir(), { source: 'builtin' })
 }
 
 /** The built-in skills as resolver {@link SkillMeta}, ready for `resolveSkills`. */
