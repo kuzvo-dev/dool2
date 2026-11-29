@@ -53,6 +53,9 @@ dependencies {
     implementation "androidx.core:core-splashscreen:$coreSplashScreenVersion"
     // Phone lock check (vault passwords, payment approvals; ADR 0026, 0043)
     implementation "androidx.biometric:biometric:1.1.0"
+    // Store app notifications (ADR 0042, 0080). Without google-services.json the app builds with notifications off
+    implementation platform("com.google.firebase:firebase-bom:34.6.0")
+    implementation "com.google.firebase:firebase-messaging"
     implementation project(':capacitor-android')
     testImplementation "junit:junit:$junitVersion"
     androidTestImplementation "androidx.test.ext:junit:$androidxJunitVersion"
@@ -61,3 +64,15 @@ dependencies {
 }
 
 apply from: 'capacitor.build.gradle'
+
+// Notifications need the Firebase config of the store app (google-services.json, the public client config of the
+// Firebase project for com.dool2.app, ADR 0042). A build without it still builds; Settings then says notifications are
+// not available here.
+try {
+    def servicesJSON = file('google-services.json')
+    if (servicesJSON.text) {
+        apply plugin: 'com.google.gms.google-services'
+    }
+} catch(Exception e) {
+    logger.info("google-services.json not found, google-services plugin not applied. Notifications won't work")
+}

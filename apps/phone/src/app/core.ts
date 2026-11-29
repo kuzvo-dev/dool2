@@ -235,6 +235,7 @@ export const PC_OPERATIONS: ReadonlySet<string> = new Set([
   'remote',
   'spending-cap',
   'device-change',
+  'app-push',
 ])
 
 /** The first message once the relay is ready (and again after every turn): the PC answers with its state */

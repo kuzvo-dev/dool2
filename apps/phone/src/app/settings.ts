@@ -9,6 +9,7 @@ import { chipSign, tChip } from './chip.js'
 import { mSet, send, st } from './core.js'
 import { forgetPc } from './link.js'
 import { autoHyphen, choiceChips } from './login-sheets.js'
+import { appPush, syncAppPush } from './push.js'
 import { openOverlay, render, toast } from './shell.js'
 
 export function settingsView() {
@@ -51,6 +52,12 @@ export function settingsView() {
       h('div', { class: 'set-list' }, ...rows.filter((x): x is Node => Boolean(x))),
     )
   const chev = () => icon('chevron')
+  const toggle = (on: boolean) => {
+    const sw = h('span', { class: on ? 'switch on' : 'switch' })
+    sw.setAttribute('role', 'switch')
+    sw.setAttribute('aria-checked', String(on))
+    return sw
+  }
 
   // ── Approvals (PC: final check): payments and sending are signed by keys in this phone's security chip (ADR 0043).
   // Payments also ask for the phone lock once the PC has the chip's pay key. The PC decides the rest (ADR 0047) ──
@@ -71,6 +78,28 @@ export function settingsView() {
     ),
     capRow(row),
   )
+  // ── Notifications (ADR 0042, 0080): the phone's own permission and FCM. A wake-up says only that something waits ──
+  if (isNative()) {
+    const a = appPush
+    if (!a) void syncAppPush()
+    const on = Boolean(a?.allowed && st.pc?.appPush)
+    sec(
+      mSet.notifications,
+      row(
+        'bell',
+        mSet.phoneNotif,
+        !a?.available
+          ? mSet.notifUnavailable
+          : on
+            ? mSet.notifOn
+            : a.denied
+              ? mSet.notifBlockedApp
+              : mSet.notifOff,
+        toggle(on),
+        a?.available && !on && !a.denied ? () => void syncAppPush(true) : undefined,
+      ),
+    )
+  }
   const theme = document.documentElement.dataset.theme ?? 'auto'
   const seg = h('div', { class: 'seg' })
   for (const [id, label] of [

@@ -6,4 +6,7 @@
     <string name="custom_url_scheme">com.dool2.app</string>
     <!-- Phone lock prompt title when the app does not pass one -->
     <string name="auth_title">본인 확인</string>
+    <!-- Notification channel name (phone settings -> apps -> Dool2 -> notifications) -->
+    <string name="push_channel">두리 알림</string>
+    <string name="push_channel_desc">승인 요청, 직접 해 주실 일, 끝낸 일</string>
 </resources>
