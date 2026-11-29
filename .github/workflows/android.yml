@@ -32,6 +32,8 @@ concurrency:
 
 jobs:
   build:
+    # v2 has no Capacitor shell yet (apps/phone is a web app there); skip PR builds against v2 until it does
+    if: github.base_ref != 'v2'
     name: ${{ github.event_name == 'workflow_dispatch' && 'Release AAB' || 'Debug APK' }}
     runs-on: ubuntu-latest
     timeout-minutes: 30
