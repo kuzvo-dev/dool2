@@ -13,6 +13,7 @@
 //      for another tool round.
 //   4. Emit a clean transcript of events + the gate decisions / approvals / notices the runtime accumulated.
 
+import type { ActionEnvelope } from '@dool2/approvals'
 import type { Brain } from '@dool2/brains'
 import type { AutonomyLevel, RunHandle, ToolCall, ToolResult, TurnInput } from '@dool2/core'
 import type { HostBridges, SandboxLimits } from '@dool2/sandbox'
@@ -50,13 +51,16 @@ export interface EngineOptions {
   /** Safety cap on brain rounds in a turn, so a loop cannot spin forever. Default 16. */
   maxRounds?: number
   /**
-   * The resume seam (ADR 0047): whether an action the gate wants a phone signature for has already been signed. Given
-   * the exact envelope hash the engine computes for a gated `sign` action (via @dool2/approvals envelopeForAction +
-   * envelopeHash — the SAME builder agentd mints the approval card from), return true to let that one action run. The
-   * engine marks each approved hash consumed so it is single-use within the turn. Omitted → nothing is pre-approved and
-   * every `sign` pauses as before.
+   * The resume seam (ADR 0047): the envelopes the phone signed and the daemon verified, still unspent and within their
+   * resume window. The engine rebuilds each gated action's binding from the LIVE action and lets it run only when one
+   * of these carries the same binding; a changed target/amount/origin is refused with the reason. Each envelope clears
+   * one run. Omitted → nothing is pre-approved.
    */
-  isApproved?: (envelopeHash: string) => boolean
+  approved?: readonly ActionEnvelope[]
+  /** The clock envelopes are issued on (Unix ms). Default Date.now; inject for deterministic tests. */
+  now?: () => number
+  /** Life of an issued approval. Default @dool2/approvals DEFAULT_TTL_MS. */
+  approvalTtlMs?: number
 }
 
 /** One entry in the turn transcript: the brain's events, the tool results, and gate notices, in order. */
@@ -125,7 +129,9 @@ export async function runTurn(opts: EngineOptions, request: TurnRequest): Promis
     ...(opts.level !== undefined ? { level: opts.level } : {}),
     ...(opts.classify !== undefined ? { classify: opts.classify } : {}),
     ...(opts.limits !== undefined ? { limits: opts.limits } : {}),
-    ...(opts.isApproved !== undefined ? { isApproved: opts.isApproved } : {}),
+    ...(opts.approved !== undefined ? { approved: opts.approved } : {}),
+    ...(opts.now !== undefined ? { now: opts.now } : {}),
+    ...(opts.approvalTtlMs !== undefined ? { approvalTtlMs: opts.approvalTtlMs } : {}),
   })
 
   // History first (the back-and-forth so far), then the new user message last. Empty/absent history => a single-message

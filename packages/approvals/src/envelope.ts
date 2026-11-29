@@ -27,14 +27,48 @@ export interface ActionEnvelope {
   recipient?: string
   /** The site the action happens on, when it helps bind the action (origin/host). */
   site?: string
+  /** The origin of the tab the action runs in (scheme://host[:port]). */
+  origin?: string
+  /**
+   * A fingerprint of exactly what the action presses: for a page element its role, accessible name, form action and
+   * ref; for a fetch its method, url and the sha256 of its body. A page that swaps the button or the request after the
+   * approval changes this, and the daemon refuses to run.
+   */
+  target?: string
+  /** Where the amount/recipient/merchant came from: read off the page, typed by the person, the vault, contacts. */
+  provenance?: Provenance
+  /** sha256 hex over the bound facts (tier, label, amount, merchant, recipient, origin, target, provenance). */
+  binding?: string
+  /** Unix ms the envelope was issued (real time). */
+  issuedAt?: number
+  /** Unix ms after which the approval is dead. */
+  expiresAt?: number
   /** One-time value: an envelope with this nonce can be approved and consumed exactly once. */
   nonce: string
   /** Unix ms when the envelope was minted. Expiry is measured from here. */
   createdAt: number
 }
 
+/** Where a bound fact (amount, recipient, merchant) came from. */
+export type Provenance = 'page' | 'human' | 'vault' | 'contacts'
+
 /** The fields the signature binds to, in a fixed order. `nonce`/`createdAt` are included so a replay is a new action. */
-const FIELDS = ['amountKrw', 'createdAt', 'label', 'merchant', 'nonce', 'recipient', 'site', 'tier'] as const
+const FIELDS = [
+  'amountKrw',
+  'binding',
+  'createdAt',
+  'expiresAt',
+  'issuedAt',
+  'label',
+  'merchant',
+  'nonce',
+  'origin',
+  'provenance',
+  'recipient',
+  'site',
+  'target',
+  'tier',
+] as const
 
 /**
  * A deterministic string for an envelope: the defined fields as sorted `[key, value]` pairs, JSON-encoded. Stable
