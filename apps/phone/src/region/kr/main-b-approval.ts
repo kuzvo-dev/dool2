@@ -9,5 +9,3 @@ export const TICKET_LABEL_RE = /좌석|티켓/
 /** Prefix the daemon puts on the delivery option that comes from "my info" */
 export const MY_ADDRESS_PREFIX = '내 정보 주소 · '
 export const MY_ADDRESS_PREFIX_RE = /^내 정보 주소 · /
-/** Honorific after a contact name ("김 팀장님"), dropped before searching contacts */
-export const HONORIFIC_RE = /님$/

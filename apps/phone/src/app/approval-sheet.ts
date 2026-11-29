@@ -3,10 +3,9 @@ import { doori, h, icon } from '../dom.js'
 import { mdSheets } from '../locales/main-d-sheets.js'
 import { holdButton } from '../motion.js'
 import { approveQuestion, checkoutCard, hostOf, itemsList } from './approval-cards.js'
-import { send, st } from './core.js'
+import { st } from './core.js'
 import { choiceRow, choseRow, decide, finalLabel, markDecided, shipRow } from './decide.js'
 import { openOverlay } from './shell.js'
-import { isSms, smsCard } from './sms.js'
 
 export function approvalSheet(id: string) {
   const a = st.approvals.get(id)
@@ -20,13 +19,8 @@ export function approvalSheet(id: string) {
     sheet.append(close, h('p', { class: 'meta', text: mdSheets.loading }))
     return sheet
   }
-  if (!a.shot && a.status === 'pending') void send({ kind: 'approval', id })
   if (a.kind === 'money' && a.status === 'pending' && !st.decided.get(id)) {
     sheet.append(close, checkoutCard(a, true))
-    return sheet
-  }
-  if (isSms(a) && a.status === 'pending' && !st.decided.get(id)) {
-    sheet.append(close, smsCard(a, true))
     return sheet
   }
   const rows = h('dl', { class: 'kv' })

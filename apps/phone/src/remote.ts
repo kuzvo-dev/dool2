@@ -4,13 +4,12 @@
 // - Tapping an input opens a text bar below and the phone keyboard opens at once. What you type goes into the PC field
 // - Buttons on the page are also gathered as big buttons below
 // This screen is built once and only the image and info change (redrawing would close the keyboard and cut off gestures)
-import type { RemoteButton, RemoteField, RemoteFocus, RemoteForm, RemoteFormValue } from '@dool2/protocol'
+import type { RemoteButton, RemoteField, RemoteFocus } from '@dool2/protocol'
 import { h, icon } from './dom.js'
 import { lang } from './lang.js'
 import { remoteText } from './locales/remote.js'
 import { otpBoxes, reduced, Spring, springTo, tick } from './motion.js'
 import { haptic } from './native.js'
-import { createFormPane } from './remote-form.js'
 
 export interface Shot {
   tabId: number
@@ -40,17 +39,12 @@ export interface RemoteOpts {
   done(): void
   handBack(): void
   hostOf(url: string): string
-  /** Ask for "fields only" */
-  form(): void
-  /** Put in the values filled on the fields-only screen and press a button */
-  fill(values: RemoteFormValue[], press?: string): void
 }
 
 export interface RemoteScreen {
   tabId: number
   el: HTMLElement
   update(s: Shot | undefined, rate?: number): void
-  setForm(form: RemoteForm | undefined, error?: string): void
 }
 
 const HOLD_MS = 280
@@ -137,55 +131,7 @@ export function createRemote(o: RemoteOpts): RemoteScreen {
       onclick: () => leave(o.done),
     }),
   )
-  // ── Fields only / view screen ──
-  let mode: 'form' | 'screen' = 'screen'
-  let chosen = false
-  const formPane = createFormPane({
-    fill: (values, press) => o.fill(values, press),
-    finish: () => leave(o.done),
-    showScreen: () => setMode('screen', true),
-  })
-  formPane.el.hidden = true
-  const segForm = h('button', { text: t.onlyFields, onclick: () => setMode('form', true) })
-  const segScreen = h('button', { text: t.viewScreen, onclick: () => setMode('screen', true) })
-  const seg = h('div', { class: 'remote-seg' }, segForm, segScreen)
-  seg.hidden = true
-  const setMode = (m: 'form' | 'screen', byUser = false) => {
-    if (byUser) chosen = true
-    mode = m
-    const f = m === 'form'
-    formPane.el.hidden = !f
-    frame.hidden = f
-    acts.hidden = f || !(shot?.actions?.length ?? 0)
-    tools.hidden = f
-    if (f) {
-      typeInput.blur()
-      typeBar.hidden = true
-      otpBox.hidden = true
-    } else {
-      // Coming back to the screen view: ask again for phone-width drawing (it may have been reset meanwhile)
-      viewSent = false
-      requestAnimationFrame(sendView)
-    }
-    segForm.setAttribute('aria-pressed', String(f))
-    segScreen.setAttribute('aria-pressed', String(!f))
-    if (f && byUser) o.form()
-  }
-
-  const el = h(
-    'section',
-    { class: 'remote-page' },
-    head,
-    where,
-    seg,
-    frame,
-    formPane.el,
-    acts,
-    otpBox,
-    typeBar,
-    tools,
-    foot,
-  )
+  const el = h('section', { class: 'remote-page' }, head, where, frame, acts, otpBox, typeBar, tools, foot)
 
   const leave = (then: () => void) => {
     o.input({ action: 'leave' })
@@ -210,7 +156,7 @@ export function createRemote(o: RemoteOpts): RemoteScreen {
   const checkView = () => {
     img.decode?.().then(
       () => {
-        if (!viewW || !viewH || !img.naturalWidth || mode !== 'screen') return
+        if (!viewW || !viewH || !img.naturalWidth) return
         const want = viewW / viewH
         const got = img.naturalWidth / img.naturalHeight
         if (Math.abs(got - want) / want < 0.06) return
@@ -580,23 +526,8 @@ export function createRemote(o: RemoteOpts): RemoteScreen {
   }
 
   // ── New image and info ──
-  let formUrl = ''
-  let formAskedAt = 0
-  const askForm = () => {
-    const now = performance.now()
-    if (now - formAskedAt < 1200) return
-    formAskedAt = now
-    o.form()
-  }
   const update = (s: Shot | undefined, fps?: number) => {
     shot = s
-    // On the first screen or when the address changes, fetch the fields again
-    if (s?.url && s.url !== formUrl) {
-      // On the first screen ask right away (the screen stays covered while waiting); on a moved-on page wait briefly for it to render
-      const first = !formUrl
-      formUrl = s.url
-      setTimeout(askForm, first ? 0 : 600)
-    }
     if (!viewSent) requestAnimationFrame(sendView)
     if (s?.url || s?.title) host.textContent = o.hostOf(s.url ?? '') || s.title || ''
     rate.textContent = fps ? t.liveFps(fps) : t.live
@@ -636,7 +567,7 @@ export function createRemote(o: RemoteOpts): RemoteScreen {
           }),
         ),
       )
-      acts.hidden = !list.length || mode === 'form'
+      acts.hidden = !list.length
     }
     // First image after tapping a field: fill the bar with the text already in the field (password fields stay empty)
     // An image taken before the tap can arrive late, so accept it only for the tapped field
@@ -657,27 +588,6 @@ export function createRemote(o: RemoteOpts): RemoteScreen {
     }
   }
 
-  const setForm = (form: RemoteForm | undefined, error?: string) => {
-    decided()
-    formPane.set(form, error)
-    const usable = formPane.usable()
-    seg.hidden = !usable && mode !== 'form'
-    // If there are fields to fill, show only the fields at first (unless the person already picked a view)
-    if (!chosen && usable && mode !== 'form') setMode('form')
-    if (!chosen && !usable && mode === 'form' && !formPane.finishing()) setMode('screen')
-  }
-
   applyStage()
-  setMode('screen')
-  // On first open: the web screen used to flash before switching to the fields view, so
-  // keep the screen covered until the fields arrive (2.5 s max) and open the screen view only if there are none
-  el.classList.add('deciding')
-  let decidedYet = false
-  function decided() {
-    if (decidedYet) return
-    decidedYet = true
-    el.classList.remove('deciding')
-  }
-  setTimeout(decided, 2500)
-  return { tabId: o.tabId, el, update, setForm }
+  return { tabId: o.tabId, el, update }
 }

@@ -27,7 +27,7 @@ public class DeviceAuthPlugin extends Plugin {
     @PluginMethod
     public void confirm(PluginCall call) {
         FragmentActivity activity = getActivity();
-        String title = call.getString("title", "본인 확인");
+        String title = call.getString("title", getContext().getString(R.string.auth_title));
         String subtitle = call.getString("subtitle", "");
         BiometricManager bm = BiometricManager.from(activity);
         // Android 10 and below do not check beforehand and show the PIN fallback (setDeviceCredentialAllowed).

@@ -7,9 +7,9 @@ android {
         applicationId "com.dool2.app"
         minSdkVersion rootProject.ext.minSdkVersion
         targetSdkVersion rootProject.ext.targetSdkVersion
-        // A release build can set these from outside: -PversionCode=70 -PversionName=0.3.0 (CI does)
-        versionCode((project.findProperty("versionCode") ?: "76") as Integer)
-        versionName((project.findProperty("versionName") ?: "0.2.0") as String)
+        // A release build can set these from outside: -PversionCode=77 -PversionName=0.3.0 (CI does)
+        versionCode((project.findProperty("versionCode") ?: "77") as Integer)
+        versionName((project.findProperty("versionName") ?: "0.3.0") as String)
         testInstrumentationRunner "androidx.test.runner.AndroidJUnitRunner"
         aaptOptions {
              // Files and dirs to omit from the packaged assets dir, modified to accommodate modern web apps.
@@ -51,11 +51,8 @@ dependencies {
     implementation "androidx.appcompat:appcompat:$androidxAppCompatVersion"
     implementation "androidx.coordinatorlayout:coordinatorlayout:$androidxCoordinatorLayoutVersion"
     implementation "androidx.core:core-splashscreen:$coreSplashScreenVersion"
-    // 폰 잠금 확인 (금고 비밀번호 보기, ADR 0026)
+    // Phone lock check (vault passwords, payment approvals; ADR 0026, 0043)
     implementation "androidx.biometric:biometric:1.1.0"
-    // 스토어 앱 알림 (ADR 0042). google-services.json 이 없으면 알림만 꺼진 채로 빌드된다
-    implementation platform("com.google.firebase:firebase-bom:34.6.0")
-    implementation "com.google.firebase:firebase-messaging"
     implementation project(':capacitor-android')
     testImplementation "junit:junit:$junitVersion"
     androidTestImplementation "androidx.test.ext:junit:$androidxJunitVersion"
@@ -64,12 +61,3 @@ dependencies {
 }
 
 apply from: 'capacitor.build.gradle'
-
-try {
-    def servicesJSON = file('google-services.json')
-    if (servicesJSON.text) {
-        apply plugin: 'com.google.gms.google-services'
-    }
-} catch(Exception e) {
-    logger.info("google-services.json not found, google-services plugin not applied. Push Notifications won't work")
-}

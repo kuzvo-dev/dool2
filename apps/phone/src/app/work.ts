@@ -292,7 +292,7 @@ export function agentOn(fail: { agent?: boolean; at?: number }): boolean {
 
 /** Connect card description, matching how the service really works (never say "ID and password" for a social-login-only service) */
 export function connectHow(c: ConnectionItem['card']): string {
-  // Google and the like: the person picks an account already in Chrome, no password (ADR 0041)
+  // Google and the like: the person picks an account already signed in, no password (ADR 0041)
   if (c.account?.pick) return mainWork(lang).howPick
   const social = (c.social ?? []).slice(0, 2).map((p) => SOCIAL_LABEL[p])
   const idLogin = ID_LOGIN.test(c.login ?? '')

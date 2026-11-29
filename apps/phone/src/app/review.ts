@@ -3,6 +3,8 @@
 //   every screen (chat, approval card, settings) is the real one. Nothing is saved; reopening the app ends it
 // - The AI consent screen, once, before the first use: what goes where (Apple 5.1.2, Google user data)
 // - Reporting an AI answer to the Dool2 team (Google AI-generated content policy)
+
+import { CapacitorHttp } from '@capacitor/core'
 import type {
   AnswerReportReason,
   ApprovalView,
@@ -14,9 +16,12 @@ import type {
   WorkRecordMessage,
 } from '@dool2/protocol'
 import { generateDevice } from '@dool2/protocol/e2e'
+import { codeHandLabel } from '@dool2/protocol/rich'
 import { h } from '../dom.js'
+import { lang } from '../lang.js'
 import { DEMO_ORDER, DEMO_PARCEL, demoSteps, tReview } from '../locales/review.js'
-import { demoHook, send, st } from './core.js'
+import { isNative } from '../native.js'
+import { APP_VERSION, demoHook, st } from './core.js'
 import { handle } from './link.js'
 import { openOverlay, render, toast } from './shell.js'
 
@@ -62,14 +67,12 @@ export function reportAnswerSheet(id: string) {
     h('button', {
       class: 'set-row',
       onclick: () => {
-        void send({
-          kind: 'report-answer',
-          messageId: m.id,
-          threadId: m.threadId,
-          reason,
-          ...(note.value.trim() ? { note: note.value.trim() } : {}),
-        })
+        const extra = note.value.trim().slice(0, 300)
         openOverlay(undefined)
+        if (st.demo) return toast(tReview.reportSent('DEMO'))
+        void sendAnswerReport(reason, m.text, extra).then((r) =>
+          toast(r.ok ? tReview.reportSent(r.id) : tReview.reportFailed()),
+        )
       },
       text: label,
     })
@@ -83,6 +86,60 @@ export function reportAnswerSheet(id: string) {
     h('p', { class: 'meta', text: tReview.reportWhatGoes }),
   )
   return sheet
+}
+
+/** Where an AI answer report goes: the Dool2 team's report inbox (the same one the PC app reports to) */
+export const REPORT_URL = 'https://dool2.com/api/report'
+
+/**
+ * The report body: a marker the Dool2 team filters on, the reason and the person's note, then the answer (cut so the
+ * whole fits the 2,000 characters the receiver keeps). Nothing else from the chat goes with it.
+ */
+export function answerReportText(reason: AnswerReportReason, answer: string, note?: string): string {
+  const head = `[AI answer report] reason: ${reason}${note ? ` · note: ${note}` : ''}`
+  return `${head}\n---\n${answer.slice(0, 1_990 - head.length)}`
+}
+
+/**
+ * Report an AI answer straight from the phone (Google AI-generated content policy). The v2 PC has no report channel,
+ * so the app posts it itself, only when the person picks a reason. The store app uses the native HTTP client (the
+ * receiver does not answer cross-origin requests from the app's web view); the web build uses fetch.
+ */
+async function sendAnswerReport(
+  reason: AnswerReportReason,
+  answer: string,
+  note: string,
+): Promise<{ ok: boolean; id?: string }> {
+  const body = {
+    text: answerReportText(reason, answer, note || undefined),
+    app: { version: APP_VERSION, platform: isNative() ? 'android' : 'web', arch: '', os: '' },
+    agents: [],
+    extension: { connected: false },
+    logs: [],
+  }
+  try {
+    if (isNative()) {
+      const r = await CapacitorHttp.post({
+        url: REPORT_URL,
+        headers: { 'content-type': 'application/json' },
+        data: body,
+        connectTimeout: 20_000,
+        readTimeout: 20_000,
+      })
+      const j = (typeof r.data === 'string' ? JSON.parse(r.data) : r.data) as { ok?: boolean; id?: string }
+      return r.status < 300 && j?.ok ? { ok: true, ...(j.id ? { id: j.id } : {}) } : { ok: false }
+    }
+    const r = await fetch(REPORT_URL, {
+      method: 'POST',
+      headers: { 'content-type': 'application/json' },
+      body: JSON.stringify(body),
+      signal: AbortSignal.timeout(20_000),
+    })
+    const j = (await r.json().catch(() => ({}))) as { ok?: boolean; id?: string }
+    return r.ok && j.ok ? { ok: true, ...(j.id ? { id: j.id } : {}) } : { ok: false }
+  } catch {
+    return { ok: false }
+  }
 }
 
 // ── Looking around without a PC ──
@@ -104,8 +161,8 @@ function pcState(): PcToPhone {
   return {
     kind: 'state',
     pcName: tReview.demoPc,
-    agents: ['claude'],
-    extension: true,
+    agents: [],
+    extension: false,
     threads: [],
     approvals: [...approvals],
   }
@@ -133,8 +190,8 @@ function orderApproval(): ApprovalView {
 
 interface DemoStep {
   say: string
-  name: string
-  input: Record<string, unknown>
+  /** What the `code` hand would run: the step's label and host come from it, as on a real v2 PC (codeHandLabel) */
+  code: string
   detail: StepDetail[]
 }
 
@@ -143,25 +200,18 @@ function parcelSteps(): DemoStep[] {
   return [
     {
       say: t.parcel1,
-      name: 'mcp__dool2__browser_open',
-      input: { url: 'https://www.cjlogistics.com/ko/tool/parcel/tracking' },
-      detail: [{ k: 'url', v: 'www.cjlogistics.com/ko/tool/parcel/tracking' }],
+      code: "await page.goto('https://parcel.example/track')",
+      detail: [{ k: 'url', v: 'parcel.example' }],
     },
     {
       say: t.parcel2,
-      name: 'mcp__dool2__browser_click',
-      input: { tabId: 1, ref: 'e3' },
+      code: "await page.click('e3')",
       detail: [
         { k: 'field', v: t.parcelField },
         { k: 'press', v: t.parcelPress },
       ],
     },
-    {
-      say: '',
-      name: 'mcp__dool2__browser_read',
-      input: { tabId: 1 },
-      detail: [{ k: 'page', v: t.parcelPage }],
-    },
+    { say: '', code: 'await page.snapshot()', detail: [{ k: 'page', v: t.parcelPage }] },
   ]
 }
 
@@ -170,22 +220,11 @@ function orderSteps(): DemoStep[] {
   return [
     {
       say: t.order1,
-      name: 'mcp__dool2__browser_open',
-      input: { url: 'https://shop.example/search?q=apple' },
-      detail: [{ k: 'url', v: 'shop.example/search' }],
+      code: "await page.goto('https://shop.example/search?q=apple')",
+      detail: [{ k: 'url', v: 'shop.example' }],
     },
-    {
-      say: t.order2,
-      name: 'mcp__dool2__browser_click',
-      input: { tabId: 2, ref: 'e8' },
-      detail: [{ k: 'press', v: t.orderPress }],
-    },
-    {
-      say: t.order3,
-      name: 'mcp__dool2__browser_click',
-      input: { tabId: 2, ref: 'e12' },
-      detail: [{ k: 'press', v: t.orderCart }],
-    },
+    { say: t.order2, code: "await page.click('e8')", detail: [{ k: 'press', v: t.orderPress }] },
+    { say: t.order3, code: "await page.click('e12')", detail: [{ k: 'press', v: t.orderCart }] },
   ]
 }
 
@@ -202,10 +241,14 @@ async function playWork(steps: DemoStep[]): Promise<WorkRecordMessage | undefine
         threadId: 'demo',
         event: { type: 'agent', event: { type: 'text', delta: s.say } },
       } as PcToPhone)
+    const { label } = codeHandLabel(s.code, lang)
     await handle({
       kind: 'stream',
       threadId: 'demo',
-      event: { type: 'agent', event: { type: 'tool', name: s.name, input: s.input, detail: s.detail } },
+      event: {
+        type: 'agent',
+        event: { type: 'tool', name: 'code', input: {}, title: label, detail: s.detail },
+      },
     } as PcToPhone)
     render()
   }
@@ -223,10 +266,10 @@ async function playWork(steps: DemoStep[]): Promise<WorkRecordMessage | undefine
   return {
     kind: 'work',
     steps: steps.map((s, i) => {
-      place = host(s.input.url) ?? place
-      const act = s.name.endsWith('open')
+      place = host(/'(https:[^']+)'/.exec(s.code)?.[1]) ?? place
+      const act = s.code.includes('page.goto')
         ? demoSteps.actOpen
-        : s.name.endsWith('read')
+        : s.code.includes('page.snapshot')
           ? demoSteps.actRead
           : demoSteps.actPress
       return {
@@ -290,9 +333,6 @@ function reply(body: PhoneToPc) {
       }, 500)
       return
     }
-    case 'report-answer':
-      later(() => handle({ kind: 'answer-reported', messageId: body.messageId, ok: true, id: 'DEMO' }), 400)
-      return
     default:
       return
   }
@@ -322,8 +362,4 @@ export function demoBar(): HTMLElement | undefined {
     h('span', { text: tReview.demoBar }),
     h('button', { class: 'btn-link', text: tReview.demoExit, onclick: () => location.reload() }),
   )
-}
-
-export function demoToast() {
-  toast(tReview.demoBar)
 }

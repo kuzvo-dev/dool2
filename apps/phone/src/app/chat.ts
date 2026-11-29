@@ -1,15 +1,12 @@
 // Phone app: the chat list (only changed messages), the return summary and inline chat cards
 import type {
   ApprovalRecordMessage,
-  CardsRecordMessage,
   ConnectRecordMessage,
   HandoffRecord,
   LeftRecordMessage,
   LoginRecordMessage,
-  MadeImageRecordMessage,
   TaskRecordMessage,
   TaskView,
-  TellRecordMessage,
   WorkRecordMessage,
 } from '@dool2/protocol'
 import { type BlockEnv, blockView } from '@dool2/protocol/blocks-view'
@@ -26,24 +23,13 @@ import { AWAY_MIN_MS, awaySummary } from '@dool2/protocol/work-steps'
 import { doori, h, type IconName, icon, rich } from '../dom.js'
 import { lang } from '../lang.js'
 import { gooFilter } from '../motion.js'
-import { rollNumbers } from '../motion-cards.js'
 import { haptic } from '../native.js'
 import { approvalInline, cardIdFor, connectFor } from './approval-cards.js'
 import { ask } from './ask.js'
-import {
-  cardsInline,
-  connectInline,
-  loginInline,
-  loginLink,
-  madeInline,
-  tellInline,
-  thumbOf,
-} from './cards.js'
+import { connectInline, loginInline, loginLink, thumbOf } from './cards.js'
 import { mark, openEarlier, send, st, tChat, tShell } from './core.js'
 import { connect, forgetPc } from './link.js'
-import { feedPager } from './lists.js'
 import { openOverlay, render, setTab, shell } from './shell.js'
-import { isSms, smsStates } from './sms.js'
 import { agentOn, connectWaiting, openRemote } from './work.js'
 import { doneLine, liveLine, taskLine, updateLiveLine } from './work-line.js'
 
@@ -275,8 +261,6 @@ function chatItems(): Item[] {
           b.append(rich(m.text))
           if (time) b.dataset.time = time
           onLongPress(b, () => openOverlay({ kind: 'msg', id: m.id }))
-          // For a reply that just arrived, money and percentages roll into place (loaded older chat stays as is)
-          if (Date.now() - Date.parse(m.createdAt) < 60_000) rollNumbers(b)
           return b
         },
       })
@@ -386,7 +370,7 @@ function awayItem(): Item | undefined {
   const s = awaySummary({
     since: chatVars.awayFrom,
     now: Date.now(),
-    feed: st.life?.feed ?? [],
+    feed: [],
     approvals: [...st.approvals.values()],
     logins: [...st.logins.values()],
   })
@@ -633,9 +617,8 @@ function helloCard() {
       h('strong', { text: tChat.startTitle }),
       ...(
         [
-          ['apps', '1', tChat.start1, () => setTab('connect')],
-          ['feed', '2', tChat.start2, () => setTab('feed')],
-          ['goal', '3', tChat.start3, () => setTab('goals')],
+          ['clock', '1', tChat.start2, () => ask(tChat.start2Ask)],
+          ['lock', '2', tChat.start3, () => setTab('settings')],
         ] as [IconName, string, string, () => void][]
       ).map(([ic, n, t, go]) =>
         h(
@@ -682,10 +665,7 @@ function toolSig(raw: string) {
             .map(([k, v]) => `${k}=${v}`)
             .join(',')
         : ''
-      // Text card: also the recipient search result, the chosen person and the error (leave out the number being typed, or the field is redrawn and typing breaks)
-      const sms = a && isSms(a) ? smsStates.get(a.id) : undefined
-      const smsSig = sms ? `${sms.state}:${sms.people.length}:${sms.pick}:${sms.error ?? ''}` : ''
-      return `${a?.id}:${a?.status}:${a ? (st.decided.get(a.id)?.message ?? '') : ''}:${picked}:${smsSig}`
+      return `${a?.id}:${a?.status}:${a ? (st.decided.get(a.id)?.message ?? '') : ''}:${picked}`
     }
     if (rec.kind === 'login') {
       const l = loginFor(rec as LoginRecordMessage)
@@ -694,8 +674,6 @@ function toolSig(raw: string) {
       const agent = link?.fail && agentOn(link.fail) ? 'agent' : ''
       return `${l?.id}:${l?.status}:${link?.busy ?? ''}:${link?.fail?.reason ?? ''}:${agent}:${steps}`
     }
-    if (rec.kind === 'tell')
-      return `tell:${feedPager.items.find((f) => f.id === (rec as TellRecordMessage).id)?.answered ?? ''}`
     if (rec.kind === 'task') return taskSig(st.tasks.get((rec as TaskRecordMessage).id))
     if (rec.kind === 'connect') {
       const it = connectFor(rec as ConnectRecordMessage)
@@ -709,8 +687,7 @@ function toolSig(raw: string) {
         ? ([...st.logins.values()].find((l) => l.status === 'pending' && cardIdFor(l.origin) === it.card.id)
             ?.id ?? '')
         : ''
-      const chrome = st.pc?.extension === false ? 'off' : ''
-      return `${it?.card.id}:${it?.connectedAt ?? ''}:${it && st.connecting.has(it.card.id)}:${steps}:${wait}:${fail}:${peek}:${login}:${chrome}`
+      return `${it?.card.id}:${it?.connectedAt ?? ''}:${it && st.connecting.has(it.card.id)}:${steps}:${wait}:${fail}:${peek}:${login}`
     }
   } catch {}
   return ''
@@ -771,8 +748,6 @@ export function toolCard(raw: string, live = true, used?: string): HTMLElement {
     | LoginRecordMessage
     | ConnectRecordMessage
     | WorkRecordMessage
-    | TellRecordMessage
-    | CardsRecordMessage
   try {
     rec = JSON.parse(raw)
   } catch {
@@ -786,9 +761,6 @@ export function toolCard(raw: string, live = true, used?: string): HTMLElement {
   if (rec.kind === 'work') return doneLine(rec)
   if ((rec as { kind?: string }).kind === 'task') return taskLine(rec as unknown as TaskRecordMessage)
   if ((rec as { kind?: string }).kind === 'left') return leftInline(rec as unknown as LeftRecordMessage, live)
-  if (rec.kind === 'tell') return tellInline(rec)
-  if (rec.kind === 'cards') return cardsInline(rec)
-  if ((rec as { kind?: string }).kind === 'made') return madeInline(rec as unknown as MadeImageRecordMessage)
   // Your turn. Only a real hand-off with its reason: a record this app does not know yet draws nothing (an older
   // phone drew the task card record as an empty "Your turn" card that never went away, 11-25)
   const hand = handoffRecord(rec)
@@ -830,7 +802,7 @@ function leftInline(rec: LeftRecordMessage, live: boolean): HTMLElement {
 function afterTask(i: number): boolean {
   for (let j = i - 1; j >= 0; j--) {
     const p = st.conv[j]
-    if (!p || p.role !== 'tool') return false
+    if (p?.role !== 'tool') return false
     if (p.text.includes('"kind":"task"')) return true
   }
   return false

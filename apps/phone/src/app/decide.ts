@@ -1,14 +1,14 @@
 // Phone app: approval choices (payment method, delivery place) and sending approve or decline
 import type { ApprovalView } from '@dool2/protocol'
 import { signText } from '@dool2/protocol/e2e'
-import { approvalSignText, approveKeysSignText, payConfirmSignText } from '@dool2/protocol/link'
+import { approvalSignText, approveKeysSignText } from '@dool2/protocol/link'
 import { h } from '../dom.js'
 import { lang } from '../lang.js'
 import { mainApproval } from '../locales/main-a-approval.js'
 import { approveKeys, approveSign, isNative } from '../native.js'
 import { PREFERRED_INSTALLMENT } from '../region/kr/main-a-chat.js'
 import { cardIdFor } from './approval-cards.js'
-import { mark, mSet, send, st, tAppr } from './core.js'
+import { send, st, tAppr } from './core.js'
 import { resumeTasks } from './resume.js'
 import { render, toast } from './shell.js'
 
@@ -173,16 +173,6 @@ export async function syncApproveKeys() {
 }
 
 /** Phone lock for payment approvals on or off (ADR 0043). Off is signed with the pay key, so it takes the lock too */
-export async function setPayConfirm(on: boolean) {
-  if (!on && !confirm(mSet.payLockOffAsk)) return
-  const at = Date.now()
-  const key = on ? 'plain' : 'pay'
-  const sig = await approveSign(key, payConfirmSignText(on, at), mSet.payLockOffTitle)
-  if (!sig || sig === 'cancel') return
-  mark(`pay confirm ${on ? 'on' : 'off'}`)
-  await send({ kind: 'pay-confirm', on, at, sig, key })
-}
-
 /** Final button label that follows the chosen payment method ("Pay by card" becomes "Pay with Naver Pay" when that is picked) */
 export function finalLabel(a: ApprovalView): string {
   const now = a.choices?.find((c) => c.id === chosenOf(a))

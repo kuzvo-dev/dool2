@@ -4,21 +4,12 @@ import { lang } from '../lang.js'
 
 const catalog = messages({
   ko: {
-    sideTitle: '따로 하는 대화',
-    sideEmpty: '여행·이사처럼 길게 이어질 일은 따로 이야기해요',
     fold: '접기',
-    showMore: (n: number) => `${n}개 더 보기`,
-    stepSuffix: (title: string) => `${title} 중`,
     waitingInput: (label: string) => `넣을 것이 있어요 · ${label}`,
     open: '열기',
-    sideIntro: '주제 하나를 따로 이야기해요',
-    sideIntroText:
-      '여행 계획, 이사 준비처럼 길게 이어질 일을 여기서 하면 메인 대화가 어지럽지 않아요. 두리는 메인 대화에서 알게 된 것도 기억해요.',
-    askPh: '두리에게 부탁하기',
     send: '보내기',
     back: '뒤로',
     delete: '지우기',
-    confirmDelete: '이 대화를 지울까요?',
     // intro
     name: '두리',
     introSub: '내 컴퓨터의 두리에게 폰으로 부탁해요.',
@@ -48,21 +39,12 @@ const catalog = messages({
     checkingContinue: '확인하고 이어서 할게요',
   },
   en: {
-    sideTitle: 'Separate chat',
-    sideEmpty: 'Long topics like trips or moving get their own chat',
     fold: 'Show less',
-    showMore: (n: number) => `Show ${n} more`,
-    stepSuffix: (title: string) => `${title}…`,
     waitingInput: (label: string) => `Needs your input · ${label}`,
     open: 'Open',
-    sideIntro: 'Talk about one topic on its own',
-    sideIntroText:
-      'Do long things like trip plans or moving here so the main chat stays tidy. Dool2 remembers what it learns in the main chat too.',
-    askPh: 'Ask Dool2',
     send: 'Send',
     back: 'Back',
     delete: 'Delete',
-    confirmDelete: 'Delete this chat?',
     name: 'Dool2',
     introSub: 'Ask Dool2 on your computer, from your phone.',
     step1: 'Open the Dool2 app on your PC',

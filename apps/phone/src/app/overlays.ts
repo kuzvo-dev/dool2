@@ -1,26 +1,19 @@
-// Phone app: drawing and closing overlays, the menu drawer, the quick menu, the message menu and reporting a problem
+// Phone app: drawing and closing overlays, the menu drawer and the message menu
+import { stripLinks } from '@dool2/protocol/rich'
 import { doori, h, type IconName, icon } from '../dom.js'
-import { goalSheet, itemSheet, plain } from '../life-views.js'
-import { mdCred } from '../locales/main-d-cred.js'
 import { mdSheets } from '../locales/main-d-sheets.js'
 import { tReview } from '../locales/review.js'
 import { drawCheck, riseIn, springTo } from '../motion.js'
-import { agentPanel } from './agent-panel.js'
 import { payPicker, shipPicker } from './approval-cards.js'
 import { approvalSheet } from './approval-sheet.js'
-import { pickPhoto } from './ask.js'
-import { mark, mSet, send, st, type Tab, trail } from './core.js'
-import { dooriMakerSheet } from './doori-maker.js'
-import { lifeAct, lifeCtx } from './lists.js'
+import { mSet, st, type Tab } from './core.js'
 import { connectSheet, infoSheet, loginSheet } from './login-sheets.js'
-import { payAddSheet, paySheet } from './pay.js'
 import { reportAnswerSheet } from './review.js'
 import { profileSheet, vaultSheet } from './settings.js'
 import { openOverlay, reducedMotion, setTab, shell, toast, typingIn } from './shell.js'
-import { newSide, sideMenu } from './threads.js'
 import { workSheet } from './work-line.js'
 
-// ── Overlays: menu drawer, Dool2 panel, approval sheet, login sheet ──
+// ── Overlays: menu drawer, approval sheet, login sheet ──
 
 /** Shape of the overlay drawn last (if it is the same, do not insert it again) */
 let overlayDrawn = ''
@@ -44,43 +37,27 @@ export function renderOverlay() {
   const body =
     ov.kind === 'drawer'
       ? drawerView()
-      : ov.kind === 'agent'
-        ? agentPanel()
-        : ov.kind === 'approval'
-          ? approvalSheet(ov.id)
-          : ov.kind === 'pick-ship'
-            ? shipPicker(ov.id, ov.back)
-            : ov.kind === 'pick-pay'
-              ? payPicker(ov.id, ov.back)
-              : ov.kind === 'connect'
-                ? connectSheet(ov.id)
-                : ov.kind === 'goal'
-                  ? goalSheet(lifeCtx(), ov.id)
-                  : ov.kind === 'item'
-                    ? itemSheet(lifeCtx(), ov.id)
-                    : ov.kind === 'msg'
-                      ? msgSheet(ov.id)
-                      : ov.kind === 'report-answer'
-                        ? reportAnswerSheet(ov.id)
-                        : ov.kind === 'work'
-                          ? workSheet(ov.src)
-                          : ov.kind === 'plus'
-                            ? plusSheet()
-                            : ov.kind === 'info'
-                              ? infoSheet(ov.id)
-                              : ov.kind === 'profile'
-                                ? profileSheet()
-                                : ov.kind === 'vault'
-                                  ? vaultSheet()
-                                  : ov.kind === 'pay'
-                                    ? paySheet()
-                                    : ov.kind === 'pay-add'
-                                      ? payAddSheet()
-                                      : ov.kind === 'report'
-                                        ? reportSheet()
-                                        : ov.kind === 'doori'
-                                          ? dooriMakerSheet()
-                                          : loginSheet(ov.id)
+      : ov.kind === 'approval'
+        ? approvalSheet(ov.id)
+        : ov.kind === 'pick-ship'
+          ? shipPicker(ov.id, ov.back)
+          : ov.kind === 'pick-pay'
+            ? payPicker(ov.id, ov.back)
+            : ov.kind === 'connect'
+              ? connectSheet(ov.id)
+              : ov.kind === 'msg'
+                ? msgSheet(ov.id)
+                : ov.kind === 'report-answer'
+                  ? reportAnswerSheet(ov.id)
+                  : ov.kind === 'work'
+                    ? workSheet(ov.src)
+                    : ov.kind === 'info'
+                      ? infoSheet(ov.id)
+                      : ov.kind === 'profile'
+                        ? profileSheet()
+                        : ov.kind === 'vault'
+                          ? vaultSheet()
+                          : loginSheet(ov.id)
   // While open, this runs every time news arrives from the PC. If the shape is the same, leave it alone:
   // inserting anew replays the rise animation, so sheets and menus bounce two or three times and lose typed text and scroll
   const drawn = body.outerHTML
@@ -158,13 +135,6 @@ function closeOverlay(o: HTMLElement) {
 }
 
 function drawerView() {
-  const tabs: [Tab, IconName, string][] = [
-    ['chat', 'chat', mSet.tabChat],
-    ['feed', 'feed', mSet.tabFeed],
-    ['ideas', 'idea', mSet.tabIdeas],
-    ['goals', 'goal', mSet.tabGoals],
-    ['library', 'library', mSet.tabLibrary],
-  ]
   const navi = (tab: Tab, ic: IconName, label: string, extra?: Node) =>
     h(
       'button',
@@ -173,26 +143,12 @@ function drawerView() {
       label,
       extra,
     )
-  const connected = (st.services ?? []).filter((x) => x.connectedAt).length
   return h(
     'aside',
     { class: 'drawer app-drawer' },
     h('div', { class: 'drawer-title' }, doori('', 28), mSet.appName),
-    ...tabs.map(([t, ic, label]) => navi(t, ic, label)),
-    h(
-      'div',
-      { class: 'drawer-sec side-head' },
-      h('span', { class: 'over', text: mSet.sideChats }),
-      h('button', { class: 'fbtn small', label: mSet.newChat, onclick: newSide }, icon('pencil')),
-    ),
-    ...sideMenu(),
+    navi('chat', 'chat', mSet.tabChat),
     h('p', { class: 'over drawer-sec', text: mSet.settings }),
-    navi(
-      'connect',
-      'apps',
-      mSet.connections,
-      connected ? h('span', { class: 'meta navi-count', text: mSet.placesCount(connected) }) : undefined,
-    ),
     navi('settings', 'gear', mSet.settings),
     h(
       'div',
@@ -212,66 +168,25 @@ function drawerView() {
   )
 }
 
-/** Rename my PC: saved in the PC settings, so other phones connected to the same PC see the new name too */
-export function renamePc() {
-  if (!st.online) return toast(mSet.renameNeedsOnline)
-  const name = prompt(mSet.renamePrompt, st.saved?.pcName ?? '')?.trim()
-  if (!name || name === st.saved?.pcName) return
-  void send({ kind: 'rename-pc', name: name.slice(0, 40) })
-  toast(mSet.renamed(name.slice(0, 40)))
+/** A reply as one plain line (for the quote at the top of its menu) */
+function plain(text: string, max = 120) {
+  const t = stripLinks(text)
+    .replace(/\*\*/g, '')
+    .replace(/^\s*(?:[-*•]|\d+\.)\s+/gm, '')
+    .replace(/\[( |x|X)\]\s*/g, '')
+    .replace(/^#+\s*/gm, '')
+    .replace(/\s+/g, ' ')
+    .trim()
+  return t.length > max ? `${t.slice(0, max - 1)}…` : t
 }
 
-/** Settings (menu > settings): notifications, display, my PC, promises */
-// Settings follows the PC settings page (apps/desktop setup.ts): the same sections in the same order and words
-// (general → AI · browser → connection → vault → my info · payment → about), each a boxed list, on/off as switches.
-// What only the PC can change (which AI, the extension) shows as status with where to change it
-/** Composer + menu: ideas, goals, feed, separate chat, connections */
-function plusSheet() {
-  const item = (ic: IconName, tone: string, title: string, sub: string, onclick: () => void) =>
-    h(
-      'button',
-      { class: 'set-row', onclick },
-      h('span', { class: `tile sm ${tone}` }, icon(ic, 'i')),
-      h(
-        'span',
-        { class: 'row-text' },
-        h('span', { class: 'row-t', text: title }),
-        h('span', { class: 'row-d', text: sub }),
-      ),
-    )
-  return h(
-    'section',
-    { class: 'sheet float app-sheet rise plus-sheet' },
-    item('image', 'blue', mdSheets.plusPhoto, mdSheets.plusPhotoSub, () => pickPhoto()),
-    item('idea', 'amber', mdSheets.plusIdeas, mdSheets.plusIdeasSub, () => setTab('ideas')),
-    item('goal', 'rose', mdSheets.plusGoals, mdSheets.plusGoalsSub, () => setTab('goals')),
-    item('feed', 'blue', mdSheets.plusFeed, mdSheets.plusFeedSub, () => setTab('feed')),
-    item('pencil', 'violet', mdSheets.plusSide, mdSheets.plusSideSub, () => newSide()),
-    item('apps', 'mint', mdSheets.plusConnect, mdSheets.plusConnectSub, () => setTab('connect')),
-  )
-}
-
-/** Long-press on a reply: save to the library or copy */
+/** Long-press on a reply: copy or report */
 function msgSheet(id: string) {
   const m = st.conv.find((x) => x.id === id)
   const sheet = h('section', { class: 'sheet float app-sheet rise msg-sheet' })
   if (!m) return sheet
-  const title = plain(m.text, 30)
   sheet.append(
     h('p', { class: 'msg-quote', text: plain(m.text, 140) }),
-    h(
-      'button',
-      {
-        class: 'set-row',
-        onclick: () => {
-          lifeAct({ action: 'library-save', title, body: m.text })
-          openOverlay(undefined)
-          toast(mdSheets.savedToLibrary)
-        },
-      },
-      h('span', { class: 'tile sm amber' }, icon('bookmark', 'i')),
-      h('span', { class: 'row-t', text: mdSheets.saveToLibrary }),
-    ),
     h(
       'button',
       {
@@ -322,49 +237,4 @@ function msgSheet(id: string) {
       sheet.lastElementChild,
     )
   return sheet
-}
-
-/** Report a problem: write a line (optional) and send, and what just happened in the app is saved in the PC's activity log */
-function reportSheet() {
-  const note = h('textarea', { class: 'field report-note' })
-  note.id = 'report-note'
-  note.rows = 3
-  note.maxLength = 500
-  note.placeholder = mdCred.reportPh
-  const go = h('button', { class: 'btn lg', text: st.online ? mdCred.reportSend : mdCred.reportNeedPc })
-  go.disabled = !st.online
-  go.onclick = () => {
-    void send({
-      kind: 'report',
-      trail: [...trail],
-      ...(note.value.trim() ? { note: note.value.trim() } : {}),
-      app: navigator.userAgent,
-    })
-    mark('report sent')
-    st.overlay = undefined
-    toast(mdCred.reportSaved)
-  }
-  return h(
-    'section',
-    { class: 'sheet float app-sheet rise report-sheet' },
-    h(
-      'button',
-      { class: 'fbtn small sheet-x', label: mdCred.close, onclick: () => openOverlay(undefined) },
-      icon('close'),
-    ),
-    h(
-      'div',
-      { class: 'approve-head' },
-      h('span', { class: 'tile sm mint' }, icon('hand', 'i')),
-      h(
-        'div',
-        {},
-        h('strong', { class: 'title-2', text: mdCred.reportTitle }),
-        h('span', { class: 'meta', text: mdCred.reportKeepOn(st.saved?.pcName ?? mdCred.myPc) }),
-      ),
-    ),
-    note,
-    go,
-    h('p', { class: 'lock-note' }, icon('lock'), mdCred.reportNote),
-  )
 }

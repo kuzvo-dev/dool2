@@ -1,14 +1,12 @@
 // Phone app: the toast, rendering (shell, header, tabs, composer, page), the continuation suggestion and the remote screen view
 
 import type { TaskView } from '@dool2/protocol'
-import { ideaCatalog } from '@dool2/protocol/ideas'
-import { doori, h, type IconName, icon } from '../dom.js'
+import { doori, h, icon } from '../dom.js'
 import { matchTextBox, recentTalk, ghostRest as suggestRest } from '../ghost.js'
 import { lang } from '../lang.js'
-import { feedView, goalsView, libraryView } from '../life-views.js'
 import { mainWork } from '../locales/main-a-work.js'
 import { mdSide } from '../locales/main-d-side.js'
-import { acceptGhost, playFlip, playSeg, Spring, springTo, tick } from '../motion.js'
+import { acceptGhost, playFlip, playSeg, springTo } from '../motion.js'
 import { haptic } from '../native.js'
 import { createRemote, type RemoteScreen } from '../remote.js'
 import { hostOf } from './approval-cards.js'
@@ -16,15 +14,11 @@ import { ask, keepConv } from './ask.js'
 import { dayAtTop, syncChat } from './chat.js'
 import { app, mark, type Overlay, type Screen, send, st, type Tab, tShell } from './core.js'
 import { pendingApprovals, pendingLogins } from './decide.js'
-import { ideasView } from './ideas.js'
-import { lifeCtx, visiblePager } from './lists.js'
-import { connectView } from './login-sheets.js'
 import { renderOverlay } from './overlays.js'
 import { introView, pairingView, unsupportedView } from './pairing.js'
 import { pullToRefresh } from './resync.js'
 import { consented, consentView, demoBar } from './review.js'
 import { settingsView } from './settings.js'
-import { infoWaitBar, sideOverlay, sideView } from './threads.js'
 import { fps, pollConnect, pollWork, remote, remoteFrom } from './work.js'
 
 // ── Toast ──
@@ -100,9 +94,7 @@ export function render() {
           ? unsupportedView()
           : s.name === 'pairing'
             ? pairingView(s)
-            : s.name === 'side'
-              ? sideView(s.id)
-              : remoteView(s)
+            : remoteView(s)
     if (s.name === 'remote') {
       // Keep the same remote screen as is (re-inserting it closes the keyboard)
       remoteToast ??= h('div', { class: 'toast float-toast' })
@@ -113,7 +105,7 @@ export function render() {
     }
     const t = h('div', { class: 'toast float-toast', text: st.toast ?? '' })
     t.hidden = !st.toast
-    app.replaceChildren(view, t, ...(s.name === 'side' ? sideOverlay() : []))
+    app.replaceChildren(view, t)
     return
   }
   if (!shell) buildShell()
@@ -166,8 +158,6 @@ function buildShell() {
         clearTimeout(dayPillTimer)
         dayPillTimer = setTimeout(() => dayPill.classList.remove('on'), 1400)
       }
-      // Feed and library: near the bottom, load the next page
-      else if (page.scrollHeight - page.scrollTop - page.clientHeight < 600) visiblePager()?.more()
     },
     { passive: true },
   )
@@ -198,14 +188,9 @@ function buildShell() {
       autosize(textarea)
     }
   })
-  const plus = h(
-    'button',
-    { class: 'cbtn plus', label: tShell.more, onclick: () => openOverlay({ kind: 'plus' }) },
-    icon('plus', 'i md'),
-  )
   const sendBtn = h('button', { class: 'send-btn', label: tShell.send })
   sendBtn.addEventListener('click', () => {
-    if (!st.draft.trim() && !st.attach && working()) {
+    if (!st.draft.trim() && working()) {
       haptic('confirm')
       return void send({ kind: 'conversation-cancel' })
     }
@@ -214,12 +199,11 @@ function buildShell() {
     autosize(textarea)
     textarea.focus()
   })
-  const attachBox = h('div', { class: 'attach-preview' })
   const ghost = h('div', { class: 'ghost' })
   ghost.hidden = true
   ghost.setAttribute('aria-hidden', 'true')
   const field = h('div', { class: 'ghost-wrap' }, textarea, ghost)
-  const composerBox = h('div', { class: 'composer float app-composer' }, attachBox, plus, field, sendBtn)
+  const composerBox = h('div', { class: 'composer float app-composer' }, field, sendBtn)
   const tabs = h('nav', { class: 'tabs app-tabs', label: tShell.tabsLabel })
   const overlay = h('div', { class: 'app-overlay' })
   const toast = h('div', { class: 'toast float-toast' })
@@ -230,7 +214,7 @@ function buildShell() {
   pullToRefresh(page)
 }
 
-// ── Continuation suggestion: if what is typed matches the start of an idea, show the rest faded (tap or press Tab to accept) ──
+// ── Continuation suggestion: if what is typed matches the start of something said before, show the rest faded (tap or press Tab to accept) ──
 
 let ghostEl: HTMLElement | undefined
 let ghostRest = ''
@@ -239,8 +223,8 @@ function ghostFor(draft: string): string {
   return suggestRest({
     draft,
     talk: recentTalk(st.conv),
-    mine: (st.life?.ideas ?? []).map((i) => i.text),
-    catalog: ideaCatalog(st.services ?? [], lang).flatMap((g) => g.items.map((i) => i.ask)),
+    mine: [],
+    catalog: [],
   })
 }
 
@@ -322,7 +306,7 @@ export function autosize(t: HTMLTextAreaElement) {
   if (h0 && Math.abs(h1 - h0) > 1) springTo(t, [{ height: `${h0}px` }, { height: `${h1}px` }], 'field')
 }
 
-const TAB_ORDER: Tab[] = ['chat', 'feed', 'ideas', 'goals', 'library']
+const TAB_ORDER: Tab[] = ['chat', 'settings']
 
 export function setTab(tab: Tab) {
   const from = TAB_ORDER.indexOf(st.tab)
@@ -331,7 +315,6 @@ export function setTab(tab: Tab) {
   st.tab = tab
   st.overlay = undefined
   if (tab === 'chat') shellVars.stickToBottom = true
-  if (tab === 'connect') st.connectDetail = undefined
   render()
   const page = shell?.page
   if (!page) return
@@ -370,7 +353,8 @@ export function healthLine(): string {
     slow: tShell.healthSlow,
     busy: tShell.healthBusy,
     'low-disk': tShell.healthLowDisk,
-    'no-extension': tShell.healthNoExtension,
+    // A v1 PC's browser state; the v2 PC runs its own browser and never sends it
+    'no-extension': '',
   }
   return text[top] + at
 }
@@ -415,7 +399,7 @@ function renderTop() {
       ),
       h(
         'button',
-        { class: 'agent', label: tShell.openAgent, onclick: () => openOverlay({ kind: 'agent' }) },
+        { class: 'agent', label: tShell.openAgent, onclick: () => setTab('chat') },
         h('span', { class: 'agent-av' }),
         h('span', { class: 'agent-tag' }),
       ),
@@ -480,109 +464,10 @@ export function openOverlay(o: Overlay) {
 
 export let pillStop: (() => void) | undefined
 
+/** The chat is the one screen; connections and settings open from the menu, so there is no bottom tab bar */
 export function renderTabs() {
   const t = shell?.tabs
-  if (!t) return
-  const waiting = pendingApprovals().length + pendingLogins().length
-  const items: [Tab, IconName, string][] = [
-    ['chat', 'chat', tShell.tabChat],
-    ['feed', 'feed', tShell.tabFeed],
-    ['ideas', 'idea', tShell.tabIdeas],
-    ['goals', 'goal', tShell.tabGoals],
-    ['library', 'library', tShell.tabLibrary],
-  ]
-  // Build the buttons once: rebuilding would cut the animation
-  if (!t.querySelector('.tab')) {
-    t.classList.add('has-pill')
-    t.replaceChildren(
-      h('span', { class: 'tab-pill' }),
-      ...items.map(([id, ic, label]) =>
-        h(
-          'button',
-          { class: 'tab', label, onclick: () => setTab(id) },
-          icon(ic),
-          h('span', { class: 'tab-label', text: label }),
-          h('span', { class: 'badge' }),
-        ),
-      ),
-    )
-    items.forEach(([id], i) => {
-      ;(t.querySelectorAll('.tab')[i] as HTMLElement).dataset.tab = id
-    })
-  }
-  const btns = [...t.querySelectorAll<HTMLElement>('.tab')]
-  const pill = t.querySelector<HTMLElement>('.tab-pill') as HTMLElement
-  const ready = t.dataset.ready === '1'
-  // On tablets the tab bar is a vertical bar on the left: the pill moves up and down
-  const vertical = getComputedStyle(t).flexDirection === 'column'
-  const pos = (e: HTMLElement) => (vertical ? e.offsetTop : e.offsetLeft)
-  const size = (e: HTMLElement) => (vertical ? e.offsetHeight : e.offsetWidth)
-  const [P, S] = vertical ? (['top', 'height'] as const) : (['left', 'width'] as const)
-  const before = new Map(btns.map((b) => [b, pos(b)]))
-  const pillFrom = { x: pos(pill), w: size(pill) }
-  let changed = false
-  for (const b of btns) {
-    const on = b.dataset.tab === st.tab
-    if (b.classList.contains('on') !== on) changed = true
-    b.classList.toggle('on', on)
-    if (on) b.setAttribute('aria-current', 'page')
-    else b.removeAttribute('aria-current')
-    ;(b.querySelector('.badge') as HTMLElement).hidden = !(b.dataset.tab === 'feed' && waiting > 0)
-  }
-  const active = btns.find((b) => b.classList.contains('on'))
-  pill.hidden = !active
-  if (!active) return
-  pill.style.removeProperty(vertical ? 'left' : 'top')
-  pill.style.removeProperty(vertical ? 'width' : 'height')
-  // If the screen is mid-change and a cell has size 0, measure again next time
-  if (!size(active)) return
-  pill.style[P] = `${pos(active)}px`
-  pill.style[S] = `${size(active)}px`
-  t.dataset.ready = '1'
-  if (!ready || !changed || reducedMotion()) return
-  // Pill: the leading edge lands first and the trailing edge follows later, so it stretches and then shrinks while moving
-  const toA = pos(active)
-  const toB = toA + size(active)
-  const fwd = toA > pillFrom.x
-  const A = new Spring(pillFrom.x).use(fwd ? 'trail' : 'lead')
-  const B = new Spring(pillFrom.x + pillFrom.w).use(fwd ? 'lead' : 'trail')
-  A.t = toA
-  B.t = toB
-  pillStop?.()
-  pillStop = tick((dt) => {
-    A.step(dt)
-    B.step(dt)
-    pill.style[P] = `${A.x.toFixed(2)}px`
-    pill.style[S] = `${Math.max(8, B.x - A.x).toFixed(2)}px`
-    return !(A.resting && B.resting)
-  })
-  // The other tabs spring back into place; the chosen tab's icon squashes then pops, and its name floats up (reference values: bar 340 28, squash 520 14)
-  for (const b of btns) {
-    const dx = (before.get(b) ?? 0) - pos(b)
-    if (dx)
-      springTo(
-        b,
-        [{ transform: vertical ? `translateY(${dx}px)` : `translateX(${dx}px)` }, { transform: 'none' }],
-        'bar',
-      )
-  }
-  const svg = active.querySelector('svg')
-  if (svg) springTo(svg, [{ transform: 'scale(0.72)' }, { transform: 'scale(1)' }], 'squash')
-  const label = active.querySelector('.tab-label')
-  if (label)
-    springTo(
-      label,
-      [
-        { opacity: 0, transform: 'translateX(-6px)' },
-        { opacity: 1, transform: 'none' },
-      ],
-      'fade',
-      {
-        delay: 60,
-        fill: 'backwards',
-      },
-    )
-  haptic('tick')
+  if (t) t.hidden = true
 }
 
 function renderComposer() {
@@ -598,36 +483,11 @@ function renderComposer() {
   // A waiting input card wins; otherwise the task that is running, while its card is out of sight
   const wait = infoWaitBar()
   slot.replaceChildren(...(wait.length ? wait : nowBar()))
-  const attachBox = composerBox.querySelector('.attach-preview') as HTMLElement
-  if (st.attach) {
-    const img = h('img')
-    img.src = `data:image/jpeg;base64,${st.attach}`
-    img.alt = tShell.photoToSend
-    attachBox.replaceChildren(
-      img,
-      h(
-        'button',
-        {
-          class: 'fbtn small',
-          label: tShell.removePhoto,
-          onclick: () => {
-            st.attach = undefined
-            render()
-          },
-        },
-        icon('close'),
-      ),
-    )
-    attachBox.hidden = false
-  } else {
-    attachBox.replaceChildren()
-    attachBox.hidden = true
-  }
   if (textarea.value !== st.draft) {
     textarea.value = st.draft
     autosize(textarea)
   }
-  const has = Boolean(st.draft.trim() || st.attach)
+  const has = Boolean(st.draft.trim())
   const stop = !has && working()
   // Send <-> stop: the old icon spins and shrinks, and the new icon pops in
   const mode = stop ? 'stop' : 'send'
@@ -661,19 +521,7 @@ function renderPage() {
       })
     return
   }
-  const ctx = lifeCtx()
-  const view =
-    st.tab === 'feed'
-      ? feedView(ctx)
-      : st.tab === 'ideas'
-        ? ideasView()
-        : st.tab === 'goals'
-          ? goalsView(ctx)
-          : st.tab === 'library'
-            ? libraryView(ctx)
-            : st.tab === 'settings'
-              ? settingsView()
-              : connectView()
+  const view = settingsView()
   // Do not touch it if the shape is unchanged. Re-inserting the whole tab on every news item from the PC
   // makes the picture flicker and drops the cursor and keyboard of text typed in the search box
   const drawn = `${st.tab}\n${view.outerHTML}`
@@ -688,12 +536,6 @@ function renderPage() {
 
 /** Shape of the tab screen drawn last (the chat tab syncs only changed messages separately) */
 let pageDrawn = ''
-
-/** When a tab screen redraws part of itself (search): remember the current shape (so the next news does not re-insert it whole) */
-export function pageSettled() {
-  const view = shell?.page.firstElementChild
-  if (view && st.tab !== 'chat') pageDrawn = `${st.tab}\n${view.outerHTML}`
-}
 
 /**
  * Before re-rendering: if the user is typing inside, remember the text and cursor and give them back to the new field.
@@ -749,7 +591,6 @@ function remoteView(v: Extract<Screen, { name: 'remote' }>) {
       remoteUi = undefined
       // Back to where it was opened from (the chat if opened from a connection card, that service if opened from the connect screen)
       st.tab = remoteFrom
-      if (v.connectId && remoteFrom === 'connect') st.connectDetail = v.connectId
       render()
     }
     remoteUi = createRemote({
@@ -772,13 +613,27 @@ function remoteView(v: Extract<Screen, { name: 'remote' }>) {
         back()
       },
       hostOf,
-      form: () => void send({ kind: 'form', tabId: v.tabId }),
-      fill: (values, press) =>
-        void send({ kind: 'form-fill', tabId: v.tabId, values, ...(press ? { press } : {}) }),
     })
   }
   remoteUi.update(st.screenShot, fps())
   return remoteUi.el
+}
+
+/**
+ * A bar that reopens a waiting input card when it is closed (there used to be no way to reopen one dismissed by mistake)
+ */
+function infoWaitBar(): HTMLElement[] {
+  const open = st.overlay?.kind === 'info' ? (st.overlay as { id: string }).id : undefined
+  const q = [...st.infos.values()].filter((x) => x.status === 'pending' && x.id !== open).at(-1)
+  if (!q) return []
+  return [
+    h(
+      'button',
+      { class: 'info-wait-bar', onclick: () => openOverlay({ kind: 'info', id: q.id }) },
+      h('span', { text: mdSide.waitingInput(q.label) }),
+      h('strong', { text: mdSide.open }),
+    ),
+  ]
 }
 
 // ── The task that is running, at the bottom ──

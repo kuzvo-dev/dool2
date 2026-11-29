@@ -1,18 +1,13 @@
 // Phone app: the settings page, my info and the vault sheets
 import { LANG_NAMES, LANGS } from '@dool2/i18n'
-import { AUTH_APPS, agentLabel, CARRIERS } from '@dool2/protocol'
-import { payMethodLabel } from '@dool2/protocol/pay-methods'
-import { doori, h, type IconName, icon, segBtn } from '../dom.js'
+import { AUTH_APPS, CARRIERS } from '@dool2/protocol'
+import { h, type IconName, icon, segBtn } from '../dom.js'
 import { lang, setLang } from '../lang.js'
-import { tDoori } from '../locales/doori-maker.js'
 import { confirmDevice, isNative } from '../native.js'
 import { mSet, send, st } from './core.js'
-import { setPayConfirm } from './decide.js'
-import { forgetPc, resetAll, setAutoApprove } from './link.js'
+import { forgetPc } from './link.js'
 import { autoHyphen, choiceChips } from './login-sheets.js'
-import { renamePc } from './overlays.js'
-import { appPush, syncAppPush, syncPush } from './push.js'
-import { openOverlay, render, setTab, toast } from './shell.js'
+import { openOverlay, render, toast } from './shell.js'
 
 export function settingsView() {
   const box = h('section', { class: 'tab-page settings' }, h('h1', { class: 'ptitle', text: mSet.settings }))
@@ -29,12 +24,6 @@ export function settingsView() {
       ),
       right,
     )
-  const toggle = (on: boolean) => {
-    const sw = h('span', { class: on ? 'switch on' : 'switch' })
-    sw.setAttribute('role', 'switch')
-    sw.setAttribute('aria-checked', String(on))
-    return sw
-  }
   const link = (ic: IconName, title: string, sub: string, href: string) => {
     const a = h(
       'a',
@@ -61,87 +50,24 @@ export function settingsView() {
     )
   const chev = () => icon('chevron')
 
-  // ── My Doori: dress it up (doori-maker.ts) ──
-  box.append(
-    h(
-      'button',
-      { class: 'set-row my-doori', onclick: () => openOverlay({ kind: 'doori' }) },
-      doori('', 44),
-      h(
-        'span',
-        { class: 'row-text' },
-        h('span', { class: 'row-t', text: tDoori.myDoori }),
-        h('span', { class: 'row-d', text: tDoori.myDooriSub }),
-      ),
-      chev(),
-    ),
-  )
-
-  // ── General (PC: general) ──
-  // Auto-approve (ADR 0030): everything except payments without a card. Turned on with the phone lock and a signed request
-  const auto = st.pc?.autoApprove === true
-  // Phone lock for payments (ADR 0043): only in the store app once its chip keys are registered
+  // ── Approvals (PC: final check): payments and sending are signed by keys in this phone's security chip (ADR 0043).
+  // Payments also ask for the phone lock once the PC has the chip's pay key. The PC decides the rest (ADR 0047) ──
   const keys = isNative() && st.pc?.approveKeys
-  const has = st.pc?.payKey === true
-  const payOn = has && st.pc?.payConfirm === true
+  const payOn = st.pc?.payKey === true && st.pc?.payConfirm === true
   sec(
     mSet.secFinal,
     row(
-      'hand',
-      mSet.autoApprove,
-      auto ? mSet.autoApproveOnSub : mSet.autoApproveOffSub,
-      toggle(auto),
-      () => void setAutoApprove(!auto),
+      'lock',
+      mSet.payLock,
+      !isNative()
+        ? mSet.payLockStoreOnly
+        : !keys
+          ? mSet.payLockNoLock
+          : payOn
+            ? mSet.payLockOnSub
+            : mSet.payLockPlainSub,
     ),
-    keys
-      ? row(
-          'lock',
-          mSet.payLock,
-          !has ? mSet.payLockNoLock : payOn ? mSet.payLockOnSub : mSet.payLockOffSub,
-          toggle(payOn),
-          has ? () => void setPayConfirm(!payOn) : undefined,
-        )
-      : undefined,
   )
-  if (isNative()) {
-    // Store app (ADR 0042): the phone's own notification permission and FCM
-    const a = appPush
-    const on = Boolean(a?.allowed && st.pc?.appPush)
-    sec(
-      mSet.notifications,
-      row(
-        'bell',
-        mSet.phoneNotif,
-        !a?.available
-          ? mSet.notifUnavailable
-          : on
-            ? mSet.notifOn
-            : a.denied
-              ? mSet.notifBlockedApp
-              : mSet.notifOff,
-        toggle(on),
-        a?.available && !on && !a.denied ? () => void syncAppPush(true) : undefined,
-      ),
-    )
-  } else {
-    const perm = 'Notification' in window ? Notification.permission : 'denied'
-    sec(
-      mSet.notifications,
-      row(
-        'bell',
-        mSet.phoneNotif,
-        perm === 'granted' ? mSet.notifOn : perm === 'denied' ? mSet.notifBlocked : mSet.notifOff,
-        toggle(perm === 'granted'),
-        perm === 'default'
-          ? () =>
-              void Notification.requestPermission().then(() => {
-                void syncPush()
-                render()
-              })
-          : undefined,
-      ),
-    )
-  }
   const theme = document.documentElement.dataset.theme ?? 'auto'
   const seg = h('div', { class: 'seg' })
   for (const [id, label] of [
@@ -166,38 +92,8 @@ export function settingsView() {
     langSeg.append(segBtn(lang === id, { text: LANG_NAMES[id], onclick: () => setLang(id) }))
   box.append(h('h2', { class: 'over', text: mSet.language }), langSeg)
 
-  // ── AI · browser (PC: AI · browser): the AI Dool2 uses can be switched among the connected ones; connecting one
-  // and the extension happen on the PC ──
-  const ready = st.pc?.agents ?? []
-  const chosen = st.pc?.defaultAgent
-  const agent = chosen && ready.includes(chosen) ? chosen : ready[0]
-  const pick = ready.length > 1 ? h('div', { class: 'seg' }) : undefined
-  for (const id of pick ? ready : [])
-    pick?.append(
-      segBtn(id === agent, {
-        text: agentLabel(id, lang),
-        onclick: () => {
-          if (id !== agent) void send({ kind: 'use-agent', agent: id })
-        },
-      }),
-    )
-  sec(
-    mSet.secAi,
-    row(
-      'brain',
-      mSet.aiRow,
-      agent ? (pick ? mSet.aiSubPick : mSet.aiSub)(agentLabel(agent, lang)) : mSet.aiNone,
-    ),
-    pick ? h('div', { class: 'set-row' }, pick) : undefined,
-    row('globe', mSet.browserRow, st.pc?.extension ? mSet.browserOn : mSet.browserOff),
-    row(
-      'apps',
-      mSet.connectedServices,
-      mSet.connectedServicesSub((st.services ?? []).filter((x) => x.connectedAt).length),
-      chev(),
-      () => setTab('connect'),
-    ),
-  )
+  // ── AI (PC: the AI Dool2 uses, ADR 0067): picked in the PC app; the phone says where ──
+  sec(mSet.secAi, row('brain', mSet.aiRow, mSet.aiSub))
 
   // ── Connection (PC: phone connection) ──
   sec(
@@ -206,8 +102,6 @@ export function settingsView() {
       'pc',
       st.saved?.pcName ?? mSet.myPc,
       !st.online ? mSet.pcConnecting : st.pcSilent ? mSet.pcSilent : mSet.pcRunning,
-      h('span', { class: 'meta', text: mSet.rename }),
-      () => renamePc(),
     ),
     row('close', mSet.repair, mSet.repairSub, undefined, () => {
       if (confirm(mSet.repairConfirm)) void forgetPc()
@@ -223,59 +117,30 @@ export function settingsView() {
     }),
   )
 
-  // ── My info · payment (PC: my info · payment) ──
+  // ── My info (PC: my info) ──
   // Used when Dool2 fills booking and order fields. Values stay in the PC vault, and only masked values show here
   if (!st.profile) void send({ kind: 'profile-get' })
   const have = Object.keys(st.profile?.have ?? {})
-  const infoRow = row(
-    'note',
-    mSet.myInfo,
-    !st.profile
-      ? mSet.loading
-      : have.length
-        ? mSet.myInfoHave(have.map((k) => PROFILE_LABEL[k] ?? k).join('·'))
-        : mSet.myInfoNone,
-    chev(),
-    () => openOverlay({ kind: 'profile' }),
+  sec(
+    mSet.infoAndPay,
+    row(
+      'note',
+      mSet.myInfo,
+      !st.profile
+        ? mSet.loading
+        : have.length
+          ? mSet.myInfoHave(have.map((k) => PROFILE_LABEL[k] ?? k).join('·'))
+          : mSet.myInfoNone,
+      chev(),
+      () => openOverlay({ kind: 'profile' }),
+    ),
   )
-  const mine = st.profile?.payMethods
-  const pays = Object.entries(st.profile?.payChoices ?? {})
-  // My payment methods (ADR 0023): the top one is the main method. What is remembered per site is inside the sheet
-  const payRows: Node[] = mine
-    ? [
-        row(
-          'card',
-          mSet.payMethods,
-          mine[0] ? mSet.payMain(payMethodLabel(mine[0], lang), mine.length - 1) : mSet.payNone,
-          chev(),
-          () => openOverlay({ kind: 'pay' }),
-        ),
-      ]
-    : pays.length
-      ? pays.map(([host, label]) =>
-          row(
-            'card',
-            `${label}`,
-            mSet.payRemembered(host.replace(/^www\./, '')),
-            h('span', { class: 'meta', text: mSet.forget }),
-            () => void send({ kind: 'pay-choice-forget', host }),
-          ),
-        )
-      : [row('card', mSet.payMethods, mSet.payRememberNote)]
-  sec(mSet.infoAndPay, infoRow, ...payRows)
 
   // ── About Dool2 (PC: about) ──
   sec(
     mSet.secAbout,
-    row('hand', mSet.reportProblem, mSet.reportProblemSub, chev(), () => openOverlay({ kind: 'report' })),
     link('globe', mSet.siteLink, 'dool2.com', 'https://dool2.com'),
     link('link', mSet.sourceLink, 'github.com/kuzvo-dev/dool2', 'https://github.com/kuzvo-dev/dool2'),
-  )
-
-  // Reset data (PC: About Dool2 > Reset data): start over like a new user. The vault and the phone link stay
-  sec(
-    mSet.secReset,
-    row('trash', mSet.startOver, mSet.startOverSub, chev(), () => void resetAll()),
   )
 
   box.append(h('h2', { class: 'over', text: mSet.promises }))

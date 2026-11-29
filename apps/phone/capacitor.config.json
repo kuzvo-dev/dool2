@@ -1,6 +1,6 @@
 {
   "appId": "com.dool2.app",
-  "appName": "두리",
+  "appName": "Dool2",
   "webDir": "dist",
   "android": {
     "allowMixedContent": false

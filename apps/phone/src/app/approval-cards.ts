@@ -28,31 +28,25 @@ import {
   subsFor,
 } from './decide.js'
 import { openOverlay, render, toast } from './shell.js'
-import { heldLine, isSms, smsCard } from './sms.js'
 
 /** Approval card in the chat: what · how much · [Decline][Approve] */
 export function approvalInline(rec: ApprovalRecordMessage): HTMLElement {
   const a = approvalFor(rec)
   const decided = a ? st.decided.get(a.id) : undefined
-  if (!a || a.status !== 'pending' || decided) {
+  if (a?.status !== 'pending' || decided) {
     // Once decided, one line: Approved · 15,900 won · Jeju tangerines 3kg, buy now
     const what = a?.what || rec.what || tAppr.request
     const failed = (decided && !decided.ok) || a?.status === 'failed'
-    const sms = a ? isSms(a) : rec.ref === 'sms'
     const head = failed
-      ? sms
-        ? tAppr.notSent
-        : tAppr.notTapped
+      ? tAppr.notTapped
       : a?.status === 'rejected'
         ? tAppr.rejected
         : a?.status === 'expired'
           ? tAppr.expired
-          : a?.auto && !sms
+          : a?.auto
             ? tAppr.autoDone
             : a || decided
-              ? sms
-                ? tAppr.sent
-                : tAppr.approved
+              ? tAppr.approved
               : ''
     return h(
       'p',
@@ -62,7 +56,6 @@ export function approvalInline(rec: ApprovalRecordMessage): HTMLElement {
     )
   }
   if (a.kind === 'money') return checkoutCard(a)
-  if (isSms(a)) return smsCard(a)
   const tone: IconName = a.kind === 'contact' ? 'mail' : 'hand'
   return h(
     'div',
@@ -78,7 +71,6 @@ export function approvalInline(rec: ApprovalRecordMessage): HTMLElement {
         h('span', { class: 'meta', text: [a.where, hostOf(a.url)].filter(Boolean).join(' · ') }),
       ),
     ),
-    heldLine(a),
     a.amount && h('p', { class: 'approve-amount', text: a.amount }),
     h('p', { class: 'approve-what', text: a.what }),
     itemsList(a, 5),
@@ -440,7 +432,7 @@ export function itemsList(a: ApprovalView, max: number): HTMLElement | undefined
 
 export function approveQuestion(a: ApprovalView) {
   if (a.kind === 'money') return mCards.qMoney
-  if (a.kind === 'contact') return isSms(a) ? mCards.qSms : mCards.qSend
+  if (a.kind === 'contact') return mCards.qSend
   if (a.kind === 'app') return mCards.qApp
   if (a.kind === 'file')
     return a.label === FILE_MOVE_LABEL

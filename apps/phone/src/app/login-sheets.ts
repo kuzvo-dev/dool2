@@ -1,90 +1,24 @@
-// Phone app: the connections page and the sign-in sheets (credentials, what the page asks, login, connect)
-import { SOCIAL_LABEL, type SocialProvider } from '@dool2/protocol/connect'
+// Phone app: the sign-in sheets (credentials, what the page asks, login, connect)
 import { hyphenate } from '@dool2/protocol/rich'
-import { brandMark, SOCIAL_CTA } from '../brands.js'
-import { type ConnectCtx, connectionsView, serviceView, socialOrder } from '../connections.js'
 import { h, icon, withLogo } from '../dom.js'
-import { lang } from '../lang.js'
 import { mdCred } from '../locales/main-d-cred.js'
 import { otpBoxes } from '../motion.js'
 import { haptic } from '../native.js'
-import { DIGITS_RE, ID_PASSWORD_LOGIN_RE, PAY_SECRET_RE } from '../region/kr/main-d.js'
+import { DIGITS_RE, PAY_SECRET_RE } from '../region/kr/main-d.js'
 import { cardIdFor, hostOf } from './approval-cards.js'
-import { ask, connectInChat } from './ask.js'
-import { loginLink } from './cards.js'
-import { mSet, send, st } from './core.js'
+import { send, st } from './core.js'
 import { resumeTasks } from './resume.js'
-import { openOverlay, pageSettled, render, setTab, shell, toast } from './shell.js'
-import { openRemote } from './work.js'
+import { openOverlay, render, toast } from './shell.js'
 
-// ── Connections (connections.ts) ──
-
-function connectCtx(): ConnectCtx {
-  return {
-    ...(st.services ? { services: st.services } : {}),
-    query: st.connectQuery,
-    cat: st.connectCat,
-    connecting: st.connecting,
-    online: st.online,
-    ...(st.opening ? { opening: st.opening } : {}),
-    header: (title, back) =>
-      h(
-        'div',
-        { class: back ? 'page-head sub' : 'page-head' },
-        back && h('button', { class: 'fbtn small', label: mSet.back, onclick: back }, icon('back')),
-        title && h(back ? 'h2' : 'h1', { class: back ? 'title-2' : 'ptitle', text: title }),
-      ),
-    home: () => setTab('chat'),
-    list: () => {
-      st.connectDetail = undefined
-      render()
-      shell?.page.scrollTo({ top: 0 })
-    },
-    detail: (id) => {
-      st.connectDetail = id
-      render()
-      shell?.page.scrollTo({ top: 0 })
-    },
-    setQuery: (q) => {
-      // The connections screen redrew the list in place: only remember the search text
-      st.connectQuery = q
-      pageSettled()
-    },
-    setCat: (c) => {
-      st.connectCat = c
-      pageSettled()
-    },
-    open: (id) => connectInChat(id),
-    mark: (id, on) => void send({ kind: 'connect', id, action: on ? 'mark' : 'unmark' }),
-    tryAsk: (text) => ask(text),
-  }
-}
-
-export function connectView() {
-  return st.connectDetail ? serviceView(connectCtx(), st.connectDetail) : connectionsView(connectCtx())
-}
-
-/** Sign-in sheet: what is typed is encrypted and goes only to the PC vault. It never reaches the AI or the chat history */
 interface CredTarget {
-  /** Whether automatic sign-in got stuck earlier: only then is "do it on the screen" shown */
-  stuck?: boolean
   key: string
   site: string
   host: string
   busyText: string
   submitText: string
   submit(user: string, password: string): void
-  direct?: { text: string; onclick(): void }
-  /** Social sign-in buttons (connect with Kakao...): through the provider account, no ID or password */
-  social?: { provider: SocialProvider; hint?: string; onclick(): void }[]
-  /** Request to start right after connecting */
-  next?: string
   /** Id of the connection card whose logo to show */
   logo?: string
-  /** The provider's logo when this is a provider account such as Kakao or Naver */
-  brand?: SocialProvider
-  /** Only social sign-in works here (no ID/password login): the ID field is hidden */
-  socialOnly?: boolean
   /** "First time, please sign me up" button (asks Dool2 to create an account) */
   signup?: () => void
   /** "I don't know my account, please find it" button (Dool2 recovers the ID or resets the password) */
@@ -143,49 +77,29 @@ function credSheet(t: CredTarget) {
     h(
       'div',
       { class: 'approve-head' },
-      t.brand
-        ? h('span', { class: `svc-mark lg brand-tile ${t.brand}` }, brandMark(t.brand))
-        : withLogo(
-            h('span', { class: 'svc-mark lg', text: /^\d+/.exec(t.site)?.[0] ?? [...t.site][0] ?? '' }),
-            t.logo,
-          ),
+      withLogo(
+        h('span', { class: 'svc-mark lg', text: /^\d+/.exec(t.site)?.[0] ?? [...t.site][0] ?? '' }),
+        t.logo,
+      ),
       h(
         'div',
         {},
         h('strong', { class: 'title-2', text: mdCred.signInTitle(t.site) }),
         h('span', {
           class: 'meta',
-          text: mdCred.signInWhere(t.host, st.saved?.pcName ?? mdCred.myPc),
+          text: mdCred.signInWhere(t.host),
         }),
       ),
     ),
-    ...(t.next ? [h('p', { class: 'cred-next' }, icon('idea'), mdCred.startAfter(t.next))] : []),
-    ...credBody(t, form, d.error),
+    ...credBody(t, form),
   )
   return sheet
 }
 
-/** ID and password (plus social sign-in buttons and the find-account / sign-up links) */
-function credBody(t: CredTarget, form: HTMLElement, error: string | undefined) {
+/** ID and password (plus the find-account / sign-up links) */
+function credBody(t: CredTarget, form: HTMLElement) {
   return [
-    ...(t.social?.length
-      ? [
-          h(
-            'div',
-            { class: 'social-list' },
-            ...t.social.map((x) => {
-              const b = h('button', { class: `btn-social ${x.provider}`, onclick: x.onclick })
-              b.type = 'button'
-              b.append(brandMark(x.provider), h('span', { text: SOCIAL_CTA[x.provider] }))
-              // Mark providers that reuse an existing account instead of creating a new one (recently used, used on N sites)
-              if (x.hint) b.append(h('span', { class: 'social-hint', text: x.hint }))
-              return b
-            }),
-          ),
-          ...(t.socialOnly ? [] : [h('p', { class: 'social-or' }, h('span', { text: mdCred.orWithId }))]),
-        ]
-      : []),
-    ...(t.socialOnly && t.social?.length ? [] : [form]),
+    form,
     // Find account | Sign up: a one-line link like on most sign-in screens (two big buttons felt busy, per user feedback)
     ...(t.forgot || t.signup
       ? [
@@ -201,10 +115,6 @@ function credBody(t: CredTarget, form: HTMLElement, error: string | undefined) {
         ]
       : []),
     h('p', { class: 'lock-note' }, icon('lock'), mdCred.vaultNote),
-    // Show "watch the screen" only when sign-in failed or the connection got stuck
-    ...(t.direct && (error || t.stuck)
-      ? [h('button', { class: 'btn-text cred-direct', text: t.direct.text, onclick: t.direct.onclick })]
-      : []),
   ]
 }
 
@@ -628,18 +538,6 @@ export function choiceChips(
   return box
 }
 
-/** The provider when the address is a provider account (accounts.kakao.com -> kakao) */
-function brandOf(origin: string): SocialProvider | undefined {
-  const h = hostOf(origin)
-  if (/(^|\.)kakao\.com$/.test(h)) return 'kakao'
-  if (/(^|\.)naver\.com$/.test(h)) return 'naver'
-  if (/(^|\.)google\.com$/.test(h)) return 'google'
-  if (/(^|\.)apple\.com$/.test(h)) return 'apple'
-  if (/(^|\.)facebook\.com$/.test(h)) return 'facebook'
-  if (/(^|\.)payco\.com$/.test(h)) return 'payco'
-  return undefined
-}
-
 export function loginSheet(id: string) {
   const r = st.logins.get(id)
   if (!r) return h('section', { class: 'sheet float app-sheet rise' })
@@ -648,15 +546,12 @@ export function loginSheet(id: string) {
     site: r.site,
     host: hostOf(r.origin),
     ...(cardIdFor(r.origin) ? { logo: cardIdFor(r.origin) } : {}),
-    ...(brandOf(r.origin) ? { brand: brandOf(r.origin) } : {}),
     busyText: mdCred.saving,
     submitText: mdCred.signIn,
     submit: (username, password) => {
       void send({ kind: 'login', id: r.id, username, password })
       resumeTasks()
     },
-    direct: { text: mdCred.directLogin, onclick: () => openRemote(r.tabId) },
-    stuck: Boolean(loginLink(r.origin)?.fail),
     // If the user doesn't know the ID or password, Dool2 recovers it: the sign-in card is withdrawn and the request goes to the chat (only identity-check codes use a phone card)
     forgot: () => {
       void send({ kind: 'forgot', site: r.origin, loginId: r.id })
@@ -673,35 +568,11 @@ export function loginSheet(id: string) {
       st.tab = 'chat'
       toast(mdCred.signupToast(r.site))
     },
-    // For sites with a connection card, offer social sign-in too (same choices as the connect screen)
-    ...loginChoices(cardIdFor(r.origin)),
   })
 }
 
-/** Social sign-in buttons of a connection card (the sign-in request card and the connect screen share the same choices) */
-function loginChoices(cardId: string | undefined): Pick<CredTarget, 'social' | 'socialOnly'> {
-  const it = cardId ? st.services?.find((x) => x.card.id === cardId) : undefined
-  if (!it?.card.social?.length) return {}
-  const id = it.card.id
-  return {
-    socialOnly: !ID_PASSWORD_LOGIN_RE.test(it.card.login ?? ''),
-    social: socialOrder(it.card, st.services, lang).map(({ provider, hint }) => ({
-      provider,
-      ...(hint ? { hint } : {}),
-      onclick: () => {
-        // If the provider is already signed in on the PC's Chrome, Dool2 only passes the button and consent; otherwise it hands over that screen
-        void send({ kind: 'connect-social', id, provider })
-        st.overlay = undefined
-        st.connecting.add(id)
-        if (st.tab !== 'chat') toast(mdCred.socialToast(SOCIAL_LABEL[provider], it.card.name))
-        render()
-      },
-    })),
-  }
-}
-
 /**
- * Start connecting by looking first (ADR 0041): the PC checks in the background whether its Chrome is already signed
+ * Start connecting by looking first (ADR 0041): the PC checks in the background whether its browser is already signed
  * in (Google: which accounts it has), and the connect card asks "this account, or another one?" as buttons. The ID
  * and password card opens only when needed (connect-result with reason 'credentials')
  */
@@ -712,21 +583,10 @@ export function startLook(id: string) {
   void send({ kind: 'connect', id, action: 'start' })
 }
 
-/** The sign-in screen on the PC, watched from the phone (opens it first if it is not open yet) */
-function openConnectScreen(id: string) {
-  const tab = st.connectTabs.get(id)
-  if (tab !== undefined) return openRemote(tab, id)
-  st.opening = id
-  st.overlay = undefined
-  render()
-  void send({ kind: 'connect', id, action: 'open' })
-}
-
-/** Connect a service: after you enter the ID and password, Dool2 signs in on the PC's Chrome for you and reports back */
+/** Connect a service: the ID and password go into the PC vault, and Dool2 signs in with them when a task needs it */
 export function connectSheet(id: string) {
   const it = st.services?.find((x) => x.card.id === id)
   if (!it) return h('section', { class: 'sheet float app-sheet rise' })
-  const openScreen = () => openConnectScreen(id)
   return credSheet({
     key: `connect:${id}`,
     site: it.card.name,
@@ -741,23 +601,7 @@ export function connectSheet(id: string) {
       st.connecting.add(id)
       if (st.tab !== 'chat') toast(mdCred.connectToast(it.card.name))
     },
-    ...(st.afterConnect?.id === id ? { next: st.afterConnect.text } : {}),
     logo: id,
-    // Places with only social sign-in or SMS verification: an ID field would only confuse
-    socialOnly: Boolean(it.card.social?.length) && !ID_PASSWORD_LOGIN_RE.test(it.card.login ?? ''),
-    social: socialOrder(it.card, st.services, lang).map(({ provider, hint }) => ({
-      provider,
-      ...(hint ? { hint } : {}),
-      onclick: () => {
-        // If the provider (Kakao etc.) is already signed in on the PC's Chrome, Dool2 only passes the button and consent; otherwise it hands over that screen
-        void send({ kind: 'connect-social', id, provider })
-        st.overlay = undefined
-        st.connecting.add(id)
-        if (st.tab !== 'chat') toast(mdCred.socialToast(SOCIAL_LABEL[provider], it.card.name))
-      },
-    })),
-    stuck: st.connectFails.has(id),
-    direct: { text: st.connectTabs.has(id) ? mdCred.keepOnPc : mdCred.directConnect, onclick: openScreen },
     // If the user doesn't know the ID or password, Dool2 recovers it: the sign-in card is withdrawn and the request goes to the chat (only identity-check codes use a phone card)
     forgot: () => {
       void send({ kind: 'forgot', site: it.card.site ?? it.card.id })

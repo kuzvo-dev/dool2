@@ -8,23 +8,14 @@ const catalog = messages({
     idPh: '아이디 또는 이메일',
     pwPh: '비밀번호',
     signInTitle: (site: string) => `${site} 로그인`,
-    signInWhere: (host: string, pc: string) => `${host} · ${pc}의 Chrome에서 두리가 로그인해요`,
-    startAfter: (next: string) => `연결되면 바로 시작해요: ${next}`,
-    orWithId: '또는 아이디·비밀번호로',
+    signInWhere: (host: string) => `${host} · PC 금고에 넣어 두고, 일할 때 두리가 이걸로 로그인해요`,
     findAccount: '계정 찾기',
     signUp: '처음이면 가입하기',
     vaultNote:
       'PC의 두리 금고(키체인)에만 암호화해 저장돼요. 두리(AI)·대화 기록·중계 서버 어디에도 남지 않아요.',
     myPc: '내 PC',
     // report sheet
-    reportPh: '무슨 일이 있었나요? (안 적어도 돼요)',
-    reportSend: '보내기',
-    reportNeedPc: 'PC와 연결되면 보낼 수 있어요',
-    reportSaved: '남겼어요. 내 PC에만 7일 보관돼요',
     reportTitle: '문제 알리기',
-    reportKeepOn: (pc: string) => `${pc}에 남겨요`,
-    reportNote:
-      '앱에서 누른 것과 받은 신호의 종류·시각만 가요. 대화 내용·비밀번호는 가지 않아요. 내 PC에만 남고 7일 뒤 지워져요.',
     // info sheet
     filled: '넣었어요. 두리가 이어서 할게요',
     otpTitle: '인증번호를 넣어 주세요',
@@ -63,19 +54,14 @@ const catalog = messages({
     // sign-in sheets
     saving: '저장하는 중…',
     signIn: '로그인하기',
-    directLogin: '화면 보면서 직접 할게요',
     forgotAsk: (site: string) =>
       `${site} 아이디·비밀번호를 몰라요. 아이디 찾기·비밀번호 재설정을 대신 해서 연결해 줘`,
     forgotToast: (site: string) => `${site} 계정 찾기를 두리가 해 볼게요`,
     signupAsk: (site: string) => `${site} 회원가입해서 이어서 해 줘`,
     signupToast: (site: string) => `${site} 가입을 두리가 해 볼게요`,
-    socialToast: (provider: string, name: string) =>
-      `${provider}로 ${name}에 로그인해 볼게요. 끝나면 대화로 알려 드릴게요`,
     connecting: '두리가 로그인하는 중…',
     connect: '연결하기',
     connectToast: (name: string) => `${name} 로그인은 두리가 PC에서 할게요. 끝나면 대화로 알려 드릴게요`,
-    keepOnPc: 'PC 화면 보면서 마저 하기',
-    directConnect: '화면 보면서 직접 로그인할게요',
     pickAccount: '계정 고르기',
   },
   en: {
@@ -83,22 +69,13 @@ const catalog = messages({
     idPh: 'Username or email',
     pwPh: 'Password',
     signInTitle: (site: string) => `${site} sign-in`,
-    signInWhere: (host: string, pc: string) => `${host} · Dool2 signs in using Chrome on ${pc}`,
-    startAfter: (next: string) => `Starts right after connecting: ${next}`,
-    orWithId: 'Or with username and password',
+    signInWhere: (host: string) => `${host} · Kept in the PC vault; Dool2 signs in with it when it works`,
     findAccount: 'Find my account',
     signUp: 'New here? Sign up',
     vaultNote:
       'Stored encrypted only in the Dool2 vault (keychain) on your PC. It never reaches Dool2 (the AI), the chat history or the relay server.',
     myPc: 'My PC',
-    reportPh: 'What happened? (optional)',
-    reportSend: 'Send',
-    reportNeedPc: 'You can send once you’re connected to your PC',
-    reportSaved: 'Saved. Kept for 7 days on your PC only',
     reportTitle: 'Report a problem',
-    reportKeepOn: (pc: string) => `Saved on ${pc}`,
-    reportNote:
-      'Only what you tapped in the app and the type and time of signals received are included. Chat content and passwords are not. It stays on your PC only and is deleted after 7 days.',
     filled: 'Entered. Dool2 will carry on',
     otpTitle: 'Enter the verification code',
     tapTitle: 'Solve the robot check',
@@ -138,20 +115,15 @@ const catalog = messages({
     deleteAria: 'Delete one',
     saving: 'Saving…',
     signIn: 'Sign in',
-    directLogin: 'I’ll do it on the screen',
     forgotAsk: (site: string) =>
       `I don’t know my ${site} username or password. Please recover the username or reset the password for me and connect it`,
     forgotToast: (site: string) => `Dool2 will try to find your ${site} account`,
     signupAsk: (site: string) => `Please sign me up for ${site} and carry on`,
     signupToast: (site: string) => `Dool2 will try to sign you up for ${site}`,
-    socialToast: (provider: string, name: string) =>
-      `Trying to sign in to ${name} with ${provider}. I’ll tell you in the chat when it’s done`,
     connecting: 'Dool2 is signing in…',
     connect: 'Connect',
     connectToast: (name: string) =>
       `Dool2 will sign in to ${name} on your PC. I’ll tell you in the chat when it’s done`,
-    keepOnPc: 'Finish on the PC screen',
-    directConnect: 'I’ll sign in on the screen',
     pickAccount: 'Pick an account',
   },
 })

@@ -3,7 +3,6 @@ import type {
   ApprovalView,
   ConnectStep,
   InfoRequestView,
-  LifeState,
   LoginRequestView,
   PcHealth,
   PcToPhone,
@@ -15,34 +14,32 @@ import type {
 import type { ConnectionItem } from '@dool2/protocol/connect'
 import { LINK_VERSION, seal } from '@dool2/protocol/e2e'
 import type { LinkClient } from '@dool2/protocol/link'
-import type { PayKind, PayMethod } from '@dool2/protocol/pay-methods'
+import type { PayMethod } from '@dool2/protocol/pay-methods'
 import { lang } from '../lang.js'
 import { approvalText } from '../locales/main-b-approval.js'
 import { chatText } from '../locales/main-b-chat.js'
 import { shellText } from '../locales/main-b-shell.js'
-import { smsText } from '../locales/main-b-sms.js'
 import { mainCCards } from '../locales/main-c-cards.js'
-import { mainCFeed } from '../locales/main-c-feed.js'
 import { mainCSettings } from '../locales/main-c-settings.js'
 import type { Shot } from '../remote.js'
 import { type Saved, save } from '../store.js'
 
 export const app = document.getElementById('app') as HTMLElement
 
+/** This app's version (the store versionName), shown in reports */
+export const APP_VERSION = '0.3.0'
+
 // ── State ──
-/** Five tab bar slots plus pages opened from the menu (connect, settings) */
-export type Tab = 'chat' | 'feed' | 'ideas' | 'goals' | 'library' | 'connect' | 'settings'
+/** The chat plus the settings page opened from the menu */
+export type Tab = 'chat' | 'settings'
 export type Screen =
   | { name: 'intro' }
   | { name: 'unsupported' }
   | { name: 'pairing'; code: string; pcName: string; rejected?: boolean }
   | { name: 'app' }
   | { name: 'remote'; tabId: number; connectId?: string }
-  /** One side conversation */
-  | { name: 'side'; id: string }
 export type Overlay =
   | { kind: 'drawer' }
-  | { kind: 'agent' }
   | { kind: 'approval'; id: string }
   /** Sheet for picking the delivery place and payment method on a payment card */
   | { kind: 'pick-ship'; id: string; back?: boolean }
@@ -52,27 +49,16 @@ export type Overlay =
   | { kind: 'info'; id: string }
   /** Connect a service: ID and password -> Dool2 logs in for you */
   | { kind: 'connect'; id: string }
-  | { kind: 'goal'; id: string }
-  | { kind: 'item'; id: string }
   /** On long-press of a reply: save to library, copy, report */
   | { kind: 'msg'; id: string }
   /** Report an AI answer to the Dool2 team (store AI-content policy) */
   | { kind: 'report-answer'; id: string }
   /** The "how it worked" sheet behind a work line (work-line.ts) */
   | { kind: 'work'; src: import('./work-line.js').SheetSrc }
-  /** Report a problem: leaves what just happened in the PC's log */
-  | { kind: 'report' }
-  /** Settings > My Doori: dressing Doori (doori-maker.ts) */
-  | { kind: 'doori' }
   /** Settings > My info: view masked values, edit, delete */
   | { kind: 'profile' }
   /** Settings > Vault: view saved logins (after phone lock check), edit, delete (ADR 0026) */
   | { kind: 'vault' }
-  /** Settings > Payment methods: my methods (the top one is the main one) and adding (ADR 0023) */
-  | { kind: 'pay' }
-  | { kind: 'pay-add' }
-  /** Input box +: quick menu */
-  | { kind: 'plus' }
   | undefined
 
 export const st: {
@@ -109,8 +95,6 @@ export const st: {
   /** Messages sent but not yet confirmed by the PC (shown on screen right away) */
   /** at: when it was sent (a message the PC has not echoed back after a while did not get there) */
   pending: { id: number; text: string; photo?: string; at: number }[]
-  /** Photo to send (shrunk JPEG, base64) */
-  attach?: string
   approvals: Map<string, ApprovalView & { shot?: string }>
   decided: Map<string, { ok: boolean; message: string }>
   /** Option picked on an approval card (payment method): approval id -> option id */
@@ -129,8 +113,6 @@ export const st: {
   vaultShown?: { id: string; username: string; password: string }
   /** Item being edited */
   vaultEdit?: string
-  /** What the add-payment-method sheet is filling in */
-  payDraft: { kind?: PayKind; inner: string; issuer: string; nickname: string; last4: string }
   logins: Map<string, LoginRequestView>
   infos: Map<string, InfoRequestView>
   loginDraft: { id: string; user: string; pw: string; busy?: boolean; error?: string }
@@ -139,10 +121,6 @@ export const st: {
   /** Tab Dool2 is logging in on while connecting, and its screen (shown small and live on the connect card) */
   connectLive: Map<string, { tabId: number; shot?: string }>
   services?: ConnectionItem[]
-  connectQuery: string
-  connectCat: string
-  /** Ideas tab: the chosen category ('all' = everything) and the search text */
-  ideaCat: string
   /** Services the Dool2 daemon is logging in to right now */
   connecting: Set<string>
   /** Steps the daemon reported while connecting (service id -> steps) */
@@ -153,7 +131,7 @@ export const st: {
   connectFails: Map<
     string,
     {
-      /** other-account: Chrome is signed in to another account (shown like an unknown failure: its message says what to do) */
+      /** other-account: the browser is signed in to another account (shown like an unknown failure: its message says what to do) */
       reason: 'human' | 'wrong' | 'unknown' | 'other-account'
       message: string
       tabId?: number
@@ -163,29 +141,7 @@ export const st: {
   >
   /** Working screen: live view of the tab shown in the chat while Dool2 works on the web */
   work: { tabId?: number; web: boolean; shot?: string; url?: string }
-  ideaQuery: string
-  /** Idea to send right after connecting (when an idea for an unconnected service was tapped) */
-  afterConnect?: { id: string; text: string; at: number }
-  connectDetail?: string
   opening?: string
-  agentSeg: 'upcoming' | 'memory' | 'screen' | 'activity' | 'approvals'
-  /** Goals, library, memory and feed (from the PC daemon) */
-  life?: LifeState
-  /** Side conversations that are open */
-  side?: {
-    id: string
-    title: string
-    messages: StoredMessage[]
-    live: string
-    steps: string[]
-    busy: boolean
-    draft: string
-  }
-  /** A new side conversation was requested (opened as soon as it exists) */
-  sideWanted?: boolean
-  /** Showing every side conversation in the menu */
-  sideAll?: boolean
-  librarySeg: 'made' | 'media'
   draft: string
   toast?: string
   screenShot?: Shot
@@ -208,23 +164,16 @@ export const st: {
   approvals: new Map(),
   decided: new Map(),
   choice: new Map(),
-  payDraft: { inner: '', issuer: '', nickname: '', last4: '' },
   logins: new Map(),
   infos: new Map(),
   loginDraft: { id: '', user: '', pw: '' },
   connectTabs: new Map(),
   connectLive: new Map(),
-  connectQuery: '',
-  connectCat: 'all',
-  ideaCat: 'all',
   connecting: new Set(),
   connectSteps: new Map(),
   needCreds: new Set(),
   connectFails: new Map(),
   work: { web: false },
-  ideaQuery: '',
-  agentSeg: 'activity',
-  librarySeg: 'made',
   draft: '',
 }
 export const coreVars = { pendingSeq: 0 }
@@ -237,7 +186,52 @@ let sending = Promise.resolve()
 /** The pretend PC of the demo (review.ts) takes what the screens send */
 export const demoHook: { send?: (body: PhoneToPc) => void } = {}
 
+/**
+ * What the v2 PC serves for a paired phone (apps/agentd legacy-phone.ts REMOTE_OPERATIONS). The PC drops anything else,
+ * so the app never sends it: a screen that needed another kind is not in this app.
+ */
+export const PC_OPERATIONS: ReadonlySet<string> = new Set([
+  'hello',
+  'ping',
+  'approve-keys',
+  'decide',
+  'conversation',
+  'ask',
+  'cancel',
+  'conversation-cancel',
+  'conversation-unqueue',
+  'conversation-accept',
+  'conversation-continue',
+  'use-agent',
+  'connections',
+  'connect',
+  'connect-login',
+  'connect-social',
+  'login',
+  'signup',
+  'forgot',
+  'info-answer',
+  'vault-get',
+  'vault-set',
+  'vault-delete',
+  'vault-reveal',
+  'profile-get',
+  'profile-set',
+  'profile-clear',
+  'screen',
+  'remote',
+])
+
+/** The first message once the relay is ready (and again after every turn): the PC answers with its state */
+export function hello() {
+  void send({ kind: 'hello' })
+}
+
 export function send(body: PhoneToPc): Promise<void> {
+  if (body.kind !== 'pair' && !PC_OPERATIONS.has(body.kind)) {
+    mark(`not sent ${body.kind}`)
+    return Promise.resolve()
+  }
   if (st.demo) {
     demoHook.send?.(body)
     return Promise.resolve()
@@ -272,8 +266,6 @@ export const tShell = shellText(lang)
 export const tChat = chatText(lang)
 /** Answers whose folded earlier answers the user opened */
 export const openEarlier = new Set<string>()
-export const tSms = smsText(lang)
 export const tAppr = approvalText(lang)
 export const mCards = mainCCards(lang)
-export const mFeed = mainCFeed(lang)
 export const mSet = mainCSettings(lang)

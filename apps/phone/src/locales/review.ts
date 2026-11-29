@@ -12,7 +12,7 @@ const catalog = messages({
     demoHello:
       '안녕하세요, 두리예요. 지금은 체험이라 실제로 일하지는 않아요. "택배 어디쯤 왔어?"나 "사과 한 박스 주문해 줘"처럼 말해 보세요.',
     demoParcel:
-      '택배를 찾아봤어요 (체험).\n\n**CJ대한통운 · 1234-5678-9012**\n- 오늘 오전 9:40 동네 대리점 도착\n- 오늘 오후 배송 예정이에요',
+      '택배를 찾아봤어요 (체험).\n\n**택배 · 1234-5678-9012**\n- 오늘 오전 9:40 동네 대리점 도착\n- 오늘 오후 배송 예정이에요',
     demoOrder:
       '사과 한 박스를 장바구니에 담았어요 (체험). 결제는 꼭 먼저 물어봐요. 뜨는 승인 창에서 꾹 눌러 보세요.',
     demoOrderWhat: '사과 1박스 (5kg) 결제',
@@ -25,7 +25,7 @@ const catalog = messages({
     consentTitle: '두리가 일하는 방식',
     consentBody1: '부탁하신 말은 이 폰에서 내 PC로 암호화되어 가요. 중계 서버도 내용을 볼 수 없어요.',
     consentBody2:
-      'PC의 두리는 답을 만들려고 부탁하신 말과 필요한 화면 내용을 PC에 연결한 AI(Claude, ChatGPT 같은 AI 회사의 서비스)에 보내요. 그 AI 회사의 약관과 개인정보 처리 방침을 따라요.',
+      'PC의 두리는 답을 만들려고 부탁하신 말과 필요한 화면 내용을 PC의 두리 설정에서 고른 AI(Claude Code, Codex 같은 AI 프로그램이나 내 API 키로 쓰는 AI 서비스)에 보내요. 그 AI 회사의 약관과 개인정보 처리 방침을 따라요.',
     consentBody3: '결제·송금·보내기처럼 되돌리기 어려운 일은 늘 이 폰에서 먼저 승인받아요.',
     consentAgree: '동의하고 시작하기',
     report: '이 답 신고하기',
@@ -61,7 +61,7 @@ const catalog = messages({
     consentBody1:
       'What you ask goes from this phone to your own PC, encrypted. The relay server cannot read it.',
     consentBody2:
-      "To answer, Dool2 on your PC sends what you asked, and the screen content it needs, to the AI connected on the PC (a service of an AI company such as Claude or ChatGPT). That company's terms and privacy policy apply.",
+      "To answer, Dool2 on your PC sends what you asked, and the screen content it needs, to the AI picked in Dool2 settings on the PC (an AI program such as Claude Code or Codex, or an AI service used with your own API key). That company's terms and privacy policy apply.",
     consentBody3:
       'Steps that are hard to undo, like paying, transferring or sending, are always approved on this phone first.',
     consentAgree: 'Agree and start',

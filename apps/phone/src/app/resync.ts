@@ -4,22 +4,20 @@ import { Spring, tick } from '../motion.js'
 import { haptic } from '../native.js'
 import { AUTH_DONE_OPTION } from '../region/kr/main-d.js'
 import { checkAway, noteSeen } from './chat.js'
-import { send, st } from './core.js'
+import { hello, send, st } from './core.js'
 import { connect } from './link.js'
 import { openOverlay } from './shell.js'
-import { hello } from './sms.js'
 import { pollConnect, pollWork } from './work.js'
 
 // ── Resync: after the app was in the background or the signal dropped, show the same as the PC ──
 
 export const resyncVars = { lastStreamAt: Date.now() }
 
-/** Fetch the chat, status, life and connections from the PC again */
+/** Fetch the chat, status and connections from the PC again */
 function resync() {
   if (!st.online || !st.saved?.paired) return
   hello()
   void send({ kind: 'conversation' })
-  void send({ kind: 'life' })
   void send({ kind: 'connections' })
   pollWork()
 }

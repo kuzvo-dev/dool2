@@ -7,3 +7,5 @@ export const FILE_RESTORE_LABEL = '되살리기'
 export const PICK_LABEL = '고르기'
 /** Suffix of "enter X" labels on connect steps */
 export const ENTER_SUFFIX = / 넣기$/
+/** The subject particle pair josa() picks from ("카드가", "계정이") */
+export const SUBJECT_JOSA = '이/가'

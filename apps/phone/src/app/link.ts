@@ -1,26 +1,18 @@
 // Phone app: the relay connection to the PC (connect, forget, reset), receiving and handling what the PC sends, and the reply stream
 import type { DaemonStreamEvent, PcToPhone } from '@dool2/protocol'
-import { type Envelope, open, signText } from '@dool2/protocol/e2e'
-import { autoApproveSignText, LinkClient, resetSignText } from '@dool2/protocol/link'
+import { type Envelope, open } from '@dool2/protocol/e2e'
+import { LinkClient } from '@dool2/protocol/link'
 import { narrationLine, splitPhoto, toolLabel, toolPlace } from '@dool2/protocol/rich'
-import { setDooriLook } from '../dom.js'
 import { lang } from '../lang.js'
 import { mainCore } from '../locales/main-a-core.js'
-import { tReview } from '../locales/review.js'
-import { confirmDevice, defaultRelay } from '../native.js'
+import { defaultRelay } from '../native.js'
 import type { Shot } from '../remote.js'
 import { clear, clearConv, save } from '../store.js'
 import { hostOf } from './approval-cards.js'
-import { gotThumb } from './cards.js'
-import { mark, mSet, send, st, trail } from './core.js'
+import { hello, mark, send, st } from './core.js'
 import { syncApproveKeys } from './decide.js'
-import { runAfterConnect } from './ideas.js'
-import { activityPager, feedPager, fileChunkWaits, fullItems, libPagers, takeLife } from './lists.js'
-import { notify, openPending, syncPush } from './push.js'
 import { resyncVars } from './resync.js'
 import { openOverlay, remoteUi, render, renderSoon, shellVars, toast } from './shell.js'
-import { hello } from './sms.js'
-import { isSideThread, onSideStream, openSide } from './threads.js'
 import {
   fps,
   frameTimes,
@@ -28,7 +20,6 @@ import {
   openRemote,
   pollConnect,
   pollWork,
-  remoteFrom,
   stepAt,
   stepInfo,
   tabHosts,
@@ -37,38 +28,6 @@ import {
 
 let heard = false
 let silentTimer: ReturnType<typeof setTimeout> | undefined
-
-/** Clears this phone's connection and returns to the start (scan QR) */
-/**
- * Reset data: asks twice, checks the phone lock, and sends a request signed with this phone's key. The PC erases only
- * after verifying the signature
- */
-export async function resetAll() {
-  const s = st.saved
-  if (!s) return
-  if (!confirm(mainCore(lang).resetAsk)) return
-  const services = confirm(mainCore(lang).resetServicesAsk)
-  if ((await confirmDevice(mSet.startOver)) === 'cancel') return
-  mark(`reset (services ${services ? 'included' : 'kept'})`)
-  const at = Date.now()
-  const sig = await signText(s.keys.signPriv, resetSignText(at, services))
-  toast(mainCore(lang).resetting)
-  await send({ kind: 'reset', at, services, sig })
-}
-
-/** Auto-approve on or off (ADR 0030). Turning it on asks twice (a dialog and the phone lock); the request is signed */
-export async function setAutoApprove(on: boolean) {
-  const s = st.saved
-  if (!s) return
-  if (on) {
-    if (!confirm(mSet.autoApproveAsk)) return
-    if ((await confirmDevice(mSet.autoApproveDevice)) === 'cancel') return
-  }
-  mark(`auto-approve ${on ? 'on' : 'off'}`)
-  const at = Date.now()
-  const sig = await signText(s.keys.signPriv, autoApproveSignText(on, at))
-  await send({ kind: 'auto-approve', on, at, sig })
-}
 
 export async function forgetPc() {
   st.client?.stop()
@@ -124,7 +83,6 @@ export function connect() {
         hello()
         void send({ kind: 'conversation' })
         void send({ kind: 'connections' })
-        void send({ kind: 'life' })
       }
       render()
     },
@@ -158,10 +116,9 @@ export async function handle(msg: PcToPhone) {
       await save(s)
       toast(mainCore(lang).paired)
       st.screen = { name: 'app' }
-      // Fetch the same things as on reconnect (so feed, goals and ideas do not look empty)
+      // Fetch the same things as on reconnect (so the chat and the connections do not look empty)
       void send({ kind: 'conversation' })
       void send({ kind: 'connections' })
-      void send({ kind: 'life' })
       break
     case 'pair-rejected':
       if (st.screen.name === 'pairing') st.screen = { ...st.screen, rejected: true }
@@ -170,7 +127,6 @@ export async function handle(msg: PcToPhone) {
       break
     case 'state':
       st.pc = msg
-      setDooriLook(msg.dooriLook)
       // If the PC name was changed on the PC or another phone, follow it
       if (msg.pcName && msg.pcName !== s.pcName) {
         s.pcName = msg.pcName
@@ -189,9 +145,7 @@ export async function handle(msg: PcToPhone) {
       // If the app was reopened mid-work: get the tab Dool2 is looking at and keep showing the working screen
       if (msg.activeTab !== undefined && st.work.tabId === undefined)
         st.work = { ...st.work, tabId: msg.activeTab }
-      void syncPush()
       void syncApproveKeys()
-      openPending()
       break
     case 'conversation':
       if (msg.before) {
@@ -244,21 +198,10 @@ export async function handle(msg: PcToPhone) {
       }
       break
     case 'stream':
-      // Progress of a side conversation goes to its own screen, the rest to the main chat
-      if (isSideThread(msg.threadId)) {
-        onSideStream(msg.threadId, msg.event)
-        if (st.screen.name !== 'side') return
-        break
-      }
       onStream(msg.event)
       break
     case 'approval':
       st.approvals.set(msg.approval.id, msg.approval)
-      if (msg.approval.status === 'pending')
-        notify(mainCore(lang).approvalWaiting, msg.approval.what, `approval-${msg.approval.id}`)
-      break
-    case 'thumb':
-      gotThumb(msg.url, msg.data)
       break
     case 'vault':
       st.vault = msg.entries
@@ -285,25 +228,12 @@ export async function handle(msg: PcToPhone) {
       }
       if (msg.message) toast(msg.message)
       break
-    case 'answer-reported':
-      toast(msg.ok ? tReview.reportSent(msg.id) : tReview.reportFailed(msg.message))
-      break
-    case 'reset-done': {
-      toast(msg.message)
-      if (!msg.ok) break
-      // Also clear the conversation pieces and recent log kept on this phone, and relaunch as if the app was opened for the first time (PC link and theme stay)
-      await clearConv().catch(() => undefined)
-      trail.splice(0)
-      setTimeout(() => location.reload(), 1200)
-      break
-    }
     case 'decided': {
       st.decided.set(msg.id, { ok: msg.ok, message: msg.message })
       const a = st.approvals.get(msg.id)
       if (a && msg.ok) st.approvals.set(msg.id, { ...a, status: a.status === 'pending' ? 'done' : a.status })
       // On success the card changes right away, so no toast bar is shown
       if (!msg.ok) toast(msg.message)
-      void send({ kind: 'approval', id: msg.id })
       break
     }
     case 'info-request':
@@ -319,11 +249,6 @@ export async function handle(msg: PcToPhone) {
       st.logins.set(msg.request.id, msg.request)
       // An account Dool2 asked for while connecting a service (Kakao and so on): open the input screen right away
       if (msg.request.connect) openOverlay({ kind: 'login', id: msg.request.id })
-      notify(
-        mainCore(lang).loginNeeded,
-        mainCore(lang).loginNeededBody(msg.request.site),
-        `login-${msg.request.id}`,
-      )
       break
     case 'login-done': {
       const l = st.logins.get(msg.id)
@@ -335,10 +260,6 @@ export async function handle(msg: PcToPhone) {
       }
       toast(msg.message)
       break
-    }
-    case 'form': {
-      if (remoteUi?.tabId === msg.tabId) remoteUi.setForm(msg.form, msg.error)
-      return
     }
     case 'screen': {
       const live =
@@ -381,9 +302,6 @@ export async function handle(msg: PcToPhone) {
     }
     case 'connections': {
       st.services = msg.services
-      // Even when a person or Dool2 finished the login on the screen and it connected, send the postponed request (start right after connecting)
-      if (st.afterConnect && msg.services.some((s) => s.card.id === st.afterConnect?.id && s.connectedAt))
-        runAfterConnect(st.afterConnect.id)
       // If the PC confirms the login while logging in on the remote screen, go back to that service
       const v = st.screen
       // Whether opened from a connect card or handed over by Dool2 (the same login tab): close it once that service is connected.
@@ -398,11 +316,9 @@ export async function handle(msg: PcToPhone) {
           // Go back to the chat: the connect card turns to "connected" and the follow-up work shows there
           // (to that service's screen only if it started from the connect screen)
           st.screen = { name: 'app' }
-          st.tab = remoteFrom === 'connect' ? 'connect' : 'chat'
-          if (st.tab === 'connect') st.connectDetail = done.card.id
-          else shellVars.stickToBottom = true
+          st.tab = 'chat'
+          shellVars.stickToBottom = true
           toast(mainCore(lang).serviceConnected(done.card.name))
-          runAfterConnect(done.card.id)
         }
       }
       for (const x of msg.services)
@@ -412,20 +328,6 @@ export async function handle(msg: PcToPhone) {
         }
       break
     }
-    case 'life':
-      takeLife(msg.state)
-      break
-    case 'life-page':
-      // Next page of the request list (without before, fetch the first page again)
-      if (msg.list === 'library') libPagers[msg.tab === 'files' ? 'files' : 'made'].take(msg.before, msg)
-      else (msg.kinds?.length ? activityPager : feedPager).take(msg.before, msg)
-      break
-    case 'life-item':
-      if (msg.item) fullItems.set(msg.id, msg.item)
-      break
-    case 'file-chunk':
-      fileChunkWaits.get(`${msg.id}:${msg.offset}`)?.(msg)
-      break
     case 'work-tab': {
       // Dool2 started working on this tab (browser tool or service tool): if it is replying, show that screen in the chat.
       // It used to open only when the tool name was browser_, so the screen did not show when working with service tools
@@ -462,7 +364,7 @@ export async function handle(msg: PcToPhone) {
     case 'connect-result': {
       st.connecting.delete(msg.id)
       st.connectLive.delete(msg.id)
-      // Not a failure: the ID and password are needed (Chrome is not signed in, or another account was chosen).
+      // Not a failure: the ID and password are needed (the browser is not signed in, or another account was chosen).
       // The card's button opens the entry from now on (no second look)
       if (msg.reason === 'credentials') {
         st.connectFails.delete(msg.id)
@@ -494,7 +396,6 @@ export async function handle(msg: PcToPhone) {
         if (st.overlay?.kind === 'connect') st.overlay = undefined
         // If the chat is on screen, the card turning to "connected" is enough (do not say the same thing twice)
         if (st.tab !== 'chat' || st.screen.name !== 'app') toast(msg.message)
-        runAfterConnect(msg.id)
       } else if (st.tab !== 'chat' || st.screen.name !== 'app') {
         // Do not switch screens on our own: only notify. If it is the person's turn, tapping the toast opens that screen
         const tab = msg.tabId
@@ -510,29 +411,15 @@ export async function handle(msg: PcToPhone) {
       return
     case 'error':
       st.opening = undefined
-      st.sideWanted = false
       toast(msg.message)
       break
-    case 'thread': {
-      const t = msg.thread
-      if (st.sideWanted && t.side && !msg.messages.length) {
-        st.sideWanted = false
-        openSide(t.id, t.title)
-      }
-      if (st.side?.id === t.id) {
-        st.side.title = t.title
-        st.side.messages = msg.messages
-        st.side.busy = Boolean(t.busy)
-      }
-      break
-    }
   }
   renderSoon()
 }
 
 /** One line per received signal (kind only, no content; streamed text and screen images are not logged) */
 function markReceived(msg: PcToPhone) {
-  if (msg.kind === 'screen' || msg.kind === 'form') return
+  if (msg.kind === 'screen') return
   if (msg.kind === 'stream') {
     const ev = msg.event
     if (ev.type === 'agent') {

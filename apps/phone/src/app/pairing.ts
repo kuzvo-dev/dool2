@@ -111,14 +111,14 @@ async function scanInvite() {
   }
 }
 
-/** Android back: closes the open sheet, then a separate chat or remote screen, then returns to the chat tab. Returns false when nothing is left to close */
+/** Android back: closes the open sheet, then the remote screen, then returns to the chat. Returns false when nothing is left to close */
 export function goBack(): boolean {
   if (st.overlay) {
     st.overlay = undefined
     render()
     return true
   }
-  if (st.screen.name === 'remote' || st.screen.name === 'side') {
+  if (st.screen.name === 'remote') {
     st.screen = { name: 'app' }
     render()
     return true
