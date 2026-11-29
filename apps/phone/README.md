@@ -37,8 +37,11 @@ pnpm --filter @dool2/phone-app test
 - This phone's link key is created as non-extractable and kept in IndexedDB; approval keys stay in the Android
   Keystore (StrongBox when the phone has it).
 - Only the PC and this phone can open what is exchanged. The relay passes ciphertext only.
-- No SMS, contacts or notification permission: the app asks for nothing but the network and, for payments, the phone
-  lock.
+- Notifications (ADR 0042, 0080) are asked for only when the person presses [Turn on] in Settings. The PC wakes the
+  phone with one generic line per kind ("approval needed"), sealed with a key this phone made (`PushKeys.java`) and sent
+  through the official relay as an FCM data message; the content comes over the encrypted link once the app opens.
+  `android/app/google-services.json` is the store app's public Firebase client config; a build without it still builds
+  with notifications off.
 
 ## Android builds
 

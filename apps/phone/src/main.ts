@@ -6,11 +6,12 @@ import { linkKey, pairCode } from '@dool2/protocol/e2e'
 import { mark, st } from './app/core.js'
 import { connect } from './app/link.js'
 import { goBack, startPairing } from './app/pairing.js'
+import { openPending, pushVars } from './app/push.js'
 import { startResync } from './app/resync.js'
 import { pillStop, render, renderTabs } from './app/shell.js'
 import { lang } from './lang.js'
 import { swText } from './locales/sw.js'
-import { inviteFrom, isNative, launchInvite, listenNative } from './native.js'
+import { inviteFrom, isNative, launchInvite, listenNative, onPushOpen } from './native.js'
 import { load, loadConv } from './store.js'
 
 // Screen readers and CSS (:lang) follow the UI language (ADR 0029)
@@ -22,7 +23,15 @@ document.title = swText(lang).appName
 // Scanning a new QR while the app is open changes only the part after # in the address
 window.addEventListener('hashchange', () => {
   const invite = /#p=([\w-]+)/.exec(location.hash)?.[1]
-  if (invite) void startPairing(invite)
+  if (invite) return void startPairing(invite)
+  // A tapped notification (ADR 0080) changes the hash too: go where it points once the link is up
+  if (/^#[at]=/.test(location.hash)) {
+    pushVars.pendingOpen = location.hash
+    if (st.online) {
+      openPending()
+      render()
+    }
+  }
 })
 
 async function main() {
@@ -63,6 +72,9 @@ async function main() {
   // The app doesn't use a service worker (the app code is already inside the app)
   if (!isNative() && 'serviceWorker' in navigator)
     void navigator.serviceWorker.register('sw.js').catch(() => {})
+  onPushOpen((url) => {
+    location.hash = url
+  })
   listenNative({
     open: (url) => {
       const invite = inviteFrom(url)
@@ -72,6 +84,7 @@ async function main() {
   })
   const invite = inviteFrom(location.hash) ?? (await launchInvite())
   if (invite) return startPairing(invite)
+  if (/^#[at]=/.test(location.hash)) pushVars.pendingOpen = location.hash
   const saved = await load()
   if (!saved) {
     st.screen = { name: 'intro' }

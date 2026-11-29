@@ -1,4 +1,5 @@
 // Phone app: the relay connection to the PC (connect, forget, reset), receiving and handling what the PC sends, and the reply stream
+
 import type { DaemonStreamEvent, PcToPhone } from '@dool2/protocol'
 import { type Envelope, open } from '@dool2/protocol/e2e'
 import { LinkClient } from '@dool2/protocol/link'
@@ -13,6 +14,7 @@ import { gotAsks } from './ask-cards.js'
 import { hello, mark, send, st } from './core.js'
 import { syncApproveKeys } from './decide.js'
 import { deviceVars } from './device-change.js'
+import { openPending, syncAppPush } from './push.js'
 import { resyncVars } from './resync.js'
 import { openOverlay, remoteUi, render, renderSoon, shellVars, toast } from './shell.js'
 import {
@@ -150,6 +152,8 @@ export async function handle(msg: PcToPhone) {
       if (msg.activeTab !== undefined && st.work.tabId === undefined)
         st.work = { ...st.work, tabId: msg.activeTab }
       void syncApproveKeys()
+      void syncAppPush()
+      openPending()
       // A new phone that asked while this app was closed: show the question now
       if (st.deviceChanges[0] && !st.overlay)
         openOverlay({ kind: 'device-change', id: st.deviceChanges[0].id })
