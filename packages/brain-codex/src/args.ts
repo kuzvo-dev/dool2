@@ -7,7 +7,7 @@
 // version and exposes the few @dool2/core tools through its own MCP server; the tool-call events that come back are
 // mapped by parse.ts. The exact flag/event names are verified against that pinned build.
 
-import { renderTranscript } from '@dool2/brain-cli-util'
+import { codexMcpArgs, type McpBinding, renderTranscript } from '@dool2/brain-cli-util'
 import type { TurnInput } from '@dool2/core'
 import type { CodexBrainOptions } from './types.js'
 
@@ -54,6 +54,14 @@ export const CODEX_LOCKDOWN_FLAGS = [
   '-c',
   'tools.experimental_request_user_input={enabled=false}',
 ] as const
+
+/**
+ * The argv of a resident `codex app-server` (after the binary): stdio JSON-RPC, the same lockdown overrides as a
+ * per-round turn, and the Dool2 tool server. The model and instructions go in per thread and per turn, not here.
+ */
+export function buildCodexAppServerArgs(_opts: CodexBrainOptions, binding?: McpBinding): string[] {
+  return ['app-server', ...CODEX_LOCKDOWN_FLAGS, ...(binding ? codexMcpArgs(binding) : [])]
+}
 
 /** Build the argv for one turn. A pure function, pinned by tests. The trailing '-' reads the prompt from stdin. */
 export function buildCodexArgs(input: TurnInput, opts: CodexBrainOptions): string[] {

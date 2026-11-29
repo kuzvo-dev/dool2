@@ -77,6 +77,7 @@ We record decisions that affect the structure of the project, together with why 
 | [0074](0074-routines-hand.md) | Routines are also a hand of the code tool: list, add, update, remove through the gate (remove is a deletion) | Accepted |
 | [0075](0075-proactive-notes-to-the-phone.md) | Routine and proactive-check results reach the paired phone over the relay and the installed app's conversation; ask cards over local HTTP | Accepted |
 | [0076](0076-sub-agent-brains.md) | A brain session of its own for each sub-agent: its own program and tool server; a work fork continues a copy of the parent's CLI session | Accepted |
+| [0077](0077-resident-codex-brain.md) | The Codex brain keeps one `codex app-server` thread per conversation segment: steering, stop, usage, sub-agents and prewarm; `exec --json` stays the fallback | Accepted |
 
 ## How to write a new decision
 

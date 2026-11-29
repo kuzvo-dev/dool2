@@ -9,6 +9,7 @@ export {
   mcpAllowedToolNames,
   SessionMcp,
 } from './mcp.js'
+export { unseenMessages } from './segment.js'
 export { defaultSpawn, defaultSpawnStream, which } from './spawn.js'
 export { renderTranscript } from './transcript.js'
 export type {
