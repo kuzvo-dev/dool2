@@ -21,6 +21,7 @@ const ALLOWED = [
   /^packages\/skills\/skills\//,
   /^docs\//,
   /(^|\/)fixtures\//,
+  /^eval\/scenarios\//,
   /\.test\.(c|m)?(t|j)sx?$/,
   /^packages\/i18n\/src\//,
   /^scripts\/hangul-baseline\.json$/,

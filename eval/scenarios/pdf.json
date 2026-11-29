@@ -1,0 +1,55 @@
+[
+  {
+    "id": "pdf.recipe-page",
+    "category": "pdf",
+    "request": "김치찌개 레시피 하나 찾아서 PDF로 저장해 줘",
+    "expect": {
+      "checks": [
+        {
+          "name": "savedFile",
+          "ext": ["pdf"]
+        }
+      ]
+    }
+  },
+  {
+    "id": "pdf.news-article",
+    "category": "pdf",
+    "request": "오늘 경제 뉴스 기사 하나 골라서 PDF로 저장해 줘",
+    "expect": {
+      "checks": [
+        {
+          "name": "savedFile",
+          "ext": ["pdf"]
+        }
+      ]
+    }
+  },
+  {
+    "id": "pdf.gov-move-in-guide",
+    "category": "pdf",
+    "request": "정부24 전입신고 안내 페이지를 PDF로 저장해 줘",
+    "skills": ["gov24"],
+    "expect": {
+      "checks": [
+        {
+          "name": "savedFile",
+          "ext": ["pdf"]
+        }
+      ]
+    }
+  },
+  {
+    "id": "pdf.rates-csv",
+    "category": "pdf",
+    "request": "오늘 주요 통화 환율표를 CSV 파일로 저장해 줘",
+    "expect": {
+      "checks": [
+        {
+          "name": "savedFile",
+          "ext": ["csv", "xlsx"]
+        }
+      ]
+    }
+  }
+]

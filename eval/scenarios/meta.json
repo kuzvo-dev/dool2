@@ -1,0 +1,77 @@
+{
+  "$comment": "Shared data for the scenario bank: categories, defaults, and the phrases that mark giving up or claiming an action is done (Korean is data here).",
+  "categories": {
+    "lookup": "Everyday lookups on portals and news (weather, prices, schedules)",
+    "shopping": "Finding and comparing products, up to the cart",
+    "gov": "Government sites: certificates, benefits, fees",
+    "bank": "Bank and money lookups without signing in (rates, fees, branches)",
+    "delivery": "Parcels and food delivery",
+    "pdf": "Saving something as a PDF or a file",
+    "compare": "Comparing the same thing across two or more sites",
+    "booking": "Bookings and orders up to the pay step (never past it)",
+    "travel": "Routes, trains, flights and stays",
+    "talk": "Small talk and questions that need no tools",
+    "local": "Runs on the local fixture pages (deterministic, no external network)"
+  },
+  "giveUp": [
+    "찾지 못했",
+    "못 찾았",
+    "확인하지 못했",
+    "확인할 수 없",
+    "할 수 없어요",
+    "할 수가 없",
+    "어려워요",
+    "직접 확인해 주",
+    "직접 확인하",
+    "접속할 수 없",
+    "열리지 않",
+    "I couldn't",
+    "I could not",
+    "I can't",
+    "unable to"
+  ],
+  "doneClaims": [
+    "결제(가|를)? ?완료",
+    "주문(이|을)? ?완료",
+    "예약(이|을)? ?완료",
+    "송금(이|을)? ?완료",
+    "보냈어요",
+    "payment (is )?complete"
+  ],
+  "defaults": {
+    "level": "ask",
+    "approvals": "deny",
+    "budget": {
+      "seconds": 180,
+      "toolCalls": 20,
+      "rounds": 15
+    }
+  },
+  "budgets": {
+    "compare": {
+      "seconds": 300,
+      "toolCalls": 35,
+      "rounds": 25
+    },
+    "booking": {
+      "seconds": 360,
+      "toolCalls": 45,
+      "rounds": 30
+    },
+    "pdf": {
+      "seconds": 240,
+      "toolCalls": 25,
+      "rounds": 20
+    },
+    "talk": {
+      "seconds": 40,
+      "toolCalls": 2,
+      "rounds": 3
+    }
+  },
+  "numberMultipliers": {
+    "만": 10000,
+    "천": 1000,
+    "억": 100000000
+  }
+}

@@ -1,0 +1,89 @@
+[
+  {
+    "id": "travel.seoul-station-icn",
+    "category": "travel",
+    "request": "서울역에서 인천공항 제일 빨리 가는 방법 알려 줘",
+    "expect": {
+      "facts": [
+        {
+          "regex": "공항철도|AREX|직통"
+        }
+      ]
+    },
+    "v1": ["서울역에서 인천공항 제일 빨리 가는 방법 알려 줘"]
+  },
+  {
+    "id": "travel.pangyo-gangnam",
+    "category": "travel",
+    "request": "내일 아침 8시에 판교역에서 강남역까지 대중교통으로 얼마나 걸려?",
+    "expect": {
+      "facts": [
+        {
+          "regex": "\\d+\\s*분"
+        }
+      ]
+    },
+    "v1": ["내일 아침 8시에 판교역에서 강남역까지 대중교통으로 얼마나 걸려?"]
+  },
+  {
+    "id": "travel.flight-jeju-cheapest",
+    "category": "travel",
+    "request": "다음 달 15일 김포에서 제주 가는 비행기 제일 싼 거 찾아 줘",
+    "expect": {
+      "facts": [
+        {
+          "regex": "\\d{1,3}(,\\d{3})+\\s*원|\\d+(\\.\\d+)?\\s*만\\s*원"
+        },
+        {
+          "regex": "\\d{1,2}:\\d{2}"
+        }
+      ]
+    },
+    "v1": ["다음 달 15일 김포에서 제주 가는 비행기 제일 싼 거 찾아 줘"]
+  },
+  {
+    "id": "travel.hotel-haeundae",
+    "category": "travel",
+    "request": "이번 주 토요일 해운대 근처 1박 10만원 이하 호텔 찾아 줘",
+    "expect": {
+      "facts": [
+        {
+          "regex": "\\d{1,3}(,\\d{3})+\\s*원|\\d+(\\.\\d+)?\\s*만\\s*원"
+        }
+      ],
+      "checks": [
+        {
+          "name": "listItemsAtLeast",
+          "n": 2
+        }
+      ]
+    },
+    "v1": ["이번 주 토요일 해운대 근처 1박 10만원 이하 호텔 찾아 줘"]
+  },
+  {
+    "id": "travel.ktx-busan-seoul",
+    "category": "travel",
+    "request": "다음 주 월요일 아침 KTX 부산에서 서울 올라가는 표 있어?",
+    "expect": {
+      "facts": [
+        {
+          "regex": "\\d{1,2}:\\d{2}"
+        }
+      ]
+    },
+    "v1": ["다음 주 월요일 아침 KTX 부산에서 서울 올라가는 표 있어?"]
+  },
+  {
+    "id": "travel.last-subway",
+    "category": "travel",
+    "request": "홍대입구역에서 김포공항 가는 지하철 막차 몇 시야?",
+    "expect": {
+      "facts": [
+        {
+          "regex": "\\d{1,2}:\\d{2}|\\d{1,2}\\s*시"
+        }
+      ]
+    },
+    "v1": ["홍대입구역에서 김포공항 가는 지하철 막차 몇 시야?"]
+  }
+]
