@@ -713,10 +713,10 @@ export class Agentd {
 
   /**
    * The big stop (ADR 0064): stop everything Dool2 is doing now, at once. The running turn is aborted (its sub-agents
-   * are aborted with it), the approval cards waiting for a signature are dropped (and anything signed but not yet run
-   * is forgotten, so nothing resumes later), tabs handed to the person come back, and every registered stopper (the
-   * phone link's sign-in sheets, background tasks) stops its part. Listeners hear the summary. Never refused: stopping
-   * only takes power away, so any screen the person uses may call it.
+   * are aborted with it), background tasks are cancelled, the approval cards waiting for a signature are dropped (and
+   * anything signed but not yet run is forgotten, so nothing resumes later), tabs handed to the person come back, and
+   * every registered stopper (the phone link's sign-in sheets) stops its part. Listeners hear the summary. Never
+   * refused: stopping only takes power away, so any screen the person uses may call it.
    */
   stopAll(): StopSummary {
     const summary: StopSummary = {
@@ -728,6 +728,8 @@ export class Agentd {
     }
     this.#pending.clear()
     this.#approved.clear()
+    // Background tasks (ADR 0062) stop too.
+    for (const id of this.#tasks.keys()) if (this.cancelTask(id)) summary.tasks += 1
     for (const stop of this.#stoppers) {
       try {
         const part = stop()
