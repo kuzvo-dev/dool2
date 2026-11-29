@@ -21,7 +21,17 @@ import type { Lang } from '@dool2/i18n'
 import { exportDevice, generateDevice, importDevice, type StoredDevice } from '@dool2/protocol/e2e'
 import { OFFICIAL_RELAY } from '@dool2/protocol/link'
 import { PAIRING_OFFER_VERSION, pairingUrl } from '@dool2/protocol/pair-rpc'
-import { app, BrowserWindow, globalShortcut, ipcMain, Menu, nativeTheme, shell, Tray } from 'electron'
+import {
+  app,
+  BrowserWindow,
+  globalShortcut,
+  ipcMain,
+  Menu,
+  nativeTheme,
+  shell,
+  systemPreferences,
+  Tray,
+} from 'electron'
 import * as QRCode from 'qrcode'
 import { demoBrain } from './demo.js'
 import { demoDraftsSnapshot } from './locales/drafts-demo.js'
@@ -285,6 +295,37 @@ function smokeHandoff(w: BrowserWindow): void {
   w.webContents.send('dool2:browser-frame', demo.frame)
 }
 
+/** Whether this PC can check the OS user before forgetting the phone (Touch ID on a Mac). */
+function canCheckOsUser(): boolean {
+  try {
+    return process.platform === 'darwin' && systemPreferences.canPromptTouchID()
+  } catch {
+    return false
+  }
+}
+
+/**
+ * Lost-phone recovery (ADR 0065), from this PC only: the window's confirm sheet, then presence — Touch ID where the OS
+ * has it, otherwise the recovery code shown at first pairing. There is no relay or phone path to this.
+ */
+function registerForgetPhone(): void {
+  ipcMain.handle('dool2:recovery-code-kept', () => session?.agentd.recoveryCodeShown())
+  ipcMain.handle('dool2:forget-phone', async (_e, code?: string) => {
+    const agentd = session?.agentd
+    if (!agentd) return { ok: false, reason: 'no-device' }
+    if (typeof code === 'string' && code.trim()) {
+      return agentd.forgetDevice({ via: 'recovery-code', code }, { confirmed: true })
+    }
+    if (!canCheckOsUser()) return { ok: false, reason: 'code-needed' }
+    try {
+      await systemPreferences.promptTouchID(mainText(uiLang()).forgetReason)
+    } catch {
+      return { ok: false, reason: 'not-confirmed' }
+    }
+    return agentd.forgetDevice({ via: 'os-user' }, { confirmed: true })
+  })
+}
+
 function registerIpc(): void {
   ipcMain.handle('dool2:config', () => ({ lang: uiLang(), level, smoke: SMOKE, view: SMOKE_VIEW }))
 
@@ -302,9 +343,13 @@ function registerIpc(): void {
     // #d2p= wrapper). Live from the relay bridge; a sample stands in during smoke so the screenshot shows it offline.
     const legacyToken = legacyInviteToken()
     const legacyQrSvg = legacyToken ? await qrSvgFor(legacyToken) : undefined
+    // Lost-phone recovery (ADR 0065): the recovery code is shown on this PC only, never sent to a phone.
+    const recoveryCode = SMOKE_VIEW === 'forget' ? 'SAMP-LE7K-Q2M9-XD4T' : session?.agentd.recoveryCode()
     return {
       code,
-      paired,
+      paired: paired || SMOKE_VIEW === 'forget',
+      ...(recoveryCode ? { recoveryCode } : {}),
+      osCheck: canCheckOsUser(),
       ...(offerUrl ? { offerUrl } : {}),
       ...(qrSvg ? { qrSvg } : {}),
       ...(legacyQrSvg ? { legacyQrSvg } : {}),
@@ -387,6 +432,15 @@ async function smoke(w: BrowserWindow): Promise<void> {
     setTimeout(() => resolve('timeout'), 20_000)
   })
   if (SMOKE_VIEW === 'handoff') smokeHandoff(w)
+  // The forget sheet open, for the lost-phone recovery screenshot (ADR 0065).
+  if (SMOKE_VIEW === 'forget') {
+    await new Promise((r) => setTimeout(r, 500))
+    await w.webContents.executeJavaScript("document.querySelector('.forget-open')?.click()")
+    await new Promise((r) => setTimeout(r, 300))
+    await w.webContents.executeJavaScript(
+      "document.querySelector('.recovery')?.scrollIntoView({ block: 'start' })",
+    )
+  }
   // The big stop's line in the chat (ADR 0064), with a sample of what it stopped.
   if (SMOKE_VIEW === 'stop')
     w.webContents.send('dool2:stopped', { turn: true, approvals: 1, handoffs: 1, requests: 0, tasks: 2 })
@@ -398,7 +452,7 @@ async function smoke(w: BrowserWindow): Promise<void> {
   const name =
     SMOKE_VIEW === 'me'
       ? 'smoke-pair.png'
-      : SMOKE_VIEW === 'handoff' || SMOKE_VIEW === 'memory' || SMOKE_VIEW === 'stop'
+      : ['handoff', 'memory', 'stop', 'forget'].includes(SMOKE_VIEW)
         ? `smoke-${SMOKE_VIEW}.png`
         : 'smoke.png'
   await writeFile(join(out, name), img.toPNG())
@@ -436,6 +490,7 @@ app.whenReady().then(async () => {
   registerIpc()
   registerHandoffIpc()
   registerStop()
+  registerForgetPhone()
   await startRelayIfConfigured()
   win = await createWindow()
 

@@ -46,7 +46,11 @@ interface Dool2Api {
     qrSvg?: string
     offerUrl?: string
     legacyQrSvg?: string
+    recoveryCode?: string
+    osCheck?: boolean
   }>
+  recoveryCodeKept(): Promise<void>
+  forgetPhone(code?: string): Promise<{ ok: boolean; reason?: string }>
   send(text: string): Promise<void>
   setLevel(level: AutonomyLevel): Promise<void>
   watchBrowser(on: boolean): Promise<void>
@@ -593,7 +597,76 @@ async function renderPairing(): Promise<void> {
   status.append(el('span', undefined, info.paired ? t.pair.connected : t.pair.waiting))
   const note = el('div', 'pair-note', icon('shield'), t.pair.hint)
   card.append(code, status, note)
+  if (info.recoveryCode) card.append(recoveryCodeBox(info.recoveryCode))
+  if (info.paired) card.append(forgetBlock(Boolean(info.osCheck)))
   host.replaceChildren(card)
+}
+
+/** The recovery code, shown once after the first pairing (ADR 0065), until the person says it is written down. */
+function recoveryCodeBox(code: string): HTMLElement {
+  const box = el('div', 'recovery')
+  const kept = el('button', 'btn sm', t.forget.codeKept)
+  kept.type = 'button'
+  kept.addEventListener('click', () => {
+    void api.recoveryCodeKept().then(() => box.remove())
+  })
+  box.append(
+    el('div', 'recovery-title', t.forget.codeTitle),
+    el('div', 'recovery-code mono', code),
+    el('p', 'meta', t.forget.codeBody),
+    kept,
+  )
+  return box
+}
+
+/**
+ * "Forget this phone" (lost-phone recovery, ADR 0065): a confirm step on this screen, then presence — the computer
+ * lock (Touch ID) where there is one, or the recovery code. Only this PC's window offers it.
+ */
+function forgetBlock(osCheck: boolean): HTMLElement {
+  const wrap = el('div', 'forget')
+  const open = el('button', 'btn-ghost sm forget-open', t.forget.button)
+  open.type = 'button'
+  open.addEventListener('click', () => wrap.replaceChildren(sheet()))
+  wrap.append(open)
+
+  const sheet = (): HTMLElement => {
+    const box = el('div', 'forget-sheet')
+    const input = el('input', 'field forget-code')
+    input.placeholder = 'XXXX-XXXX-XXXX-XXXX'
+    input.autocomplete = 'off'
+    input.setAttribute('aria-label', t.forget.codeLabel)
+    const result = el('p', 'meta forget-result')
+    const run = async (code?: string): Promise<void> => {
+      const r = await api.forgetPhone(code).catch(() => ({ ok: false, reason: 'failed' }))
+      result.textContent = r.ok ? t.forget.done : t.forget.failed(r.reason ?? '')
+      if (r.ok) void renderPairing()
+    }
+    const withCode = el('button', 'btn-danger sm', t.forget.withCode)
+    withCode.type = 'button'
+    withCode.addEventListener('click', () => void run(input.value.trim() || undefined))
+    const cancel = el('button', 'btn-ghost sm', t.forget.cancel)
+    cancel.type = 'button'
+    cancel.addEventListener('click', () => wrap.replaceChildren(open))
+    const actions = el('div', 'forget-actions')
+    if (osCheck) {
+      const withOs = el('button', 'btn-danger sm', t.forget.withOs)
+      withOs.type = 'button'
+      withOs.addEventListener('click', () => void run())
+      actions.append(withOs)
+    }
+    actions.append(withCode, cancel)
+    box.append(
+      el('div', 'forget-title', t.forget.confirmTitle),
+      el('p', 'meta', t.forget.confirmBody),
+      el('label', 'forget-label', t.forget.codeLabel),
+      input,
+      actions,
+      result,
+    )
+    return box
+  }
+  return wrap
 }
 
 function renderDrafts(): void {
@@ -810,7 +883,7 @@ async function main(): Promise<void> {
   renderCenter()
   // The smoke run can open a specific tab to screenshot it (DOOL2_SMOKE_VIEW=me opens the pairing screen).
   smokeView = config.view
-  if (config.view === 'me' || config.view === 'memory') setTab('me')
+  if (config.view === 'me' || config.view === 'memory' || config.view === 'forget') setTab('me')
 
   api.onEvent((event) => {
     if (drafts.noteEvent(event)) {

@@ -341,6 +341,13 @@ export async function startRelayBridge(opts: RelayBridgeOptions): Promise<RelayB
     return tokens.get(token)?.caps.has(cap) ?? false
   }
 
+  // Lost-phone recovery (ADR 0065): a forgotten phone's scoped tokens and live views die with it.
+  opts.agentd.onDeviceForgotten(() => {
+    tokens.clear()
+    for (const stop of watches.values()) stop()
+    watches.clear()
+  })
+
   client.start()
 
   const offer = (): PairingOffer => ({

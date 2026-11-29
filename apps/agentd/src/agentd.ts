@@ -69,6 +69,16 @@ import {
   deviceKeyHash,
   verifyDeviceChange,
 } from './device-change.js'
+import {
+  type AuditEntry,
+  checkRecoveryCode,
+  type ForgetResult,
+  hashRecoveryCode,
+  type LocalPresence,
+  newRecoveryCode,
+  RECOVERY_LOCK_MS,
+  RECOVERY_MAX_FAILURES,
+} from './forget-phone.js'
 import { HandoffController, type HandoffEnd, type HandoffWhy } from './handoff.js'
 import type { LearnController, LocalDraft } from './learn.js'
 import { MerchantMemory, normalizeMerchant } from './merchants.js'
@@ -321,6 +331,14 @@ export interface AgentdOptions {
   subBrain?: (kind: TaskKind) => Brain
   /** Events of background task sessions, which outlive the turn that started them (ADR 0062). */
   onBackground?: (event: AgentdEvent) => void
+  /**
+   * Lost-phone recovery (ADR 0065). The salted hash of the recovery code shown at first pairing (from the store), and
+   * where to save a new one / clear the device key / write audit entries. Omitted -> in memory only.
+   */
+  recoveryCodeHash?: string
+  onRecoveryCodeHash?: (hash: string | undefined) => void
+  onDeviceForgotten?: () => void
+  audit?: (entry: AuditEntry) => void
 }
 
 /** A background task session (ADR 0062), as the task list shows it. */
@@ -487,6 +505,15 @@ export class Agentd {
    */
   readonly #skillNotes = new Map<string, string>()
   readonly #stoppers = new Set<Stopper>()
+  #recoveryHash: string | undefined
+  /** The recovery code minted at first pairing, held until the desktop has shown it and the person said it is kept. */
+  #recoveryCode: string | undefined
+  #recoveryFailures = 0
+  #recoveryLockedUntil = 0
+  readonly #onRecoveryCodeHash: ((hash: string | undefined) => void) | undefined
+  readonly #onDeviceForgotten: (() => void) | undefined
+  readonly #audit: ((entry: AuditEntry) => void) | undefined
+  readonly #forgetListeners = new Set<() => void>()
   readonly #stopListeners = new Set<(summary: StopSummary) => void>()
 
   constructor(opts: AgentdOptions) {
@@ -500,6 +527,10 @@ export class Agentd {
     this.#sideJobs = createSideJobs(opts.brain, opts.model !== undefined ? { model: opts.model } : {})
     this.#finishCheck = opts.finishCheck === true
     this.#model = opts.model
+    this.#recoveryHash = opts.recoveryCodeHash
+    this.#onRecoveryCodeHash = opts.onRecoveryCodeHash
+    this.#onDeviceForgotten = opts.onDeviceForgotten
+    this.#audit = opts.audit
     this.#handoff = opts.handoff ?? new HandoffController()
     // Dool2's acting calls on a tab the person holds fail with a clear result instead of running (ADR 0056).
     this.#bridges = this.#handoff.guardBridges(opts.bridges)
@@ -660,6 +691,8 @@ export class Agentd {
     if (current === undefined) {
       this.#devicePublicKeyPem = pem
       this.#onDeviceKey?.(pem)
+      // The first pairing mints the recovery code the person keeps in case they lose this phone (ADR 0065).
+      this.#mintRecoveryCode()
       return { ok: true, replaced: false }
     }
     if (current.trim() === pem.trim()) return { ok: true, replaced: false }
@@ -681,6 +714,85 @@ export class Agentd {
     // A new key starts without the old key's standing consent: full-auto must be re-consented from the new phone.
     if (this.#level === 'full') this.revokeFullAuto()
     return { ok: true, replaced: true }
+  }
+
+  /**
+   * The recovery code to show the person once, on the desktop, after the first pairing (ADR 0065). It stays available
+   * until {@link recoveryCodeShown}; it is never sent to a phone or over the relay.
+   */
+  recoveryCode(): string | undefined {
+    return this.#recoveryCode
+  }
+
+  /** The person said they kept the recovery code: drop the plain copy (only its hash stays). */
+  recoveryCodeShown(): void {
+    this.#recoveryCode = undefined
+  }
+
+  #mintRecoveryCode(): void {
+    const code = newRecoveryCode()
+    this.#recoveryCode = code
+    this.#recoveryHash = hashRecoveryCode(code)
+    this.#onRecoveryCodeHash?.(this.#recoveryHash)
+  }
+
+  /**
+   * Forget the paired phone (lost-phone recovery, ADR 0065). LOCAL ONLY: the desktop calls it after the person
+   * confirmed on screen (`confirmed`) and proved presence — the OS user check, or the recovery code. No relay or phone
+   * path reaches this method. On success the device key is gone (so a new phone can pair with the code on screen),
+   * full-auto is off, every waiting or signed approval is dropped and the work in progress stops; listeners (the phone
+   * links) forget their paired phones and tokens. Every attempt is audit-logged, without the code.
+   */
+  forgetDevice(presence: LocalPresence, opts: { confirmed: boolean }): ForgetResult {
+    const now = this.#now()
+    const key = this.#devicePublicKeyPem ? deviceKeyHash(this.#devicePublicKeyPem).slice(0, 12) : undefined
+    const refuse = (reason: Extract<ForgetResult, { ok: false }>['reason']): ForgetResult => {
+      this.#audit?.({
+        at: now,
+        kind: 'device-forget-refused',
+        via: presence.via,
+        reason,
+        ...(key ? { key } : {}),
+      })
+      return { ok: false, reason }
+    }
+    if (!this.#devicePublicKeyPem) return refuse('no-device')
+    if (!opts.confirmed) return refuse('not-confirmed')
+    if (presence.via === 'recovery-code') {
+      if (now < this.#recoveryLockedUntil) return refuse('locked')
+      if (!this.#recoveryHash) return refuse('no-code')
+      if (!checkRecoveryCode(presence.code, this.#recoveryHash)) {
+        this.#recoveryFailures += 1
+        if (this.#recoveryFailures >= RECOVERY_MAX_FAILURES) {
+          this.#recoveryFailures = 0
+          this.#recoveryLockedUntil = now + RECOVERY_LOCK_MS
+        }
+        return refuse('bad-code')
+      }
+    }
+    this.#recoveryFailures = 0
+    this.stopAll()
+    this.#devicePublicKeyPem = undefined
+    this.revokeFullAuto()
+    this.#recoveryHash = undefined
+    this.#recoveryCode = undefined
+    this.#onRecoveryCodeHash?.(undefined)
+    this.#onDeviceForgotten?.()
+    this.#audit?.({ at: now, kind: 'device-forgotten', via: presence.via, ...(key ? { key } : {}) })
+    for (const l of this.#forgetListeners) {
+      try {
+        l()
+      } catch {
+        // A failing listener never keeps the phone paired elsewhere.
+      }
+    }
+    return { ok: true }
+  }
+
+  /** Hear when the paired phone is forgotten (the phone links drop their phones and tokens). */
+  onDeviceForgotten(cb: () => void): () => void {
+    this.#forgetListeners.add(cb)
+    return () => this.#forgetListeners.delete(cb)
   }
 
   /** Whether a phone has paired (a device public key is registered). The desktop's pairing screen reflects this. */

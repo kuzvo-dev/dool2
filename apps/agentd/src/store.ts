@@ -92,6 +92,7 @@ const SCHEMA = `
   CREATE TABLE IF NOT EXISTS kv (key TEXT PRIMARY KEY, value TEXT NOT NULL);
   CREATE TABLE IF NOT EXISTS phones (id TEXT PRIMARY KEY, data TEXT NOT NULL);
   CREATE TABLE IF NOT EXISTS connected (service_id TEXT PRIMARY KEY);
+  CREATE TABLE IF NOT EXISTS audit (seq INTEGER PRIMARY KEY AUTOINCREMENT, at INTEGER NOT NULL, data TEXT NOT NULL);
   CREATE TABLE IF NOT EXISTS vault_items (
     id TEXT PRIMARY KEY,
     meta TEXT NOT NULL,
@@ -139,6 +140,42 @@ export class DaemonStore {
         'INSERT INTO kv (key, value) VALUES (?, ?) ON CONFLICT(key) DO UPDATE SET value = excluded.value',
       )
       .run('deviceKey', pem)
+  }
+
+  /** Forget the paired device key (lost-phone recovery, ADR 0065). */
+  clearDeviceKey(): void {
+    this.#db.prepare('DELETE FROM kv WHERE key = ?').run('deviceKey')
+  }
+
+  /** The salted hash of the recovery code shown at first pairing (never the code itself). */
+  recoveryCodeHash(): string | undefined {
+    const row = this.#db.prepare('SELECT value FROM kv WHERE key = ?').get('recoveryCodeHash') as
+      | { value: string }
+      | undefined
+    return row?.value
+  }
+
+  saveRecoveryCodeHash(hash: string | undefined): void {
+    if (hash === undefined) {
+      this.#db.prepare('DELETE FROM kv WHERE key = ?').run('recoveryCodeHash')
+      return
+    }
+    this.#db
+      .prepare(
+        'INSERT INTO kv (key, value) VALUES (?, ?) ON CONFLICT(key) DO UPDATE SET value = excluded.value',
+      )
+      .run('recoveryCodeHash', hash)
+  }
+
+  // --- the audit log (security events; never a secret) --------------------------------------------------------------
+
+  appendAudit(entry: { at: number; kind: string } & Record<string, unknown>): void {
+    this.#db.prepare('INSERT INTO audit (at, data) VALUES (?, ?)').run(entry.at, JSON.stringify(entry))
+  }
+
+  auditLog(): ({ at: number; kind: string } & Record<string, unknown>)[] {
+    const rows = this.#db.prepare('SELECT data FROM audit ORDER BY seq').all() as { data: string }[]
+    return rows.map((r) => JSON.parse(r.data) as { at: number; kind: string } & Record<string, unknown>)
   }
 
   // --- the daemon's relay identity (private keys, sealed like vault secrets) --------------------------------------

@@ -23,7 +23,16 @@ contextBridge.exposeInMainWorld('dool2', {
     offerUrl?: string
     /** The second QR, read by the already-installed phone app (v1-compat pairing). */
     legacyQrSvg?: string
+    /** The recovery code to show once after the first pairing (ADR 0065), until the person says it is kept. */
+    recoveryCode?: string
+    /** Whether this PC can check the OS user (Touch ID) for "forget this phone". */
+    osCheck?: boolean
   }> => ipcRenderer.invoke('dool2:pairing'),
+  /** The person kept the recovery code: stop showing it. */
+  recoveryCodeKept: (): Promise<void> => ipcRenderer.invoke('dool2:recovery-code-kept'),
+  /** Forget the paired phone (lost-phone recovery, ADR 0065). Local only; `code` when not using the OS check. */
+  forgetPhone: (code?: string): Promise<{ ok: boolean; reason?: string }> =>
+    ipcRenderer.invoke('dool2:forget-phone', code),
   /** Send a user message. Resolves when the turn ends; events stream in through onEvent meanwhile. */
   send: (text: string): Promise<void> => ipcRenderer.invoke('dool2:send', text),
   /** Change the autonomy level (ADR 0047). */
