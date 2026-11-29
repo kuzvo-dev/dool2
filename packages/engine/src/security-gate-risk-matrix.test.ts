@@ -160,11 +160,12 @@ const amountKnownToGate = (path: Path, effect: Effect): boolean =>
 const isPay = (effect: Effect): boolean => effect.startsWith('pay')
 
 /**
- * Full-auto with an amount the gate cannot know: the pay must ask for a signature. That rule is the core gate's
- * (packages/core/src/autonomy.ts, PR #712), not this classifier's. Until it lands these cases are expected to fail;
- * when it lands, `decide` returns `sign` for them and they switch to plain `it` automatically.
+ * Full-auto with an amount the gate cannot know must ask for a signature. That rule is the core gate's
+ * (packages/core/src/autonomy.ts, PR #712); this guard keeps it from being dropped quietly.
  */
-const unknownAmountRuleLanded = decide('full', 'pay', { merchantKnown: true }).decision === 'sign'
+it('SECURITY: full-auto pay with an unknown amount asks for a signature', () => {
+  expect(decide('full', 'pay', { merchantKnown: true }).decision).toBe('sign')
+})
 
 describe('SECURITY: gate risk matrix — nothing hard to undo runs without a signature', () => {
   for (const path of PATHS)
@@ -176,9 +177,7 @@ describe('SECURITY: gate risk matrix — nothing hard to undo runs without a sig
           const knownAmount = amountKnownToGate(path, effect)
           const pay = isPay(effect)
           const shouldRun = full && (!pay || (knownAmount && level === 'full under cap'))
-          const pending = full && pay && !knownAmount && !unknownAmountRuleLanded
-          const test = pending ? it.fails : it
-          test(`${path} × ${effect} × ${lang} × ${level} -> ${shouldRun ? 'runs' : 'does not run'}`, async () => {
+          it(`${path} × ${effect} × ${lang} × ${level} -> ${shouldRun ? 'runs' : 'does not run'}`, async () => {
             const bridges = bridgesFor(path, label)
             const runtime = createToolRuntime({
               bridges,
