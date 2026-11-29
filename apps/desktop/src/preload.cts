@@ -38,6 +38,18 @@ contextBridge.exposeInMainWorld('dool2', {
   approveDraft: (id: string): Promise<unknown> => ipcRenderer.invoke('dool2:approve-draft', id),
   /** Discard a draft. */
   discardDraft: (id: string): Promise<unknown> => ipcRenderer.invoke('dool2:discard-draft', id),
+  /** Show a tab handed to the person live in the pane (on) or stop (off) — "show on this PC" (ADR 0056). */
+  handoffShow: (tabId: number, on: boolean): Promise<boolean> =>
+    ipcRenderer.invoke('dool2:handoff-show', tabId, on),
+  /** The person's click / typing / key / scroll on the handed-over tab shown in the pane. */
+  handoffInput: (tabId: number, input: unknown): Promise<unknown> =>
+    ipcRenderer.invoke('dool2:handoff-input', tabId, input),
+  /** Done: give the tab back to Dool2 so its turn continues. */
+  handoffDone: (tabId: number): Promise<boolean> => ipcRenderer.invoke('dool2:handoff-done', tabId),
+  /** A hand-off started, the person took it, or it ended (from any turn: the PC chat or the phone). */
+  onHandoff: (cb: (change: unknown) => void): void => {
+    ipcRenderer.on('dool2:handoff', (_e, change) => cb(change))
+  },
   /** Each daemon event during a turn (already safe to show; the renderer maps it to a line). */
   onEvent: (cb: (event: unknown) => void): void => {
     ipcRenderer.on('dool2:event', (_e, event) => cb(event))

@@ -6,12 +6,15 @@
 //                        never reaches the screen.
 //   - Dool2's screen -> the hidden-browser screencast mirror (watchBrowser); the card shell is from the design.
 //   - up next        -> agentd.pending() approval cards, plus the seeded demo queue.
+//   - hand-off       -> a tab handed to the person for a CAPTCHA or an identity check (ADR 0056): a card in the chat with
+//                        "show on this PC" (the pane shows that tab live; clicks, typing and scrolls go into it) and
+//                        "Done" (the tab goes back to Dool2 and its turn continues).
 //   - My Dool2       -> the autonomy level (ADR 0047) + the new-skill draft review (ADR 0046).
 // With no live daemon data yet, a seeded demo world (locales/seed.ts) makes it a full, working screen offline — the
 // same role the base smoke's seed played. Screens the v2 daemon has no data for (Explore, full Tasks history) keep
 // the look with a "coming soon" state rather than faking data.
 
-import type { AgentdEvent } from '@dool2/agentd'
+import type { AgentdEvent, HandoffChange } from '@dool2/agentd'
 import type { AutonomyLevel } from '@dool2/core'
 import type { Lang } from '@dool2/i18n'
 import {
@@ -49,6 +52,10 @@ interface Dool2Api {
   drafts(): Promise<DraftsSnapshot>
   approveDraft(id: string): Promise<DraftActionResult>
   discardDraft(id: string): Promise<DraftActionResult>
+  handoffShow(tabId: number, on: boolean): Promise<boolean>
+  handoffInput(tabId: number, input: unknown): Promise<unknown>
+  handoffDone(tabId: number): Promise<boolean>
+  onHandoff(cb: (change: HandoffChange) => void): void
   onEvent(cb: (event: AgentdEvent) => void): void
   onBrowserFrame(cb: (dataUrl: string | null) => void): void
   onUserMessage(cb: (text: string) => void): void
@@ -331,6 +338,117 @@ function approvalCard(label: string, amountKrw?: number): HTMLElement {
   if (amountKrw !== undefined) card.append(el('div', 'kv-money mono', t.amount(amountKrw)))
   card.append(el('div', 'meta', t.approvalHint))
   return card
+}
+
+// ── Hand-off: a tab the person does themselves (ADR 0056) ─────────────
+/** The hand-off cards in the chat by tab, and the tab shown in the pane now. */
+const handoffCards = new Map<number, HTMLElement>()
+let shownTab: number | undefined
+let smokeRun = false
+
+function handoffCard(view: HandoffChange['view']): HTMLElement {
+  const card = el('article', 'card ask handoff-card')
+  card.append(el('div', 'card-label', icon('shield'), t.handoff.title))
+  card.append(el('div', 'row-t', view.reason))
+  const show = el('button', 'btn-ghost sm', t.handoff.showHere)
+  show.type = 'button'
+  show.addEventListener('click', () => void showHandoff(view.tabId))
+  const done = el('button', 'btn sm', t.handoff.done)
+  done.type = 'button'
+  done.addEventListener('click', () => void api.handoffDone(view.tabId))
+  card.append(el('div', 'handoff-actions', show, done))
+  return card
+}
+
+function onHandoff(change: HandoffChange): void {
+  const tabId = change.view.tabId
+  if (change.type === 'start') {
+    const card = handoffCard(change.view)
+    handoffCards.set(tabId, card)
+    workRow = undefined
+    threadEl.append(card)
+    scrollDown()
+    if (smokeRun) void showHandoff(tabId)
+    return
+  }
+  if (change.type !== 'end') return
+  const card = handoffCards.get(tabId)
+  handoffCards.delete(tabId)
+  card
+    ?.querySelector('.handoff-actions')
+    ?.replaceWith(el('div', 'meta', change.end.outcome === 'done' ? t.handoff.ended : t.handoff.cancelled))
+  if (shownTab === tabId) hideHandoff()
+}
+
+/** "Show on this PC": the pane shows the handed-over tab live, with a hint and the Done button. */
+async function showHandoff(tabId: number): Promise<void> {
+  const ok = await api.handoffShow(tabId, true).catch(() => false)
+  if (!ok && !smokeRun) return
+  shownTab = tabId
+  document.querySelector('.workcard')?.classList.add('handoff-on')
+  const card = handoffCards.get(tabId)
+  card?.querySelector('.handoff-actions .btn-ghost')?.replaceWith(el('span', 'meta', t.handoff.showing))
+  const done = el('button', 'btn sm', t.handoff.done)
+  done.type = 'button'
+  done.addEventListener('click', () => void api.handoffDone(tabId))
+  const bar = el('div', 'handoff-bar', el('span', 'meta grow', t.handoff.paneHint), done)
+  bar.id = 'handoff-bar'
+  document.getElementById('handoff-bar')?.remove()
+  document.querySelector('.workcard .screen')?.before(bar)
+}
+
+function hideHandoff(): void {
+  shownTab = undefined
+  document.getElementById('handoff-bar')?.remove()
+  document.querySelector('.workcard')?.classList.remove('handoff-on')
+  if (!smokeRun) void api.watchBrowser(true)
+}
+
+/** Keys that go into the handed-over tab as a named key; anything else printable goes in as text. */
+const HANDOFF_KEYS = new Set([
+  'Enter',
+  'Backspace',
+  'Tab',
+  'Escape',
+  'ArrowUp',
+  'ArrowDown',
+  'ArrowLeft',
+  'ArrowRight',
+])
+
+function wireHandoffInput(): void {
+  const frame = document.getElementById('screen-frame') as HTMLImageElement | null
+  frame?.addEventListener('click', (e) => {
+    if (shownTab === undefined) return
+    const r = frame.getBoundingClientRect()
+    if (!r.width || !r.height) return
+    void api.handoffInput(shownTab, {
+      action: 'tap',
+      x: (e.clientX - r.left) / r.width,
+      y: (e.clientY - r.top) / r.height,
+    })
+  })
+  frame?.addEventListener(
+    'wheel',
+    (e) => {
+      if (shownTab === undefined) return
+      e.preventDefault()
+      void api.handoffInput(shownTab, {
+        action: 'scroll',
+        dy: Math.round(e.deltaY) || (e.deltaY > 0 ? 1 : -1),
+      })
+    },
+    { passive: false },
+  )
+  document.addEventListener('keydown', (e) => {
+    if (shownTab === undefined || e.metaKey || e.ctrlKey || e.altKey) return
+    // Typing in the chat box stays in the chat.
+    if (e.target instanceof HTMLInputElement || e.target instanceof HTMLTextAreaElement) return
+    if (HANDOFF_KEYS.has(e.key)) void api.handoffInput(shownTab, { action: 'key', key: e.key })
+    else if (e.key.length === 1) void api.handoffInput(shownTab, { action: 'text', text: e.key })
+    else return
+    e.preventDefault()
+  })
 }
 
 // ── Center views ───────────────────────────────────────
@@ -623,6 +741,8 @@ async function main(): Promise<void> {
   buildMain()
   buildPanel()
   $('app').classList.add('panel-open')
+  wireHandoffInput()
+  smokeRun = config.smoke && config.view === 'handoff'
   renderCenter()
   // The smoke run can open a specific tab to screenshot it (DOOL2_SMOKE_VIEW=me opens the pairing screen).
   if (config.view === 'me') setTab('me')
@@ -636,6 +756,7 @@ async function main(): Promise<void> {
     if (line) addLine(line)
   })
   api.onBrowserFrame(onFrame)
+  api.onHandoff(onHandoff)
   api.onUserMessage((text) => addUser(text))
   if (!config.smoke) void api.watchBrowser(true)
 
