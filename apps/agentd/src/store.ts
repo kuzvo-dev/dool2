@@ -51,6 +51,8 @@ export interface StoredPhone {
   signPub: string
   approveKeys?: { plain: string; pay?: string }
   payConfirm?: boolean
+  /** The store app's notification address (ADR 0042/0080): an FCM token and the phone-made key notifications are sealed with. */
+  appPush?: { token: string; key: string }
 }
 
 /** Non-secret per-item times, kept with the vault item. */
@@ -214,6 +216,7 @@ export class DaemonStore {
       signPub: phone.signPub,
       ...(phone.approveKeys ? { approveKeys: phone.approveKeys } : {}),
       ...(phone.payConfirm !== undefined ? { payConfirm: phone.payConfirm } : {}),
+      ...(phone.appPush ? { appPush: { token: phone.appPush.token, key: phone.appPush.key } } : {}),
     })
     this.#db
       .prepare(
