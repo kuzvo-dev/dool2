@@ -120,37 +120,137 @@ describe('createPiBrain (anthropic)', () => {
   })
 })
 
-describe('createPiBrain retries', () => {
-  it('retries a 429 then succeeds', async () => {
+describe('createPiBrain retries and refusals', () => {
+  const instant = { retries: 2, baseDelayMs: 0, sleep: () => Promise.resolve() }
+
+  it('retries a 5xx, waiting at least the Retry-After it names', async () => {
+    const waits: number[] = []
     const { fetch, calls } = stubFetch([
-      new Response(null, { status: 429 }),
+      new Response(null, { status: 503, headers: { 'retry-after': '2' } }),
       sseResponse(ANTHROPIC_PLAIN_TEXT),
     ])
     const brain = createPiBrain({
       apiKey: 'k',
       model: 'm',
       fetch,
-      retry: { retries: 2, baseDelayMs: 0, sleep: () => Promise.resolve() },
+      retry: { ...instant, sleep: async (ms) => void waits.push(ms) },
     })
     const ev = await collect(brain.run({ system: 's', messages: [] }, noop))
     expect(calls.length).toBe(2)
+    expect(waits).toEqual([2000])
     expect(ev.at(-1)).toEqual({ kind: 'turn_end', stop: 'done' })
   })
 
-  it('does not retry a 401 and ends with error', async () => {
+  it('retries a 429 that names a short wait (retry-after-ms)', async () => {
+    const waits: number[] = []
+    const { fetch, calls } = stubFetch([
+      new Response('{"error":{"type":"rate_limit_error"}}', {
+        status: 429,
+        headers: { 'retry-after-ms': '1500' },
+      }),
+      sseResponse(ANTHROPIC_PLAIN_TEXT),
+    ])
+    const brain = createPiBrain({
+      apiKey: 'k',
+      model: 'm',
+      fetch,
+      retry: { ...instant, sleep: async (ms) => void waits.push(ms) },
+    })
+    const ev = await collect(brain.run({ system: 's', messages: [] }, noop))
+    expect(calls.length).toBe(2)
+    expect(waits).toEqual([1500])
+    expect(ev.at(-1)).toEqual({ kind: 'turn_end', stop: 'done' })
+  })
+
+  it('tells the user about a 429 with a long wait at once, without retrying', async () => {
+    const { fetch, calls } = stubFetch([
+      new Response('{"error":{"type":"rate_limit_error"}}', {
+        status: 429,
+        headers: { 'retry-after': '60' },
+      }),
+      sseResponse(ANTHROPIC_PLAIN_TEXT),
+    ])
+    const brain = createPiBrain({ apiKey: 'k', model: 'm', fetch, lang: 'en', retry: instant })
+    const ev = await collect(brain.run({ system: 's', messages: [] }, noop))
+    expect(calls.length).toBe(1)
+    expect(ev.at(-1)).toEqual({ kind: 'turn_end', stop: 'error', reason: 'rate_limit' })
+    expect(ev[0]).toEqual({ kind: 'text', text: expect.stringContaining('60 seconds') })
+  })
+
+  it('tells the user about a 429 with no Retry-After at once, without retrying', async () => {
+    const { fetch, calls } = stubFetch([
+      new Response(null, { status: 429 }),
+      sseResponse(ANTHROPIC_PLAIN_TEXT),
+    ])
+    const brain = createPiBrain({ apiKey: 'k', model: 'm', fetch, retry: instant })
+    const ev = await collect(brain.run({ system: 's', messages: [] }, noop))
+    expect(calls.length).toBe(1)
+    expect(ev.at(-1)).toEqual({ kind: 'turn_end', stop: 'error', reason: 'rate_limit' })
+    expect(ev[0]?.kind).toBe('text')
+  })
+
+  it('an exhausted quota is never retried, even with a short Retry-After', async () => {
+    const { fetch, calls } = stubFetch([
+      new Response(
+        '{"error":{"code":"insufficient_quota","message":"You exceeded your current quota, please check your plan and billing details."}}',
+        { status: 429, headers: { 'retry-after': '1' } },
+      ),
+      sseResponse(ANTHROPIC_PLAIN_TEXT),
+    ])
+    const brain = createPiBrain({ apiKey: 'k', model: 'm', fetch, lang: 'en', retry: instant })
+    const ev = await collect(brain.run({ system: 's', messages: [] }, noop))
+    expect(calls.length).toBe(1)
+    expect(ev.at(-1)).toEqual({ kind: 'turn_end', stop: 'error', reason: 'quota' })
+    expect(ev[0]).toEqual({ kind: 'text', text: expect.stringContaining('run out of credit') })
+  })
+
+  it('an empty credit balance refused with a 400 is a quota error', async () => {
+    const { fetch } = stubFetch([
+      new Response(
+        '{"type":"error","error":{"type":"invalid_request_error","message":"Your credit balance is too low to access the API."}}',
+        { status: 400 },
+      ),
+    ])
+    const brain = createPiBrain({ apiKey: 'k', model: 'm', fetch, retry: instant })
+    const ev = await collect(brain.run({ system: 's', messages: [] }, noop))
+    expect(ev.at(-1)).toEqual({ kind: 'turn_end', stop: 'error', reason: 'quota' })
+  })
+
+  it('a rate-limit error inside the stream is told to the user', async () => {
+    const { fetch } = stubFetch([
+      sseResponse([
+        'data: {"type":"message_start"}',
+        'data: {"type":"error","error":{"type":"rate_limit_error","message":"slow down"}}',
+      ]),
+    ])
+    const brain = createPiBrain({ apiKey: 'k', model: 'm', fetch, lang: 'en', retry: instant })
+    const ev = await collect(brain.run({ system: 's', messages: [] }, noop))
+    expect(ev.at(-1)).toEqual({ kind: 'turn_end', stop: 'error', reason: 'rate_limit' })
+    expect(ev.at(-2)?.kind).toBe('text')
+  })
+
+  it('gives up on a 5xx that asks for a wait longer than the cap', async () => {
+    const { fetch, calls } = stubFetch([
+      new Response(null, { status: 503, headers: { 'retry-after': '600' } }),
+      sseResponse(ANTHROPIC_PLAIN_TEXT),
+    ])
+    const brain = createPiBrain({ apiKey: 'k', model: 'm', fetch, retry: instant })
+    const ev = await collect(brain.run({ system: 's', messages: [] }, noop))
+    expect(calls.length).toBe(1)
+    expect(ev).toEqual([{ kind: 'turn_end', stop: 'error', reason: 'provider' }])
+  })
+
+  it('does not retry a 401, says the key is the problem, and ends with error', async () => {
     const { fetch, calls } = stubFetch([
       new Response(JSON.stringify({ error: 'unauthorized' }), { status: 401 }),
       sseResponse(ANTHROPIC_PLAIN_TEXT),
     ])
-    const brain = createPiBrain({
-      apiKey: 'bad',
-      model: 'm',
-      fetch,
-      retry: { retries: 2, baseDelayMs: 0, sleep: () => Promise.resolve() },
-    })
+    const brain = createPiBrain({ apiKey: 'bad', model: 'm', fetch, retry: instant })
     const ev = await collect(brain.run({ system: 's', messages: [] }, noop))
     expect(calls.length).toBe(1)
-    expect(ev).toEqual([{ kind: 'turn_end', stop: 'error' }])
+    expect(ev.at(-1)).toEqual({ kind: 'turn_end', stop: 'error', reason: 'auth' })
+    // the key itself never shows up in what the user is told
+    expect(JSON.stringify(ev)).not.toContain('bad')
   })
 })
 

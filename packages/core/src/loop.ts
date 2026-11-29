@@ -15,13 +15,36 @@ export type TurnEvent =
    * API-key and scripted brains end their round on a tool call and let the loop execute it and re-invoke).
    */
   | { kind: 'tool_call'; call: ToolCall; serviced?: boolean }
-  | { kind: 'turn_end'; stop: 'done' | 'tool' | 'error' | 'aborted' }
+  | {
+      kind: 'turn_end'
+      stop: 'done' | 'tool' | 'error' | 'aborted'
+      /** Why an 'error' stop happened, when the brain knows (e.g. the provider's rate limit or an exhausted quota). */
+      reason?: TurnErrorReason
+    }
+
+/** A known cause of a turn ending in error, so the daemon can tell the user what happened without retrying. */
+export type TurnErrorReason = 'rate_limit' | 'quota' | 'auth' | 'network' | 'provider'
+
+/** One transcript entry. `content` is always the plain text; the optional fields keep tool calls paired. */
+export interface TurnMessage {
+  role: 'user' | 'assistant' | 'tool'
+  content: string
+  /** On an assistant entry: the tool calls the brain made in that reply, in order. */
+  toolCalls?: ToolCall[]
+  /** On a tool entry: the id of the call this is the result of. */
+  toolCallId?: string
+  /** On a tool entry: the tool failed. */
+  isError?: boolean
+}
 
 export interface TurnInput {
   /** The system prompt + skills already assembled for this turn. */
   system: string
-  /** The running transcript the adapter will map to the brain's own format. */
-  messages: { role: 'user' | 'assistant' | 'tool'; content: string }[]
+  /**
+   * The running transcript the adapter will map to the brain's own format. A brain that speaks native tool blocks
+   * (the API-key path) pairs a tool entry with its call through `toolCalls` / `toolCallId` when they are present.
+   */
+  messages: TurnMessage[]
 }
 
 /** How the daemon feeds tool results back and steers a run mid-turn. */

@@ -44,6 +44,75 @@ export interface GatedAction {
   merchantKnown?: boolean
 }
 
+/** A JSON Schema object for a tool's arguments. Kept loose: only plain object schemas are emitted. */
+export interface ToolInputSchema {
+  type: 'object'
+  properties: Record<string, unknown>
+  required?: string[]
+  additionalProperties?: boolean
+}
+
+/**
+ * The argument schema of each tool, matching exactly what the engine's handler reads off a call (`code.code`,
+ * `ask.question`, `approve.label`, `task.title`, memory's free-form op). The single source for every brain that
+ * declares tools to a model: the MCP server (subscription CLIs) and the API-key brain.
+ */
+export const TOOL_INPUT_SCHEMAS: Record<ToolName, ToolInputSchema> = {
+  code: {
+    type: 'object',
+    properties: {
+      code: {
+        type: 'string',
+        description:
+          'JavaScript/TypeScript to run in the sandbox. The page/vault/pc/fs hands are in scope; acting calls pass the autonomy gate.',
+      },
+    },
+    required: ['code'],
+    additionalProperties: false,
+  },
+  ask: {
+    type: 'object',
+    properties: { question: { type: 'string', description: 'The question to put to the user.' } },
+    required: ['question'],
+    additionalProperties: false,
+  },
+  approve: {
+    type: 'object',
+    properties: {
+      label: { type: 'string', description: 'What the user is approving, e.g. "Send 50,000 won".' },
+    },
+    required: ['label'],
+    additionalProperties: false,
+  },
+  task: {
+    type: 'object',
+    properties: {
+      title: { type: 'string', description: 'A short title for the background task or subagent.' },
+    },
+    required: ['title'],
+    additionalProperties: false,
+  },
+  memory: {
+    type: 'object',
+    properties: {
+      op: { type: 'string', description: 'search or write.' },
+      text: { type: 'string', description: 'The query to search, or the note to write.' },
+    },
+    additionalProperties: true,
+  },
+}
+
+/** The argument schema for a tool; a permissive object for a name outside the fixed set. */
+export function toolInputSchema(name: string): ToolInputSchema {
+  return (
+    (TOOL_INPUT_SCHEMAS as Record<string, ToolInputSchema>)[name] ?? {
+      type: 'object',
+      properties: {},
+      additionalProperties: true,
+    }
+  )
+}
+
 export const TOOLS: ToolSpec[] = [
   {
     name: 'code',

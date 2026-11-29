@@ -3,31 +3,96 @@
 // tools as functions, and converts the chunk deltas into TurnEvents. Function-call arguments arrive split across
 // chunks, so they are accumulated by index and emitted once the stream ends.
 
-import type { ToolCall, ToolName, ToolSpec, TurnEvent, TurnInput } from '@dool2/core'
+import {
+  type ToolCall,
+  type ToolName,
+  type ToolSpec,
+  type TurnErrorReason,
+  type TurnEvent,
+  type TurnInput,
+  toolInputSchema,
+} from '@dool2/core'
 import type { BuildRequestArgs, Provider, ProviderRequest } from '../types.js'
 
-interface WireMessage {
-  role: 'system' | 'user' | 'assistant'
-  content: string
-}
+type WireMessage =
+  | { role: 'system' | 'user'; content: string }
+  | {
+      role: 'assistant'
+      content: string | null
+      tool_calls?: Array<{ id: string; type: 'function'; function: { name: string; arguments: string } }>
+    }
+  | { role: 'tool'; tool_call_id: string; content: string }
 
-function toWireMessages(input: TurnInput): WireMessage[] {
+/**
+ * Map our transcript to Chat Completions messages, so the model sees its own tool calls and their results:
+ *   - an assistant entry carries `tool_calls` (from `toolCalls`);
+ *   - a tool entry becomes a `tool` message paired by `toolCallId` (or, without an id, the oldest call still waiting);
+ *   - a call that never got a result is closed with an error result, since the API refuses an unanswered call;
+ *   - a user entry that arrives while calls are still waiting is held until they are answered (tool messages must
+ *     follow their assistant message directly);
+ *   - a tool entry with no call to pair with (a transcript without call ids) falls back to labelled user text.
+ */
+export function toWireMessages(input: TurnInput): WireMessage[] {
   const out: WireMessage[] = []
   if (input.system) out.push({ role: 'system', content: input.system })
-  for (const m of input.messages) {
-    const role: 'user' | 'assistant' = m.role === 'assistant' ? 'assistant' : 'user'
-    out.push({ role, content: m.content })
+  let open: string[] = []
+  let held: string[] = []
+  const flushHeld = (): void => {
+    for (const text of held) out.push({ role: 'user', content: text })
+    held = []
   }
+  const closeOpen = (): void => {
+    for (const id of open) out.push({ role: 'tool', tool_call_id: id, content: 'Error: no result.' })
+    open = []
+    flushHeld()
+  }
+  for (const m of input.messages) {
+    if (m.role === 'assistant') {
+      closeOpen()
+      const calls = (m.toolCalls ?? []).map((c) => ({
+        id: c.id,
+        type: 'function' as const,
+        function: { name: c.name, arguments: JSON.stringify(c.args ?? {}) },
+      }))
+      if (!m.content && !calls.length) continue
+      out.push({
+        role: 'assistant',
+        content: m.content || null,
+        ...(calls.length ? { tool_calls: calls } : {}),
+      })
+      open = calls.map((c) => c.id)
+    } else if (m.role === 'tool') {
+      const id = m.toolCallId ? (open.includes(m.toolCallId) ? m.toolCallId : undefined) : open[0]
+      if (id) {
+        open = open.filter((o) => o !== id)
+        out.push({
+          role: 'tool',
+          tool_call_id: id,
+          content: m.isError ? `Error: ${m.content}` : m.content || 'Empty result.',
+        })
+        if (!open.length) flushHeld()
+      } else if (m.content) {
+        const text = `Tool result:\n${m.content}`
+        if (open.length) held.push(text)
+        else out.push({ role: 'user', content: text })
+      }
+    } else if (m.content) {
+      if (open.length) held.push(m.content)
+      else out.push({ role: 'user', content: m.content })
+    }
+  }
+  closeOpen()
   return out
 }
 
+/** Declare each tool as a function with its real argument schema (@dool2/core TOOL_INPUT_SCHEMAS). */
 function toWireTools(tools: ToolSpec[]): unknown[] {
   return tools.map((t) => ({
     type: 'function',
     function: {
       name: t.name,
       description: t.description,
-      parameters: { type: 'object', properties: {}, additionalProperties: true },
+      parameters: toolInputSchema(t.name),
     },
   }))
 }
@@ -51,7 +116,7 @@ function buildRequest(args: BuildRequestArgs): ProviderRequest {
 }
 
 interface OpenAIChunk {
-  error?: { message?: string }
+  error?: { message?: string; code?: string | null; type?: string | null }
   choices?: Array<{
     finish_reason?: string | null
     delta?: {
@@ -84,12 +149,17 @@ function parseArgs(json: string): unknown {
 
 async function* parseStream(events: AsyncIterable<unknown>): AsyncGenerator<TurnEvent> {
   const pending = new Map<number, PendingTool>()
-  let errored = false
+  let errored: TurnErrorReason | undefined
 
   for await (const raw of events) {
     const chunk = raw as OpenAIChunk
     if (chunk.error) {
-      errored = true
+      const code = `${chunk.error.code ?? ''} ${chunk.error.type ?? ''}`
+      errored = /insufficient_quota/.test(code)
+        ? 'quota'
+        : /rate_limit/.test(code)
+          ? 'rate_limit'
+          : 'provider'
       continue
     }
     const choice = chunk.choices?.[0]
@@ -115,7 +185,7 @@ async function* parseStream(events: AsyncIterable<unknown>): AsyncGenerator<Turn
     yield { kind: 'tool_call', call }
   }
 
-  if (errored) yield { kind: 'turn_end', stop: 'error' }
+  if (errored) yield { kind: 'turn_end', stop: 'error', reason: errored }
   else yield { kind: 'turn_end', stop: calls.length > 0 ? 'tool' : 'done' }
 }
 
