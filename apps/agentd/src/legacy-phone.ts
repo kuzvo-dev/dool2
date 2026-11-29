@@ -171,6 +171,8 @@ interface LegacyPhone {
 interface TurnState {
   aborted: boolean
   thinking?: boolean
+  /** The finish check is judging the answer now (the app keeps it in the progress card, `checking`). */
+  checking?: boolean
 }
 
 export interface LegacyPhoneLinkOptions {
@@ -686,18 +688,26 @@ export class LegacyPhoneLink {
     let answer = ''
     // Stopped while the messages above were going out: the engine turn never starts.
     if (turn.aborted) return
+    // Events are mapped one after another, so the work line keeps the turn's order even when a step first updates
+    // the status (checking) and then names itself.
+    let mapped: Promise<void> = Promise.resolve()
     try {
       await this.#agentd.send(text, {
         history,
         onEvent: (ev) => {
-          void this.#onEvent(turn, ev, (chunk) => {
-            answer += chunk
-          })
+          mapped = mapped
+            .then(() =>
+              this.#onEvent(turn, ev, (chunk) => {
+                answer += chunk
+              }),
+            )
+            .catch(() => {})
         },
       })
     } catch (err) {
       this.#log(`v1 chat turn failed: ${(err as Error).message}`)
     }
+    await mapped
 
     // Finalize. On a cancel we already cleared busy and sent `end`, and we drop the (now meaningless) answer.
     if (!turn.aborted) {
@@ -735,6 +745,8 @@ export class LegacyPhoneLink {
    *   - `text`          -> a streamed assistant chunk, accumulated for the saved answer (coalesced by the engine).
    *   - `approvalNeeded`-> a short "waiting for approval" status that leads into the signable card (announceApproval).
    *   - `blocked`       -> a short status for a hard-cap refusal (the reason itself is internal, kept off the wire).
+   *   - `status`        -> thinking / checking (also `conversation-status.checking`) / continuing / compacting steps.
+   *   - `contract`      -> "working out what to do"; `finish_check` pass -> "wrapping up"; `handoff` start -> waiting.
    * `tool_result`, `gate` (its user-facing outcome rides `approvalNeeded`/`blocked`), `notice`, `draft` and `turn_end`
    * stay internal: the shipped work line has no shape for per-step done/failed or a free status, and {@link #runTurn}
    * already clears busy and closes the stream when the turn ends. Once the turn is cancelled, nothing more is forwarded.
@@ -772,6 +784,41 @@ export class LegacyPhoneLink {
         // A hard-cap refusal: a short status the user understands (the answer text that follows says more).
         turn.thinking = false
         return this.#broadcastStep({ title: workStatus('blocked') })
+      case 'status':
+        // The engine's in-place progress (ADR 0053): thinking / checking / continuing / compacting.
+        if (ev.phase === 'thinking') {
+          if (turn.thinking) return
+          turn.thinking = true
+          return this.#broadcastStep({ title: workStatus('thinking') })
+        }
+        turn.thinking = false
+        if (ev.phase === 'checking') {
+          turn.checking = true
+          await this.#broadcastStatus()
+          return this.#broadcastStep({ title: workStatus('checking') })
+        }
+        if (ev.phase === 'continuing') {
+          turn.checking = false
+          await this.#broadcastStatus()
+          return this.#broadcastStep({ title: workStatus('continuing') })
+        }
+        return this.#broadcastStep({ title: workStatus('compacting') })
+      case 'contract':
+        // The task contract (ADR 0052): a "working out what to do" step. Its text stays internal.
+        turn.thinking = false
+        return this.#broadcastStep({ title: workStatus('planning') })
+      case 'finish_check':
+        // A verdict: pass -> wrapping up; continue -> the `continuing` status says it; skip/stuck stay internal.
+        if (ev.outcome !== 'pass') return
+        turn.thinking = false
+        turn.checking = false
+        await this.#broadcastStatus()
+        return this.#broadcastStep({ title: workStatus('wrappingUp') })
+      case 'handoff':
+        // The hand-off card itself is a saved tool message (see the constructor); the work line says it waits.
+        if (ev.state !== 'start') return
+        turn.thinking = false
+        return this.#broadcastStep({ title: workStatus('handoff') })
       default:
         // tool_result / notice / gate / draft / turn_end: not part of the shipped app's live work line (see above).
         return
@@ -1270,7 +1317,13 @@ export class LegacyPhoneLink {
 
   /** Tell every paired phone whether the conversation is answering and what is queued. */
   async #broadcastStatus(): Promise<void> {
-    return this.#broadcast({ kind: 'conversation-status', busy: this.#busy, queued: [...this.#queued] })
+    const checking = this.#busy && this.#turn?.checking === true
+    return this.#broadcast({
+      kind: 'conversation-status',
+      busy: this.#busy,
+      queued: [...this.#queued],
+      ...(checking ? { checking } : {}),
+    })
   }
 
   /**
