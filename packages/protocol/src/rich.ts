@@ -442,8 +442,31 @@ export function toolPlace(name: string, input?: unknown, here?: string): string 
  * (toolAct's shape): Dool2 reasoning, waiting for a phone approval, and an action a hard cap refused. The daemon shows
  * these to the shipped phone app so a turn is not silent between the tool steps (legacy-phone.ts).
  */
-const WORK_STATUS: Record<'thinking' | 'awaitingApproval' | 'blocked', Record<Lang, string>> = {
+const WORK_STATUS: Record<
+  | 'thinking'
+  | 'awaitingApproval'
+  | 'blocked'
+  | 'planning'
+  | 'checking'
+  | 'continuing'
+  | 'compacting'
+  | 'wrappingUp'
+  | 'handoff',
+  Record<Lang, string>
+> = {
   thinking: { ko: '생각하는', en: 'Thinking' },
+  /** The task contract was made from the request (ADR 0052). */
+  planning: { ko: '할 일을 정리하는', en: 'Working out what to do' },
+  /** The finish check is judging the answer before it is final (ADR 0052). */
+  checking: { ko: '끝내기 전에 한 번 더 확인하는', en: 'Double-checking before finishing' },
+  /** The finish check found something left, and the turn goes on. */
+  continuing: { ko: '남은 일이 있어 이어서 하는', en: 'Carrying on with what is left' },
+  /** A long turn's context was folded to fit. */
+  compacting: { ko: '긴 대화를 정리하는', en: 'Tidying up a long conversation' },
+  /** The finish check passed: the answer is coming. */
+  wrappingUp: { ko: '마무리하는', en: 'Wrapping up' },
+  /** A tab was handed to the person for a CAPTCHA or an identity check (ADR 0056). */
+  handoff: { ko: '직접 해 주시길 기다리는', en: 'Waiting for you to do a step' },
   awaitingApproval: { ko: '승인 기다리는', en: 'Waiting for approval' },
   blocked: { ko: '막혀서 못 한 일 알리는', en: 'Reporting what it could not do' },
 }

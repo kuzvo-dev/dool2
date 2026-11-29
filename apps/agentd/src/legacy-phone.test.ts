@@ -23,7 +23,7 @@ import {
 import { approvalSignText, approveKeysSignText } from '@dool2/protocol/link'
 import { makeFakeBridges, type PageSnapshot } from '@dool2/sandbox'
 import { beforeEach, describe, expect, it } from 'vitest'
-import { Agentd } from './agentd.js'
+import { Agentd, type AgentdEvent, type SendOptions, type SendResult } from './agentd.js'
 import { HandoffController } from './handoff.js'
 import { LegacyPhoneLink } from './legacy-phone.js'
 
@@ -716,5 +716,122 @@ describe('v1-compat remote screen of a handed-over tab (ADR 0056)', () => {
     const screens = got.flatMap((m) => (m.kind === 'screen' ? [m] : []))
     expect(screens[0]?.error).toBeTruthy()
     expect(screens.some((m) => m.shot === 'SHOT')).toBe(true)
+  })
+})
+
+describe('phone live status (ADR 0052/0053)', () => {
+  /** An Agentd whose turn replays a fixed list of events, so the phone mapping is checked without a model. */
+  class ReplayAgentd extends Agentd {
+    constructor(private readonly events: AgentdEvent[]) {
+      super({ brain: textBrain(''), bridges: makeFakeBridges() })
+    }
+    override async send(_message: string, opts: SendOptions = {}): Promise<SendResult> {
+      for (const e of this.events) opts.onEvent?.(e)
+      await new Promise((r) => setTimeout(r, 0))
+      return {
+        system: '',
+        transcript: [],
+        gateDecisions: [],
+        notices: [],
+        approvalsNeeded: [],
+        blocked: [],
+        stop: 'done',
+      }
+    }
+  }
+
+  it('maps thinking, the contract, checking, continuing, wrapping up and compacting to the work line', async () => {
+    const pc = await generateDevice(true)
+    const agentd = new ReplayAgentd([
+      { type: 'status', phase: 'thinking' },
+      { type: 'thinking', text: 'hmm' },
+      { type: 'contract', goal: 'g', doneWhen: [], needsPerson: [], risky: false },
+      { type: 'status', phase: 'checking' },
+      { type: 'finish_check', outcome: 'continue', missing: ['x'], unsourced: [], continues: 1 },
+      { type: 'status', phase: 'continuing' },
+      { type: 'status', phase: 'compacting' },
+      { type: 'status', phase: 'checking' },
+      { type: 'finish_check', outcome: 'pass', missing: [], unsourced: [], continues: 1 },
+      { type: 'text', text: 'Done.' },
+    ])
+    let phone: V1Phone | undefined
+    const link = new LegacyPhoneLink({
+      keys: pc,
+      agentd,
+      secret: SECRET,
+      relayUrl: 'https://relay.example.com',
+      send: (env) => phone?.outbox.push(env),
+    })
+    phone = new V1Phone(link, pc.id, pc.boxPub)
+    await phone.init()
+    await phone.pair()
+    await phone.ask('book it')
+    const msgs = await phone.received()
+    const steps = streams(msgs).flatMap((e) =>
+      e.type === 'agent' && e.event.type === 'tool' && e.event.title ? [e.event.title] : [],
+    )
+    expect(steps).toEqual([
+      '생각하는',
+      '할 일을 정리하는',
+      '끝내기 전에 한 번 더 확인하는',
+      '남은 일이 있어 이어서 하는',
+      '긴 대화를 정리하는',
+      '끝내기 전에 한 번 더 확인하는',
+      '마무리하는',
+    ])
+    // While the check judges the draft the app keeps it in the progress card; it ends idle and not checking.
+    const status = msgs.filter(
+      (m): m is Extract<PcToPhone, { kind: 'conversation-status' }> => m.kind === 'conversation-status',
+    )
+    expect(status.some((s) => s.checking === true)).toBe(true)
+    expect(status.at(-1)).toMatchObject({ busy: false })
+    expect(status.at(-1)?.checking).toBeUndefined()
+  })
+
+  it('a message sent from the phone mid-turn is steered into the running turn, not queued', async () => {
+    let release = (): void => {}
+    const gate = new Promise<void>((r) => {
+      release = r
+    })
+    const seen: { role: string; content: string }[][] = []
+    let round = 0
+    const brain: Brain = {
+      id: 'pi',
+      label: 'slow',
+      async ready() {
+        return true
+      },
+      async *run(input) {
+        seen.push(input.messages.map((m) => ({ role: m.role, content: m.content })))
+        if (round++ === 0) {
+          await gate
+          yield { kind: 'tool_call', call: { id: 'm1', name: 'memory', args: { op: 'find' } } }
+          yield { kind: 'turn_end', stop: 'tool' }
+          return
+        }
+        yield { kind: 'text', text: 'Saturday it is.' }
+        yield { kind: 'turn_end', stop: 'done' }
+      },
+    }
+    const h = await setup(brain)
+    await h.phone.pair()
+    const running = h.phone.ask('book Friday')
+    for (let i = 0; i < 20 && !h.agentd.running; i++) await new Promise((r) => setTimeout(r, 5))
+    expect(h.agentd.running).toBe(true)
+    await h.phone.ask('make it Saturday')
+    release()
+    await running
+
+    expect(seen[1]?.some((m) => m.role === 'user' && m.content === 'make it Saturday')).toBe(true)
+    const msgs = await h.phone.received()
+    const saved = streams(msgs).flatMap((e) =>
+      e.type === 'saved' && e.message.role === 'user' ? [e.message.text] : [],
+    )
+    expect(saved).toEqual(['book Friday', 'make it Saturday'])
+    const status = msgs.filter(
+      (m): m is Extract<PcToPhone, { kind: 'conversation-status' }> => m.kind === 'conversation-status',
+    )
+    expect(status.every((s) => s.queued.length === 0)).toBe(true)
+    expect(streamedText(msgs)).toContain('Saturday it is.')
   })
 })
