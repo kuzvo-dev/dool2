@@ -34,6 +34,11 @@ export function chromiumArgs(o: ChromiumArgsOptions): string[] {
     // person's Chrome with the Dool2 extension never does. This turns only that flag off; the browser still says
     // plainly that it is Chromium
     '--disable-blink-features=AutomationControlled',
+    // The page window sits off-screen or behind the person's windows. Without these, Chromium treats such a window as
+    // occluded and stops rendering it: clicks are never delivered and no screencast frame arrives (seen on Linux, where
+    // nothing pulls the window back on screen; Windows computes occlusion too)
+    '--disable-backgrounding-occluded-windows',
+    '--disable-renderer-backgrounding',
   ]
   // macOS: keep the profile's cookie key out of the OS keychain (no login-password prompt; Dool2 keeps it later,
   // ADR 0046), and keep Chromium away from the OS notification center: on its first start it registers there and macOS
