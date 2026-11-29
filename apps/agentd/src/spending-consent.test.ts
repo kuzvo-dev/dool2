@@ -203,6 +203,29 @@ describe('code-enforced spending cap at full-auto', () => {
     expect(agentd.spending().effectiveCapKrw).toBe(30_000)
   })
 
+  it('a known-merchant pay whose amount cannot be read -> sign (not notify), nothing spent', async () => {
+    const fake = makeFakeBridges()
+    fake.page.snapshot = async (): Promise<PageSnapshot> => ({
+      url: 'https://shop-a.example.com/checkout',
+      title: 'Checkout',
+      nodes: [{ ref: 'e2', role: 'button', name: 'Pay now' }],
+    })
+    const agentd = new Agentd({
+      brain: payBrain(),
+      bridges: fake,
+      level: 'full',
+      spendingCap: { amountKrw: 1_000, period: 'day' },
+      merchants: known('shop-a.example.com'),
+    })
+    const result = await agentd.send('pay for the order', { url: 'https://shop-a.example.com/checkout' })
+    const pay = result.gateDecisions.find((g) => g.tier === 'pay')
+    expect(pay?.amountKrw).toBeUndefined()
+    expect(pay?.decision).toBe('sign')
+    expect(result.approvalsNeeded).toHaveLength(1)
+    expect(fake.calls).not.toContain('page.click:e2')
+    expect(agentd.spending().spentThisPeriod).toBe(0)
+  })
+
   it('period rollover (fake clock) resets the spent total', async () => {
     let clock = new Date(2026, 0, 1, 9, 0, 0).getTime() // Jan 1, 09:00 local
     const agentd = new Agentd({
