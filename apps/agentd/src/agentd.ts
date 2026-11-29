@@ -43,6 +43,7 @@ import {
 import {
   type ActionClassifier,
   type ApprovalOutcome,
+  assembleSystemPrompt,
   CacheTracker,
   checkMemoryWrite,
   createSideJobs,
@@ -1092,6 +1093,22 @@ export class Agentd {
   /** The routines the `routines` hand works on (ADR 0074): the runner the schedule screen drives. */
   useRoutines(runner: ProactiveRunner | undefined): void {
     this.#routines = runner
+  }
+
+  /**
+   * Start the brain ahead of the next message (ADR 0073): the app opened, or the person started typing on the PC or
+   * opened the phone. Best effort and cheap to repeat: a brain that is already up, or a turn that is running, makes it a
+   * no-op. The system prompt is the one the next turn carries (base + pinned; skills ride with the message, 0059).
+   */
+  async prewarm(): Promise<void> {
+    if (this.#run || !this.#brain.prewarm) return
+    try {
+      const skills = this.#recipes
+        ? [...currentSkills(this.#skills), ...this.#recipes.skills()]
+        : currentSkills(this.#skills)
+      const { system } = assembleSystemPrompt({ message: '' }, skills, {})
+      await this.#brain.prewarm({ system })
+    } catch {}
   }
 
   /** Wait for a background task to end (tests, shutdown). */

@@ -47,6 +47,7 @@ interface PendingCard {
 }
 
 interface Dool2Api {
+  typing?: () => Promise<void>
   config(): Promise<{ lang: Lang; level: AutonomyLevel; smoke: boolean; view: string }>
   pairing(): Promise<{
     code: string
@@ -320,6 +321,14 @@ function buildComposer(): HTMLFormElement {
   form.addEventListener('submit', (e) => {
     e.preventDefault()
     void submit(input.value)
+  })
+  // Typing starts the AI ahead of the message (ADR 0073); at most every 20 s, the daemon ignores a warm one anyway.
+  let warmedAt = 0
+  input.addEventListener('input', () => {
+    const now = Date.now()
+    if (now - warmedAt < 20_000) return
+    warmedAt = now
+    void api.typing?.().catch(() => {})
   })
   return form
 }

@@ -29,4 +29,10 @@ export interface Brain {
    * fresh. Optional: without it, sub-agents run on this brain.
    */
   subAgent?(opts: { kind: 'explore' | 'work' }): Brain
+  /**
+   * Start what the first turn would start (the resident Claude program and its tool server), so the next message
+   * skips the start-up (ADR 0073). `system` is the system prompt the next turn will carry; a different one restarts
+   * as usual. Optional and best effort: it never fails, and a brain with nothing to start ignores it.
+   */
+  prewarm?(input: { system: string }): Promise<void>
 }

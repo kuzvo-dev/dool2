@@ -366,6 +366,12 @@ function registerIpc(): void {
     }
   })
 
+  // The person started typing: start the AI ahead of the message (ADR 0073). Best effort, never waits on the brain.
+  ipcMain.handle('dool2:typing', () => {
+    if (!session || SMOKE) return
+    void session.agentd.prewarm()
+  })
+
   ipcMain.handle('dool2:send', async (_e, text: string) => {
     if (!session || !win) return
     const w = win
@@ -397,10 +403,13 @@ function registerIpc(): void {
   ipcMain.handle('dool2:set-brain', async (_e, choice: string, apiKey?: string) => {
     if (SMOKE || !brains) return { ok: false, error: 'not-ready' }
     if (!['claude', 'codex', 'pi', 'demo'].includes(choice)) return { ok: false, error: 'not-ready' }
-    return brains.choose(
+    const r = await brains.choose(
       choice as 'claude' | 'codex' | 'pi' | 'demo',
       typeof apiKey === 'string' ? apiKey : undefined,
     )
+    // The new AI starts now, ahead of the next message (ADR 0073).
+    void session?.agentd.prewarm()
+    return r
   })
 
   ipcMain.handle('dool2:set-level', (_e, next: AutonomyLevel) => {
@@ -554,6 +563,8 @@ app.whenReady().then(async () => {
   await startRelayIfConfigured()
   win = await createWindow()
   startProactive()
+  // The app opened: start the AI now, so the first message skips its start (ADR 0073).
+  if (!SMOKE) void session.agentd.prewarm()
 
   if (SMOKE) await smoke(win)
 })

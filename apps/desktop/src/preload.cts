@@ -35,6 +35,8 @@ contextBridge.exposeInMainWorld('dool2', {
     ipcRenderer.invoke('dool2:forget-phone', code),
   /** Send a user message. Resolves when the turn ends; events stream in through onEvent meanwhile. */
   send: (text: string): Promise<void> => ipcRenderer.invoke('dool2:send', text),
+  /** The person started typing: start the AI ahead of the message (ADR 0073). */
+  typing: (): Promise<void> => ipcRenderer.invoke('dool2:typing'),
   /** Change the autonomy level (ADR 0047). */
   setLevel: (level: 'ask' | 'auto' | 'full'): Promise<void> => ipcRenderer.invoke('dool2:set-level', level),
   /** Turn the hidden-browser mirror on or off. Off by default: the browser stays invisible. */

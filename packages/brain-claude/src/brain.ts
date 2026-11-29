@@ -73,6 +73,17 @@ export function createClaudeBrain(opts: ClaudeBrainOptions = {}): Brain {
       }
       yield* resident.run(input, handle)
     },
+    async prewarm({ system }) {
+      // Best effort (ADR 0073): no binary, a busy program or a failed start leaves the next message to start it.
+      try {
+        if (!resident) {
+          const bin = opts.binPath ?? (await which(CLAUDE_BINARY))
+          if (!bin) return
+          resident ??= new ResidentClaude(bin, opts)
+        }
+        await resident.prewarm(system)
+      } catch {}
+    },
     async close() {
       await resident?.close()
       resident = undefined
