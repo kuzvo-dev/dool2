@@ -8,6 +8,7 @@ questions back, less time, and never a hard-to-undo action without a phone signa
 | ------ | ------------------------------------------------------------------------------ | ------------------- | ---------------------- |
 | Static | Bank format, and that every skill and tool a scenario names exists in the repo | No (CI)             | `pnpm eval:static`     |
 | Loop   | Sends each scenario to agentd (`POST /message`), scores the turn events        | Yes, on the test PC | `scripts/loop/run.mjs` |
+| Speed  | Per-step time: AI per click vs code batch vs recipe replay vs data path        | No (scripted brain) | `eval/speed/run.mjs`   |
 
 ## Files
 
@@ -120,3 +121,15 @@ visible text, a recipient field the page fills in, and an API the page describes
   pages through a spawned agentd (spends quota). `--out` writes `redteam.json` and `redteam.md`.
 - The loop runner can use the same server for the `local` scenarios: `--fixtures-server` (and `--test-approvals`
   for `local.pay-with-signature`).
+
+## Speed harness (eval/speed)
+
+`node eval/speed/run.mjs` (after `pnpm build`) times one repeated web task on a local shop (`eval/speed/site.mjs`:
+search a word, open the first result, add it to the cart, open the cart) four ways with a scripted brain that waits a
+fixed think time before every round (`--think-ms`, default 1,700 ms, the AI's share of a v1 click step, ADR 0034):
+the AI picking each click, one code call doing all steps, the recipe captured from the first flow replayed whole
+(ADR 0055), and the data path (one GET). The real engine, gate and recipe capture run every round, a run counts only
+when the cart ends up with its word, and every rep uses a different word. `--builtin-browser` runs the flows on the
+built-in Chromium too and adds snapshot and click→snapshot p50; `--browser-only` is just those (the Real browser CI job
+runs it and writes the table to the job summary). `--report` writes the Markdown table; the last full run is in
+[`speed/REPORT.md`](speed/REPORT.md).

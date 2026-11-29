@@ -104,6 +104,15 @@ describe('captureRecipe', () => {
     expect(c?.id).not.toBe(a?.id)
   })
 
+  it('names a recipe on a local address after the whole address', () => {
+    const local = runs.map((r) => ({
+      ...r,
+      code: r.code.replace('https://shop.test', 'http://127.0.0.1:8080'),
+    }))
+    const r = captureRecipe(turn(local))
+    expect(r?.id).toMatch(/^recipe-127-0-0-1-[0-9a-f]{8}$/)
+  })
+
   it('keeps nothing when the turn is not done or used the vault', () => {
     expect(captureRecipe({ ...turn(runs), finish: 'continue' })).toBeUndefined()
     expect(captureRecipe({ ...turn(runs), pendingApprovals: 1 })).toBeUndefined()
