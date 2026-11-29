@@ -31,11 +31,18 @@ import type {
 import type { HostBridges, SandboxLimits } from '@dool2/sandbox'
 import { type CacheRecord, CacheTracker } from './cache.js'
 import { type ActionClassifier, defaultClassify } from './classify.js'
-import { type CompactionInfo, type ContextOptions, contextHooks, estimateTokens } from './context.js'
+import {
+  type CompactionInfo,
+  type ContextOptions,
+  contextHooks,
+  estimateTokens,
+  SUMMARY_INSTRUCTIONS,
+} from './context.js'
 import { composeHooks, type LoopContext, type LoopHooks, type Message } from './hooks.js'
 import { profileFor } from './models.js'
 import { assembleSystemPrompt, type EngineSkill, type InjectedSkill } from './prompt.js'
 import { RunController } from './run-controller.js'
+import type { SideJobs } from './side-jobs.js'
 import { skillPrelude, withSkillRisk } from './skill-hand.js'
 import { type ApprovalOutcome, createToolRuntime, type GateDecisionLog } from './tool-runtime.js'
 
@@ -102,6 +109,11 @@ export interface EngineOptions {
    * part of a long turn into a summary instead of dropping it. `false` turns it off.
    */
   context?: (Partial<ContextOptions> & { contextWindow?: number }) | false
+  /**
+   * Side jobs on the small model (ADR 0051): the compaction summary, and the judge/contract calls of the finish
+   * check. Omitted → compaction drops the older part with a note instead of summarizing it.
+   */
+  sideJobs?: SideJobs
   /** Prompt-cache accounting across turns. The daemon keeps one per session; omitted → one per turn. */
   cache?: CacheTracker
 }
@@ -218,6 +230,17 @@ export async function runTurn(opts: EngineOptions, request: TurnRequest): Promis
     },
     contextOpts
       ? contextHooks({
+          ...(opts.sideJobs
+            ? {
+                summarize: (text: string, signal: AbortSignal) =>
+                  (opts.sideJobs as SideJobs).ask({
+                    role: 'summarize',
+                    system: SUMMARY_INSTRUCTIONS,
+                    prompt: text,
+                    signal,
+                  }),
+              }
+            : {}),
           ...contextOpts,
           contextWindow: contextOpts.contextWindow ?? profileFor(opts.brain.id, opts.model).contextWindow,
           fixedTokens: contextOpts.fixedTokens ?? estimateTokens(system) + 2_000,

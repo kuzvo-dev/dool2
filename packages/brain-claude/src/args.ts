@@ -32,7 +32,8 @@ export const CLAUDE_STREAM_FLAGS = [
 export function buildClaudeArgs(input: TurnInput, opts: ClaudeBrainOptions): string[] {
   const out: string[] = [...CLAUDE_STREAM_FLAGS]
   if (input.system) out.push('--append-system-prompt', input.system)
-  out.push('--model', opts.model || CLAUDE_DEFAULT_MODEL)
+  // A per-request model (a side job on the small model, ADR 0051) wins over the configured one.
+  out.push('--model', input.model || opts.model || CLAUDE_DEFAULT_MODEL)
   return out
 }
 

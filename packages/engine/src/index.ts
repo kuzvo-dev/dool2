@@ -34,12 +34,14 @@ export type {
   RoundSettings,
 } from './hooks.js'
 export { composeHooks } from './hooks.js'
-export type { ModelProfile } from './models.js'
-export { DEFAULT_PROFILE, MODEL_PROFILES, profileFor } from './models.js'
+export type { ModelProfile, ModelRole } from './models.js'
+export { DEFAULT_PROFILE, MODEL_PROFILES, modelForRole, profileFor, SIDE_ROLES } from './models.js'
 export type { AssembledPrompt, AssembleOptions, EngineSkill, InjectedSkill, PromptContext } from './prompt.js'
 export { assembleSystemPrompt, BASE_PROMPT } from './prompt.js'
 export { RunController } from './run-controller.js'
 export { scriptedBrain } from './scripted-brain.js'
+export type { SideJobOptions, SideJobRequest, SideJobs } from './side-jobs.js'
+export { createSideJobs, parseJsonObject } from './side-jobs.js'
 export { skillExtrasSection, skillPrelude, withSkillRisk } from './skill-hand.js'
 export type {
   ApprovalOutcome,
