@@ -50,18 +50,53 @@ interface PrepFake {
   h?: number
 }
 
+/** One element of a fake frame's live DOM: what the walk lists and what a ref binds to (by its backendNodeId `id`) */
+interface FakeEl {
+  id: number
+  role: string
+  name: string
+  /** Hidden now (e.g. a closed modal): still attached, not shown */
+  hidden?: boolean
+  /** Where it sits (its prep result); default: the frame's prep, else (100,200) 50×20 */
+  at?: PrepFake
+}
+
+/** Parse the marks of a walk text into fake elements, in order (what a real walk would have counted) */
+function elsFromText(text: string, idOf: (key: string) => number): FakeEl[] {
+  const out: FakeEl[] = []
+  const re = /\[((?:f\d+)?e\d+) (\S+?)(?: "([^"]*)")?\]/g
+  for (let m = re.exec(text); m !== null; m = re.exec(text)) {
+    const role = m[2] ?? ''
+    const name = m[3] ?? ''
+    out.push({ id: idOf(`${m[1]}|${role}|${name}`), role, name })
+  }
+  return out
+}
+
 /**
  * A fake CDP session (used both for a page and for a cross-origin child frame). It records every command, maps each
- * isolated world back to its frameId (so a per-frame walk/prep answers for the right frame), and returns canned
- * FRAME_WALK / prep / scroll values. No real JS or browser is involved.
+ * isolated world back to its frameId (so a per-frame walk/prep answers for the right frame), and keeps a tiny live DOM
+ * per frame: by default the elements named by the frame's walk text (in order), or whatever a test set with setLive to
+ * simulate the page changing after a snapshot. The walk returns those elements by reference (getProperties/describeNode
+ * hand out their backendNodeIds), resolveNode finds a node by id, and the prep function answers for the element found
+ * by node, index or role+name — the way PREP_FN would. No real JS or browser is involved.
  */
 class FakeSession {
   readonly sent: { method: string; params?: Record<string, unknown> }[] = []
   /** How many DOM walks (FRAME_WALK_FN callFunctionOn) this session ran — the cache spy asserts against it */
   walks = 0
+  /** The frame document's loaderId; bump it to simulate a navigation */
+  loaderId = 'L1'
   private readonly ctxFrame = new Map<number, string>()
   /** Contexts gone with their document (a navigation); a call into one fails the way DevTools does */
   private readonly dead = new Set<number>()
+  private readonly live = new Map<string, FakeEl[]>()
+  private readonly derived = new Map<string, { text: string; els: FakeEl[] }>()
+  private readonly nodes = new Map<number, { el: FakeEl; frameId: string }>()
+  private readonly walkObjects = new Map<string, { data: string; els: FakeEl[] }>()
+  private readonly ids = new Map<string, number>()
+  private nextId = 1000
+  private nextObj = 1
   /** Simulates the frame navigating: every isolated-world context made so far is gone */
   dropContexts(): void {
     for (const ctx of this.ctxFrame.keys()) this.dead.add(ctx)
@@ -74,51 +109,165 @@ class FakeSession {
     private readonly fallbackSnapshot?: string,
     private readonly fallbackPrep?: PrepFake,
   ) {}
+  /** The frame's live elements now (shown or not) */
+  liveOf(frameId: string): FakeEl[] {
+    const set = this.live.get(frameId)
+    if (set) return set
+    const w = this.frameWalk[frameId] ?? { text: this.fallbackSnapshot ?? '' }
+    // The same text keeps the same element objects (so a test can change one in place); new text derives new ones
+    const seen = this.derived.get(frameId)
+    if (seen && seen.text === w.text) return seen.els
+    const els = elsFromText(w.text, (key) => {
+      const k = `${frameId}|${key}`
+      let id = this.ids.get(k)
+      if (id === undefined) {
+        id = this.nextId++
+        this.ids.set(k, id)
+      }
+      return id
+    })
+    for (const el of els) this.nodes.set(el.id, { el, frameId })
+    this.derived.set(frameId, { text: w.text, els })
+    return els
+  }
+  /** Replace a frame's live DOM (the page changed after the snapshot); reuse elements from liveOf to keep their ids */
+  setLive(frameId: string, els: FakeEl[]): void {
+    for (const el of els) this.nodes.set(el.id, { el, frameId })
+    this.live.set(frameId, els)
+  }
+  /** A new element that was not there at snapshot time */
+  newEl(role: string, name: string, at?: PrepFake): FakeEl {
+    return { id: this.nextId++, role, name, ...(at ? { at } : {}) }
+  }
+  private prepAt(frameId: string, el: FakeEl): PrepFake {
+    return (
+      el.at ?? this.framePrep[frameId] ?? this.fallbackPrep ?? { found: true, x: 100, y: 200, w: 50, h: 20 }
+    )
+  }
+  /** What PREP_FN would answer for `el` (or no element) under `want` and `mode` */
+  private prep(
+    frameId: string,
+    el: FakeEl | undefined,
+    attached: boolean,
+    mode: string,
+    want: Record<string, unknown>,
+    index: number,
+  ) {
+    if (!el) return { found: false, count: 0 }
+    const at = this.prepAt(frameId, el)
+    if (at.found === false) return { found: false, count: 0 }
+    if (!attached) return { found: true, match: false, connected: false }
+    if (el.hidden || el.role !== want.role || el.name !== want.name)
+      return { found: true, match: false, connected: true, shown: !el.hidden, role: el.role, name: el.name }
+    if (mode === 'type')
+      return { found: true, match: true, index, tag: 'input', type: 'text', textField: true }
+    if (mode === 'scroll')
+      return {
+        found: true,
+        match: true,
+        index,
+        scroll: { target: 'box', before: 0, after: 300, max: 2000, atEnd: false },
+      }
+    return { found: true, match: true, index, ...at, tag: 'button', type: '', role: el.role, name: el.name }
+  }
   handle<T>(method: string, params: Record<string, unknown>): T {
     this.sent.push({ method, params })
     if (method === 'Page.getFrameTree')
-      return { frameTree: { frame: { id: this.topFrameId } } } as unknown as T
+      return { frameTree: { frame: { id: this.topFrameId, loaderId: this.loaderId } } } as unknown as T
     if (method === 'Page.createIsolatedWorld') {
       const ctx = this.nextCtx++
       this.ctxFrame.set(ctx, String(params.frameId ?? this.topFrameId))
       return { executionContextId: ctx } as unknown as T
     }
+    if (method === 'Runtime.getProperties') {
+      const w = this.walkObjects.get(String(params.objectId))
+      if (!w) throw new Error('Could not find object with given id')
+      return {
+        result: [
+          ...w.els.map((el, i) => ({
+            name: String(i),
+            value: { type: 'object', objectId: `node:${el.id}` },
+          })),
+          { name: 'length', value: { type: 'number', value: w.els.length } },
+          { name: 'data', value: { type: 'string', value: w.data } },
+        ],
+      } as unknown as T
+    }
+    if (method === 'DOM.describeNode') {
+      const id = Number(String(params.objectId).replace('node:', ''))
+      return { node: { backendNodeId: id } } as unknown as T
+    }
+    if (method === 'DOM.resolveNode') {
+      if (this.dead.has(Number(params.executionContextId)))
+        throw new Error('Cannot find context with specified id')
+      const id = Number(params.backendNodeId)
+      if (!this.nodes.has(id)) throw new Error('No node with given id found')
+      return { object: { objectId: `node:${id}` } } as unknown as T
+    }
     if (method === 'Runtime.callFunctionOn') {
       if (this.dead.has(Number(params.executionContextId)))
         throw new Error('Cannot find context with specified id')
       const fn = String(params.functionDeclaration ?? '')
+      const argv = ((params.arguments as { value?: unknown }[] | undefined) ?? []).map((a) => a.value)
+      if (typeof params.objectId === 'string' && params.objectId.startsWith('node:')) {
+        // PREP_FN with the bound node as `this`
+        const n = this.nodes.get(Number(params.objectId.replace('node:', '')))
+        const els = n ? this.liveOf(n.frameId).filter((e) => !e.hidden) : []
+        const attached = !!n && this.liveOf(n.frameId).includes(n.el)
+        const index = n ? els.indexOf(n.el) + 1 : 0
+        return {
+          result: {
+            value: this.prep(
+              n?.frameId ?? '',
+              n?.el,
+              attached,
+              String(argv[0]),
+              argv[2] as Record<string, unknown>,
+              index,
+            ),
+          },
+        } as unknown as T
+      }
       const frameId = this.ctxFrame.get(Number(params.executionContextId)) ?? this.topFrameId
       if (fn.includes('maxChars')) {
         this.walks++
         // scope is the 4th argument the caller passes to FRAME_WALK_FN
-        const argv = (params.arguments as { value?: unknown }[] | undefined) ?? []
-        const scope = String(argv[3]?.value ?? 'viewport')
+        const scope = String(argv[3] ?? 'viewport')
         const w = this.frameWalk[frameId] ?? { text: this.fallbackSnapshot ?? '', frames: [] }
         const text = scope === 'viewport' && w.viewportText !== undefined ? w.viewportText : w.text
-        return {
-          result: {
-            value: {
-              text,
-              frames: w.frames ?? [],
-              above: scope === 'viewport' ? (w.above ?? 0) : 0,
-              below: scope === 'viewport' ? (w.below ?? 0) : 0,
-            },
-          },
-        } as unknown as T
+        const els = this.liveOf(frameId).filter((e) => !e.hidden)
+        const data = JSON.stringify({
+          text,
+          frames: w.frames ?? [],
+          above: scope === 'viewport' ? (w.above ?? 0) : 0,
+          below: scope === 'viewport' ? (w.below ?? 0) : 0,
+          meta: els.map((e) => [e.role, e.name, 1]),
+        })
+        const objectId = `walk:${this.nextObj++}`
+        this.walkObjects.set(objectId, { data, els })
+        return { result: { type: 'object', objectId } } as unknown as T
       }
-      if (fn.includes('textField')) {
-        const p = this.framePrep[frameId] ?? this.fallbackPrep
+      if (fn.includes('want.by')) {
+        const mode = String(argv[0])
+        const want = argv[2] as Record<string, unknown>
+        const els = this.liveOf(frameId).filter((e) => !e.hidden)
+        if (want.by === 'index') {
+          const i = Number(want.index)
+          return { result: { value: this.prep(frameId, els[i - 1], true, mode, want, i) } } as unknown as T
+        }
+        const all = els.filter((e) => e.role === want.role && e.name === want.name)
+        if (all.length !== 1)
+          return { result: { value: { found: false, count: all.length } } } as unknown as T
+        const el = all[0] as FakeEl
         return {
-          result: { value: { found: p?.found ?? true, tag: 'input', type: 'text', textField: true } },
+          result: { value: this.prep(frameId, el, true, mode, want, els.indexOf(el) + 1) },
         } as unknown as T
       }
       if (fn.includes('scrollBy'))
         return {
           result: { value: { target: 'page', before: 0, after: 800, max: 2000, atEnd: false } },
         } as unknown as T
-      // CLICK_PREP_FN (resolve a ref to a point)
-      const p = this.framePrep[frameId] ?? this.fallbackPrep ?? { found: true, x: 100, y: 200, w: 50, h: 20 }
-      return { result: { value: { ...p, tag: 'button', type: '' } } } as unknown as T
+      return { result: {} } as unknown as T
     }
     return {} as T
   }
@@ -172,7 +321,9 @@ class FakePage implements CdpPageLike {
   ): Promise<T> {
     this.sent.push({ method, params })
     if (method === 'Page.getFrameTree')
-      return (this.opts.frameTree ?? { frameTree: { frame: { id: `F-${this.targetId}` } } }) as unknown as T
+      return (this.opts.frameTree ?? {
+        frameTree: { frame: { id: `F-${this.targetId}`, loaderId: this.session.loaderId } },
+      }) as unknown as T
     if (method === 'Page.printToPDF') return { data: FAKE_PDF } as unknown as T
     if (method === 'Page.captureScreenshot')
       return { data: this.opts.screenshot ?? 'JPEGDATA' } as unknown as T
@@ -185,12 +336,18 @@ class FakePage implements CdpPageLike {
       // Dool2's small probes (readiness, url/title, signature, viewport) run in its isolated world like the walks do.
       // They carry no walk helpers, so tell them apart from the DOM walks/ref resolvers by that.
       const fn = String(params.functionDeclaration ?? '')
-      if (!fn.includes('function roleOf')) {
+      if (!fn.includes('function roleOf') && !fn.includes('scrollBy')) {
         this.session.handle(method, params) // still recorded, and the context must exist
         return { result: { value: this.probe(fn) } } as unknown as T
       }
     }
-    if (method === 'Page.createIsolatedWorld' || method === 'Runtime.callFunctionOn')
+    if (
+      method === 'Page.createIsolatedWorld' ||
+      method === 'Runtime.callFunctionOn' ||
+      method === 'Runtime.getProperties' ||
+      method === 'DOM.describeNode' ||
+      method === 'DOM.resolveNode'
+    )
       return this.session.handle<T>(method, params)
     return {} as T
   }
@@ -376,8 +533,11 @@ describe('CdpBrowserCaller', () => {
   })
 
   it('click resolves a ref and dispatches a real left click in order', async () => {
-    const { c, browser } = caller((i) => new FakePage(`T${i}`, { url: 'https://x.test/', title: 'x' }))
+    const { c, browser } = caller(
+      (i) => new FakePage(`T${i}`, { url: 'https://x.test/', title: 'x', snapshot: SNAP_TEXT }),
+    )
     const { tabId } = (await c.call('open', { url: 'https://x.test/' })) as { tabId: number }
+    await c.call('snapshot', { tabId })
     await c.call('click', { tabId, ref: 'e2' })
     const page = browser.pages[0] as FakePage
     expect(mouseTypes(page)).toEqual(['mouseMoved', 'mousePressed', 'mouseReleased'])
@@ -395,17 +555,22 @@ describe('CdpBrowserCaller', () => {
     expect(pressed?.params).toMatchObject({ x: 500, y: 200 })
   })
 
-  it('click on a stale ref throws asking to read again', async () => {
+  it('click on a ref that is not from the last snapshot throws asking for a snapshot', async () => {
     const { c } = caller(
-      (i) => new FakePage(`T${i}`, { url: 'https://x.test/', title: 'x', prep: { found: false } }),
+      (i) => new FakePage(`T${i}`, { url: 'https://x.test/', title: 'x', snapshot: SNAP_TEXT }),
     )
     const { tabId } = (await c.call('open', { url: 'https://x.test/' })) as { tabId: number }
-    await expect(c.call('click', { tabId, ref: 'e9' })).rejects.toThrow(/not on the page/)
+    await expect(c.call('click', { tabId, ref: 'e2' })).rejects.toThrow(/take a snapshot/)
+    await c.call('snapshot', { tabId })
+    await expect(c.call('click', { tabId, ref: 'e9' })).rejects.toThrow(/not a ref from the last snapshot/)
   })
 
   it('type inserts the text and submit presses Enter', async () => {
-    const { c, browser } = caller((i) => new FakePage(`T${i}`, { url: 'https://x.test/', title: 'x' }))
+    const { c, browser } = caller(
+      (i) => new FakePage(`T${i}`, { url: 'https://x.test/', title: 'x', snapshot: SNAP_TEXT }),
+    )
     const { tabId } = (await c.call('open', { url: 'https://x.test/' })) as { tabId: number }
+    await c.call('snapshot', { tabId })
     await c.call('type', { tabId, ref: 'e1', text: 'hello', submit: true })
     const page = browser.pages[0] as FakePage
     const insert = page.sent.find((s) => s.method === 'Input.insertText')
@@ -1060,5 +1225,107 @@ describe('CdpBrowserCaller stays undetectable', () => {
     const snap = (await c.call('snapshot', { tabId })) as { text: string }
     expect(snap.text).toContain('[e2 버튼 "검색"]')
     expect(page.sent.filter((x) => x.method === 'Page.createIsolatedWorld')).toHaveLength(2)
+  })
+})
+
+describe('CdpBrowserCaller ref identity', () => {
+  // SNAP_TEXT: e1 검색칸 "검색어", e2 버튼 "검색", e3 체크박스 "동의", e4 링크 "자세히" on the top frame F-T0
+  async function snapped() {
+    const { c, browser } = caller(
+      (i) => new FakePage(`T${i}`, { url: 'https://shop.test/', title: 'shop', snapshot: SNAP_TEXT }),
+    )
+    const { tabId } = (await c.call('open', { url: 'https://shop.test/' })) as { tabId: number }
+    const page = browser.pages[0] as FakePage
+    const els = page.session.liveOf('F-T0')
+    // Each element sits somewhere of its own, so a click shows which one it landed on
+    els.forEach((el, i) => {
+      el.at = { found: true, x: 100 + i * 100, y: 50, w: 40, h: 20 }
+    })
+    await c.call('snapshot', { tabId })
+    return { c, page, tabId, els }
+  }
+  const pressedAt = (page: FakePage) => page.sent.find((s) => s.params?.type === 'mousePressed')?.params
+
+  it('a banner inserted above a ref after the snapshot does not shift the click onto another element', async () => {
+    const { c, page, tabId, els } = await snapped()
+    const banner = page.session.newEl('버튼', '광고 닫기', { found: true, x: 5, y: 5, w: 40, h: 20 })
+    page.session.setLive('F-T0', [banner, ...els]) // e2 is now the 3rd interactive element
+    const r = (await c.call('click', { tabId, ref: 'e2' })) as { note?: string }
+    expect(pressedAt(page)).toMatchObject({ x: 200, y: 50 }) // still the "검색" button, not the banner or e1
+    expect(r.note).toBeUndefined()
+  })
+
+  it('a ref whose element now reads differently is not clicked, and the error says what changed', async () => {
+    const { c, page, tabId, els } = await snapped()
+    ;(els[1] as FakeEl).name = '결제 완료'
+    const err = await c.call('click', { tabId, ref: 'e2' }).catch((e: Error) => e)
+    expect(String(err)).toMatch(/e2 \(버튼 "검색"\) is not on the page any more/)
+    expect(String(err)).toContain('now reads 버튼 "결제 완료"')
+    expect(String(err)).toMatch(/take a new snapshot/)
+    expect(String(err)).not.toMatch(/\bstop\b/i)
+    expect(mouseTypes(page)).toEqual([])
+  })
+
+  it('a re-rendered element is found again by role and name and the result says so', async () => {
+    const { c, page, tabId, els } = await snapped()
+    const again = page.session.newEl('버튼', '검색', { found: true, x: 500, y: 600, w: 40, h: 20 })
+    page.session.setLive('F-T0', [els[0] as FakeEl, again, els[2] as FakeEl, els[3] as FakeEl]) // old node detached
+    const r = (await c.call('click', { tabId, ref: 'e2' })) as { note?: string }
+    expect(pressedAt(page)).toMatchObject({ x: 500, y: 600 })
+    expect(r.note).toMatch(/the element was removed.*found again by its role and name/)
+  })
+
+  it('after a navigation a ref is used only when exactly one element has its role and name', async () => {
+    const { c, page, tabId } = await snapped()
+    page.session.loaderId = 'L2' // the frame moved to a new document
+    page.session.setLive('F-T0', [
+      page.session.newEl('버튼', '검색', { found: true, x: 700, y: 10, w: 40, h: 20 }),
+    ])
+    const r = (await c.call('click', { tabId, ref: 'e2' })) as { note?: string }
+    expect(pressedAt(page)).toMatchObject({ x: 700, y: 10 })
+    expect(r.note).toContain('the page moved to a new document')
+  })
+
+  it('an ambiguous match after the page changed clicks nothing and says how many match', async () => {
+    const { c, page, tabId } = await snapped()
+    page.session.loaderId = 'L2'
+    page.session.setLive('F-T0', [page.session.newEl('버튼', '검색'), page.session.newEl('버튼', '검색')])
+    await expect(c.call('click', { tabId, ref: 'e2' })).rejects.toThrow(
+      /e2 \(버튼 "검색"\) cannot be told apart any more.*2 elements now have that role and name/,
+    )
+    expect(mouseTypes(page)).toEqual([])
+  })
+
+  it('type checks the field the same way and types nothing into a changed one', async () => {
+    const { c, page, tabId, els } = await snapped()
+    ;(els[0] as FakeEl).hidden = true
+    await expect(c.call('type', { tabId, ref: 'e1', text: 'secret' })).rejects.toThrow(
+      /the element is hidden now/,
+    )
+    expect(page.sent.some((s) => s.method === 'Input.insertText')).toBe(false)
+  })
+
+  it('binds refs by backendNodeId at snapshot time and releases the walk objects', async () => {
+    const { page } = await snapped()
+    expect(page.sent.filter((s) => s.method === 'DOM.describeNode')).toHaveLength(4)
+    expect(page.sent.some((s) => s.method === 'Runtime.releaseObjectGroup')).toBe(true)
+  })
+
+  it('describe reads the element an action on the ref would land on, not whatever is N-th now', async () => {
+    const { c, page, tabId, els } = await snapped()
+    page.session.setLive('F-T0', [page.session.newEl('버튼', '광고'), ...els])
+    expect(await c.call('describe', { tabId, ref: 'e2' })).toMatchObject({
+      found: true,
+      role: '버튼',
+      name: '검색',
+    })
+    // Renamed in place: the gate reads what that node says now (an action would refuse it, see locate)
+    ;(els[1] as FakeEl).name = '결제 완료'
+    expect(await c.call('describe', { tabId, ref: 'e2' })).toMatchObject({ role: '버튼', name: '결제 완료' })
+    // Gone after a navigation, nothing with its role and name: nothing to describe
+    page.session.loaderId = 'L2'
+    page.session.setLive('F-T0', [])
+    expect(await c.call('describe', { tabId, ref: 'e2' })).toMatchObject({ found: false })
+    expect(await c.call('describe', { tabId, ref: 'e9' })).toEqual({ found: false })
   })
 })

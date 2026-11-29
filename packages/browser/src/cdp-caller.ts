@@ -7,8 +7,9 @@
 //
 // This slice adds INTERACTION on top of read-only browsing: click (by ref or by a point), type, press (keys), hover, scroll,
 // navigate/back and pdf (Page.printToPDF — cleaner than a print dialog, nothing pops up). A ref `eN` from a snapshot is
-// resolved back to its element by re-running the very same DOM walk in a fresh isolated world and stopping at the Nth
-// interactive element (findNth below), so the counting that assigns `eN` and the counting that finds it never diverge.
+// bound to its element when the snapshot is taken (backendNodeId + the frame document's loaderId, see RefBinding), and an
+// action first checks the live node still has the same role and name, so a page that changed since the snapshot never
+// turns a ref into a click on some other element.
 // Frames are handled: the snapshot walks the top document and each child frame (same-process frames on the page session,
 // cross-origin OOPIFs on their own auto-attached session), emitting frame-qualified refs (`f1e2`) that click/type/hover/
 // scroll resolve back to the right frame and offset to a top-level point — needed for Korean simple-identity (gov/bank)
@@ -198,6 +199,18 @@ interface FrameBox {
   visible: boolean
 }
 
+/** One frame's walk, as walkFrame returns it: the text and boxes plus each counted ref's role/name and node */
+interface FrameWalk {
+  text: string
+  frames: FrameBox[]
+  above: number
+  below: number
+  /** [role, name] of e1, e2, … in order */
+  meta: [string, string][]
+  /** 0-based element index → backendNodeId (for those that were bound) */
+  nodes: Map<number, number>
+}
+
 interface Tab {
   page: CdpPageLike
   url: string
@@ -212,10 +225,65 @@ interface Tab {
   lastSnap?: LastSnap
   /** Set by every acting call (navigate/click/type/press/hover/scroll/input/back) so the next snapshot re-walks */
   snapDirty?: boolean
+  /** ref → the element it was bound to at the last snapshot (rebuilt by every walk; see RefBinding) */
+  refs?: Map<string, RefBinding>
   /** frameId → the execution context of Dool2's isolated world in that frame, reused until the frame navigates */
   worlds: Map<string, number>
   /** The top document's frameId (constant for a tab's lifetime) */
   topFrameId?: string
+}
+
+/**
+ * What a ref meant when the snapshot listed it, so an action later lands on THAT element and never on whatever now
+ * happens to be the Nth one (a banner inserted above it would otherwise shift every ref onto a different button, a pay
+ * button included). Bound at snapshot time: the element's backendNodeId (DOM.describeNode on the walked element) and
+ * the loaderId of its frame's document, plus the role and accessible name it was listed with. Before a click/type/
+ * hover/scroll the live node must still be attached, shown and have the same role and name; if the document changed,
+ * the ref is looked for again by role and name (at most twice) and only an unambiguous match is used.
+ */
+interface RefBinding {
+  /** 1-based index among the frame's interactive elements at snapshot time (the N of eN) */
+  index: number
+  role: string
+  name: string
+  frameId: string
+  /** The frame document's loaderId at snapshot time; a different one now means the frame navigated */
+  loaderId?: string
+  /** The element's backendNodeId; absent when binding was skipped (past MAX_BOUND_REFS) or after a re-find */
+  backendNodeId?: number
+}
+
+/** At most this many elements per frame get a backendNodeId per snapshot (in-view ones first); the rest fall back to
+ * their index plus the same role+name check. Bounds the DOM.describeNode calls a link-heavy page costs. */
+const MAX_BOUND_REFS = 400
+
+/** What PREP_FN reports */
+interface PrepResult {
+  found?: boolean
+  match?: boolean
+  count?: number
+  connected?: boolean
+  shown?: boolean
+  role?: string
+  name?: string
+  index?: number
+  x?: number
+  y?: number
+  w?: number
+  h?: number
+  scroll?: { target: string; before: number; after: number; max: number; atEnd: boolean }
+}
+
+/** A ref's label for messages: `e5 (<role> "<name>")` */
+function refLabel(ref: string, b: { role: string; name: string }): string {
+  return `${ref} (${b.role}${b.name ? ` "${b.name}"` : ''})`
+}
+
+/** Why a bound element no longer matches, in words for the result */
+function mismatchWhy(prep: PrepResult | undefined): string {
+  if (!prep?.found || prep.connected === false) return 'the element was removed'
+  if (prep.shown === false) return 'the element is hidden now'
+  return `the element there now reads ${prep.role || 'plain text'}${prep.name ? ` "${prep.name}"` : ''}`
 }
 
 /** A ref parsed into its frame prefix (`''` for the top document, `f1`/`f2`/… for a frame) and element index */
@@ -295,13 +363,14 @@ function moreNote(scope: SnapScope, above: number, below: number): string {
 interface WalkFrame {
   ordinal: number
   frameId: string
+  loaderId?: string
   parentOrdinal: number | null
   childIndex: number
   depth: number
 }
 
 interface FrameTreeNode {
-  frame: { id: string }
+  frame: { id: string; loaderId?: string }
   childFrames?: FrameTreeNode[]
 }
 
@@ -317,7 +386,14 @@ function flattenFrames(root: FrameTreeNode, caps: { maxFrames: number; maxDepth:
   const visit = (node: FrameTreeNode, parentOrdinal: number | null, depth: number, childIndex: number) => {
     if (out.length >= caps.maxFrames) return
     const o = ordinal++
-    out.push({ ordinal: o, frameId: node.frame.id, parentOrdinal, childIndex, depth })
+    out.push({
+      ordinal: o,
+      frameId: node.frame.id,
+      loaderId: node.frame.loaderId,
+      parentOrdinal,
+      childIndex,
+      depth,
+    })
     if (depth >= caps.maxDepth) return
     const kids = node.childFrames ?? []
     for (let i = 0; i < kids.length; i++) {
@@ -433,17 +509,41 @@ const WALK_HELPERS = `
     if (r.width === 0 && r.height === 0) return false;
     return true;
   }
-  function findNth(target){
-    var n = 0, hit = null;
+  function nameOf(el, role){
+    var s = el.getAttribute('aria-label') || el.getAttribute('title') || el.getAttribute('alt') || '';
+    if (!s && role !== R.password){
+      var tag = el.tagName.toLowerCase();
+      if (tag === 'input' || tag === 'textarea') s = el.getAttribute('value') || el.getAttribute('placeholder') || '';
+    }
+    if (!s && role === R.password) s = el.getAttribute('aria-label') || el.getAttribute('placeholder') || '';
+    if (!s) s = (el.innerText || el.textContent || '');
+    s = String(s).replace(/\\s+/g, ' ').trim().replace(/"/g, "'");
+    if (s.length > 80) s = s.slice(0, 79) + '…';
+    return s;
+  }
+  // Every visible interactive element in DFS order (the order eN is assigned in), each with its 1-based index
+  function eachInteractive(visit){
+    var n = 0, done = false;
     function go(node){
-      if (hit || node.nodeType !== 1) return;
+      if (done || node.nodeType !== 1) return;
       var el = node, tag = el.tagName.toLowerCase();
       if (SKIP[tag] || !visible(el)) return;
-      if (roleOf(el)){ if (++n === target) hit = el; return; }
+      var role = roleOf(el);
+      if (role){ if (visit(el, ++n, role) === false) done = true; return; }
       for (var c = el.firstChild; c; c = c.nextSibling) go(c);
     }
     if (document.body) go(document.body);
+  }
+  function findNth(target){
+    var hit = null;
+    eachInteractive(function(el, i){ if (i === target){ hit = el; return false; } });
     return hit;
+  }
+  // The interactive elements that have exactly this role and name now (for finding a ref again after the page changed)
+  function findAll(role, name){
+    var out = [];
+    eachInteractive(function(el, i, r){ if (r === role && nameOf(el, r) === name) out.push({ el: el, index: i }); });
+    return out;
   }
 `
 
@@ -461,6 +561,8 @@ const WALK_HELPERS = `
 const FRAME_WALK_FN = `function(maxChars, R, prefix, scope){
   ${WALK_HELPERS}
   var n = 0, out = '', above = 0, below = 0;
+  // Every counted element, in eN order, and its [role, name, listed] — the caller binds each ref to its element
+  var els = [], meta = [];
   var viewportOnly = scope !== 'full';
   var vh = window.innerHeight || document.documentElement.clientHeight || 0;
   var vw = window.innerWidth || document.documentElement.clientWidth || 0;
@@ -470,18 +572,6 @@ const FRAME_WALK_FN = `function(maxChars, R, prefix, scope){
     var r = el.getBoundingClientRect();
     if (r.width === 0 && r.height === 0) return false;
     return r.bottom > 0 && r.top < vh && r.right > 0 && r.left < vw;
-  }
-  function nameOf(el, role){
-    var s = el.getAttribute('aria-label') || el.getAttribute('title') || el.getAttribute('alt') || '';
-    if (!s && role !== R.password){
-      var tag = el.tagName.toLowerCase();
-      if (tag === 'input' || tag === 'textarea') s = el.getAttribute('value') || el.getAttribute('placeholder') || '';
-    }
-    if (!s && role === R.password) s = el.getAttribute('aria-label') || el.getAttribute('placeholder') || '';
-    if (!s) s = (el.innerText || el.textContent || '');
-    s = String(s).replace(/\\s+/g, ' ').trim().replace(/"/g, "'");
-    if (s.length > 80) s = s.slice(0, 79) + '…';
-    return s;
   }
   function block(el){
     var d = el.ownerDocument.defaultView.getComputedStyle(el).display;
@@ -503,12 +593,15 @@ const FRAME_WALK_FN = `function(maxChars, R, prefix, scope){
     var role = roleOf(el);
     if (role){
       var id = (prefix || '') + 'e' + (++n); // always counted — eN is assigned in DFS order whatever the scope
-      if (viewportOnly && !inView(el)){
+      var name = nameOf(el, role);
+      var listed = !(viewportOnly && !inView(el));
+      els.push(el);
+      meta.push([role, name, listed ? 1 : 0]);
+      if (!listed){
         // Out of view: do not list it, but tally it so the caller can note "+N more above/below". The ref still exists.
         if (el.getBoundingClientRect().top >= vh) below++; else above++;
         return;
       }
-      var name = nameOf(el, role);
       out += ' [' + id + ' ' + role + (name ? ' "' + name + '"' : '') + '] ';
       return;
     }
@@ -532,42 +625,84 @@ const FRAME_WALK_FN = `function(maxChars, R, prefix, scope){
     // content-box origin in this document's viewport: the frame element's top-left plus its border width
     boxes.push({ x: fr.left + (fe.clientLeft || 0), y: fr.top + (fe.clientTop || 0), w: fr.width, h: fr.height, visible: fvis });
   }
-  return {
+  // Returned BY REFERENCE: the array of elements (so the caller can read each one's backendNodeId), with the plain
+  // result riding along as a JSON string property.
+  els.data = JSON.stringify({
     text: out.replace(/[ \\t]+\\n/g, '\\n').replace(/\\n{3,}/g, '\\n\\n').trim(),
     frames: boxes,
     above: above,
     below: below,
-  };
+    meta: meta,
+  });
+  return els;
 }`
 
-/** Resolve a ref: find the Nth interactive element, scroll it into view, and report its centre and kind (for a click) */
-const CLICK_PREP_FN = `function(target, R){
+/**
+ * Prepare an action on a ref's element, after checking it is still the element the snapshot listed. `want` says how
+ * to find it: `by:'node'` (the element is `this`, resolved from its backendNodeId), `by:'index'` (the Nth interactive
+ * element, for a ref that was not bound to a node) or `by:'name'` (the only interactive element with that role and
+ * name, used to find a ref again after the page changed). The element must still be attached, shown, and have the
+ * same role and accessible name as in the snapshot; otherwise nothing is done and `match:false` says what is there now.
+ * `mode` is what comes next: 'click'/'hover' scroll it in and report its centre, 'type' focuses it and selects its
+ * value (so insertText replaces it), 'scroll' scrolls it into view and reports how far the page moved.
+ */
+const PREP_FN = `function(mode, R, want){
   ${WALK_HELPERS}
-  var el = findNth(target);
-  if (!el) return { found: false };
+  var el = null, index = want.index || 0;
+  if (want.by === 'node') el = this;
+  else if (want.by === 'index') el = findNth(want.index);
+  else {
+    var all = findAll(want.role, want.name);
+    if (all.length !== 1) return { found: false, count: all.length };
+    el = all[0].el; index = all[0].index;
+  }
+  if (!el || el.nodeType !== 1) return { found: false, count: 0 };
+  if (!el.isConnected) return { found: true, match: false, connected: false };
+  var shown = visible(el);
+  var role = roleOf(el) || '';
+  var name = role ? nameOf(el, role) : '';
+  if (!shown || role !== want.role || name !== want.name)
+    return { found: true, match: false, connected: true, shown: shown, role: role, name: name };
+  var tag = el.tagName.toLowerCase();
+  var type = (el.getAttribute('type') || '').toLowerCase();
+  if (mode === 'type'){
+    try { el.scrollIntoView({ block: 'center' }); } catch (e) {}
+    try { el.focus(); } catch (e) {}
+    var textField = (tag === 'input' || tag === 'textarea');
+    if (textField && typeof el.select === 'function'){ try { el.select(); } catch (e) {} }
+    return { found: true, match: true, index: index, tag: tag, type: type, textField: textField, password: type === 'password' };
+  }
+  if (mode === 'scroll'){
+    var before = window.scrollY || window.pageYOffset || 0;
+    var doc = document.documentElement;
+    var max = Math.max(0, (doc.scrollHeight || document.body.scrollHeight || 0) - window.innerHeight);
+    try { el.scrollIntoView({ block: 'center' }); } catch (e) {}
+    var after = window.scrollY || window.pageYOffset || 0;
+    return { found: true, match: true, index: index, scroll: { target: 'box', before: Math.round(before), after: Math.round(after), max: Math.round(max), atEnd: after >= max - 2 } };
+  }
   try { el.scrollIntoView({ block: 'center', inline: 'center' }); } catch (e) {}
   var r = el.getBoundingClientRect();
-  return {
-    found: true,
-    x: r.left + r.width / 2,
-    y: r.top + r.height / 2,
-    w: r.width,
-    h: r.height,
-    tag: el.tagName.toLowerCase(),
-    type: (el.getAttribute('type') || '').toLowerCase(),
-  };
+  return { found: true, match: true, index: index, x: r.left + r.width / 2, y: r.top + r.height / 2, w: r.width, h: r.height, tag: tag, type: type };
 }`
 
 /**
  * Describe the element behind a ref (or, with target 0, the focused element) for the autonomy gate: its role, its
  * accessible name, the closest short text around it, and its form's action and submit button. Read-only: it does not
  * scroll, focus or click. Field VALUES are never read (only labels and placeholders), so nothing typed leaves the page.
+ * `want` picks the element like PREP_FN does: `by:'node'` (it is `this`) or `by:'name'` (the only element with that
+ * role and name), so the gate reads the element an action on that ref would land on.
  */
-const DESCRIBE_FN = `function(target, R){
+const DESCRIBE_FN = `function(target, R, want){
   ${WALK_HELPERS}
-  var el = target > 0 ? findNth(target) : document.activeElement;
-  if (!el || el === document.body || el === document.documentElement) return { found: false };
-  function txt(s){ return String(s || '').replace(/s+/g, ' ').trim().slice(0, 200); }
+  var el;
+  if (want && want.by === 'node') el = this;
+  else if (want && want.by === 'name'){
+    var all = findAll(want.role, want.name);
+    el = all.length === 1 ? all[0].el : null;
+  }
+  else el = target > 0 ? findNth(target) : document.activeElement;
+  if (!el || el.nodeType !== 1 || el === document.body || el === document.documentElement) return { found: false };
+  function txt(s){ return String(s || '').replace(/\\s+/g, ' ').trim().slice(0, 200); }
   function nameOfEl(e){
     var tag = e.tagName.toLowerCase();
     var type = (e.getAttribute('type') || '').toLowerCase();
@@ -606,32 +741,15 @@ const DESCRIBE_FN = `function(target, R){
   return out;
 }`
 
-/** Resolve a ref for typing: find the Nth element, scroll it in, focus it, and select any existing value so insertText replaces it */
-const TYPE_PREP_FN = `function(target, R){
-  ${WALK_HELPERS}
-  var el = findNth(target);
-  if (!el) return { found: false };
-  try { el.scrollIntoView({ block: 'center' }); } catch (e) {}
-  try { el.focus(); } catch (e) {}
-  var tag = el.tagName.toLowerCase();
-  var type = (el.getAttribute('type') || '').toLowerCase();
-  var textField = (tag === 'input' || tag === 'textarea');
-  if (textField && typeof el.select === 'function'){ try { el.select(); } catch (e) {} }
-  return { found: true, tag: tag, type: type, textField: textField, password: type === 'password' };
-}`
-
-/** Scroll the page (or a ref into view) and report how far it moved, for the daemon's scroll note */
-const SCROLL_FN = `function(target, dir, R){
-  ${WALK_HELPERS}
-  var el = target > 0 ? findNth(target) : null;
+/** Scroll the page by about a screen and report how far it moved, for the daemon's scroll note (a ref uses PREP_FN) */
+const SCROLL_FN = `function(dir){
   var before = window.scrollY || window.pageYOffset || 0;
   var doc = document.documentElement;
   var max = Math.max(0, (doc.scrollHeight || document.body.scrollHeight || 0) - window.innerHeight);
-  if (el){ try { el.scrollIntoView({ block: 'center' }); } catch (e) {} }
-  else { window.scrollBy(0, (dir === 'up' ? -1 : 1) * Math.round(window.innerHeight * 0.9)); }
+  window.scrollBy(0, (dir === 'up' ? -1 : 1) * Math.round(window.innerHeight * 0.9));
   var after = window.scrollY || window.pageYOffset || 0;
   return {
-    target: el ? 'box' : 'page',
+    target: 'page',
     before: Math.round(before),
     after: Math.round(after),
     max: Math.round(max),
@@ -1306,6 +1424,7 @@ export class CdpBrowserCaller {
       ordered = []
     }
     const frames = new Map<string, FrameLoc>()
+    const refs = new Map<string, RefBinding>()
     const walkedBoxes = new Map<number, FrameBox[]>() // ordinal → its child frame boxes (for offset + skip)
     const skipped = new Set<number>()
     const parts: string[] = []
@@ -1343,12 +1462,11 @@ export class CdpBrowserCaller {
         }
       }
 
-      let walk: { text?: string; frames?: FrameBox[]; above?: number; below?: number } | undefined
+      let walk: FrameWalk | undefined
       try {
-        walk = await this.evalFrame<{ text?: string; frames?: FrameBox[]; above?: number; below?: number }>(
+        walk = await this.walkFrame(
           send,
           f.frameId,
-          FRAME_WALK_FN,
           [maxChars, SNAP_ROLE_WORDS, prefix, scope],
           timeoutMs,
           tab.worlds,
@@ -1357,6 +1475,20 @@ export class CdpBrowserCaller {
         skipped.add(f.ordinal)
         continue
       }
+      // Bind every counted ref of this frame to its element and the frame's current document
+      const loaderId = childSession
+        ? await this.loaderOf(send, f.frameId, timeoutMs).catch(() => undefined)
+        : f.loaderId
+      walk.meta.forEach(([role, name], i) => {
+        refs.set(`${prefix}e${i + 1}`, {
+          index: i + 1,
+          role,
+          name,
+          frameId: f.frameId,
+          loaderId,
+          backendNodeId: walk?.nodes.get(i),
+        })
+      })
       walkedBoxes.set(f.ordinal, walk?.frames ?? [])
       if (f.ordinal !== 0)
         frames.set(prefix, { frameId: f.frameId, sessionId: childSession, offsetX, offsetY })
@@ -1367,7 +1499,210 @@ export class CdpBrowserCaller {
     }
 
     tab.frames = frames
+    tab.refs = refs
     return parts.filter((p) => p.length > 0).join('\n\n')
+  }
+
+  /**
+   * Runs the snapshot walk in one frame and binds its elements: the walk returns its elements by reference, one
+   * Runtime.getProperties reads their objectIds (and the plain result riding along as JSON), and DOM.describeNode turns
+   * up to MAX_BOUND_REFS of them (in-view first) into backendNodeIds. All remote objects are released afterwards.
+   */
+  private async walkFrame(
+    send: SessionSend,
+    frameId: string,
+    args: unknown[],
+    timeoutMs: number,
+    worlds: Map<string, number>,
+  ): Promise<FrameWalk> {
+    const group = `dool2-walk-${frameId}`
+    const objectId = await this.evalFrameRef(send, frameId, FRAME_WALK_FN, args, timeoutMs, worlds, group)
+    try {
+      const { result } = await send<{
+        result?: { name: string; value?: { objectId?: string; value?: unknown } }[]
+      }>('Runtime.getProperties', { objectId, ownProperties: true }, timeoutMs)
+      const props = result ?? []
+      const raw = props.find((p) => p.name === 'data')?.value?.value
+      const data = JSON.parse(typeof raw === 'string' ? raw : '{}') as {
+        text?: string
+        frames?: FrameBox[]
+        above?: number
+        below?: number
+        meta?: [string, string, number][]
+      }
+      const meta = data.meta ?? []
+      const elementIds = new Map<number, string>()
+      for (const p of props) {
+        const i = Number(p.name)
+        if (Number.isInteger(i) && i >= 0 && p.value?.objectId) elementIds.set(i, p.value.objectId)
+      }
+      // In-view (listed) elements first, so the ones the reader sees are always bound
+      const order = [...elementIds.keys()].sort((a, b) => (meta[b]?.[2] ?? 0) - (meta[a]?.[2] ?? 0) || a - b)
+      const nodes = new Map<number, number>()
+      await Promise.all(
+        order.slice(0, MAX_BOUND_REFS).map(async (i) => {
+          const d = await send<{ node?: { backendNodeId?: number } }>(
+            'DOM.describeNode',
+            { objectId: elementIds.get(i) },
+            timeoutMs,
+          ).catch(() => undefined)
+          if (typeof d?.node?.backendNodeId === 'number') nodes.set(i, d.node.backendNodeId)
+        }),
+      )
+      return {
+        text: data.text ?? '',
+        frames: data.frames ?? [],
+        above: data.above ?? 0,
+        below: data.below ?? 0,
+        meta: meta.map(([role, name]) => [String(role), String(name)] as [string, string]),
+        nodes,
+      }
+    } finally {
+      send('Runtime.releaseObjectGroup', { objectGroup: group }, timeoutMs).catch(() => {})
+    }
+  }
+
+  /** The loaderId of a frame's current document, as the session that drives the frame sees it */
+  private async loaderOf(send: SessionSend, frameId: string, timeoutMs: number): Promise<string | undefined> {
+    const { frameTree } = await send<{ frameTree: FrameTreeNode }>('Page.getFrameTree', {}, timeoutMs)
+    const find = (n: FrameTreeNode | undefined): string | undefined => {
+      if (!n) return undefined
+      if (n.frame.id === frameId) return n.frame.loaderId
+      for (const c of n.childFrames ?? []) {
+        const hit = find(c)
+        if (hit) return hit
+      }
+      return undefined
+    }
+    return find(frameTree)
+  }
+
+  /**
+   * Finds the element a ref was bound to at the last snapshot and prepares the action on it (PREP_FN), checking it is
+   * still that element first (see RefBinding). Same document: the bound node (by backendNodeId, or by index when it was
+   * not bound) must be attached, shown and have the same role and name. Otherwise — the document changed, or the element
+   * was removed, hidden or renamed — the ref is looked for by role and name, at most twice, and used only when exactly
+   * one element matches; the result then carries a `note` saying so. Ambiguous or gone: throws saying what changed.
+   */
+  private async locate(
+    tab: Tab,
+    ref: string,
+    mode: 'click' | 'hover' | 'type' | 'scroll',
+    timeoutMs: number,
+  ): Promise<{ loc: Awaited<ReturnType<CdpBrowserCaller['resolveRef']>>; prep: PrepResult; note?: string }> {
+    const loc = await this.resolveRef(tab, ref, timeoutMs)
+    const b = tab.refs?.get(ref)
+    if (!b)
+      throw new Error(
+        `${ref} is not a ref from the last snapshot of this tab; take a snapshot and use a ref from it.`,
+      )
+    const want = { role: b.role, name: b.name }
+    const prepWith = (w: Record<string, unknown>) =>
+      this.evalFrame<PrepResult>(
+        loc.send,
+        loc.frameId,
+        PREP_FN,
+        [mode, SNAP_ROLE_WORDS, { ...want, ...w }],
+        timeoutMs,
+        tab.worlds,
+      )
+    const loaderNow = await this.loaderOf(loc.send, loc.frameId, timeoutMs).catch(() => undefined)
+    let why: string
+    if (b.loaderId && loaderNow && loaderNow !== b.loaderId) {
+      why = 'the page moved to a new document'
+    } else {
+      const prep =
+        b.backendNodeId !== undefined
+          ? await this.callOnNode<PrepResult>(
+              loc.send,
+              loc.frameId,
+              b.backendNodeId,
+              PREP_FN,
+              [mode, SNAP_ROLE_WORDS, { ...want, by: 'node' }],
+              timeoutMs,
+              tab.worlds,
+            )
+          : await prepWith({ by: 'index', index: b.index }).catch(() => undefined)
+      if (prep?.found && prep.match) return { loc, prep }
+      why = mismatchWhy(prep)
+    }
+    const label = refLabel(ref, b)
+    let count = 0
+    for (let attempt = 1; attempt <= 2; attempt++) {
+      const prep = await prepWith({ by: 'name' }).catch(() => undefined)
+      if (prep?.found && prep.match) {
+        // Re-bound to the element found now (by index until the next snapshot binds it to its node again)
+        b.index = prep.index ?? b.index
+        b.backendNodeId = undefined
+        if (loaderNow) b.loaderId = loaderNow
+        return {
+          loc,
+          prep,
+          note: `The page changed since the last snapshot (${why}); ${label} was found again by its role and name.`,
+        }
+      }
+      count = prep?.count ?? 0
+      if (count > 1) break
+      if (attempt < 2) await new Promise((r) => setTimeout(r, 250))
+    }
+    if (count > 1)
+      throw new Error(
+        `${label} cannot be told apart any more: the page changed since the last snapshot (${why}) and ${count} ` +
+          `elements now have that role and name. Nothing was done; take a new snapshot to get current refs.`,
+      )
+    throw new Error(
+      `${label} is not on the page any more: the page changed since the last snapshot (${why}) and no element has ` +
+        `that role and name now. Nothing was done; take a new snapshot to get current refs.`,
+    )
+  }
+
+  /**
+   * Runs a function with a bound node as `this`: DOM.resolveNode turns the backendNodeId into an object in Dool2's
+   * isolated world (never the main world). Undefined when the node no longer exists in the renderer.
+   */
+  private async callOnNode<T>(
+    send: SessionSend,
+    frameId: string,
+    backendNodeId: number,
+    functionDeclaration: string,
+    args: unknown[],
+    timeoutMs: number,
+    worlds: Map<string, number>,
+  ): Promise<T | undefined> {
+    const resolve = async (ctx: number) =>
+      send<{ object?: { objectId?: string } }>(
+        'DOM.resolveNode',
+        { backendNodeId, executionContextId: ctx, objectGroup: 'dool2-act' },
+        timeoutMs,
+      )
+    let resolved: { object?: { objectId?: string } } | undefined
+    try {
+      resolved = await resolve(await this.worldContext(send, frameId, timeoutMs, worlds))
+    } catch (err) {
+      if (!lostContext(err)) return undefined
+      worlds.delete(frameId)
+      resolved = await resolve(await this.worldContext(send, frameId, timeoutMs, worlds)).catch(
+        () => undefined,
+      )
+    }
+    const objectId = resolved?.object?.objectId
+    if (!objectId) return undefined
+    try {
+      const r = await send<{ result?: { value?: T }; exceptionDetails?: unknown }>(
+        'Runtime.callFunctionOn',
+        {
+          functionDeclaration,
+          objectId,
+          arguments: args.map((value) => ({ value })),
+          returnByValue: true,
+          awaitPromise: true,
+        },
+        timeoutMs,
+      )
+      return r.exceptionDetails ? undefined : r.result?.value
+    } finally {
+      send('Runtime.releaseObjectGroup', { objectGroup: 'dool2-act' }, timeoutMs).catch(() => {})
+    }
   }
 
   private async screenshot(
@@ -1424,23 +1759,15 @@ export class CdpBrowserCaller {
       return { url: tab.url }
     }
     const ref = String(args.ref ?? '')
-    const loc = await this.resolveRef(tab, ref, t)
-    const prep = await this.evalFrame<{ found?: boolean; x?: number; y?: number; w?: number; h?: number }>(
-      loc.send,
-      loc.frameId,
-      CLICK_PREP_FN,
-      [loc.index, SNAP_ROLE_WORDS],
-      t,
-      tab.worlds,
-    )
-    if (!prep?.found || typeof prep.x !== 'number' || typeof prep.y !== 'number')
-      throw new Error(`Ref ${ref} is not on the page any more; read it again (browser_read).`)
+    const { loc, prep, note } = await this.locate(tab, ref, 'click', t)
+    if (typeof prep.x !== 'number' || typeof prep.y !== 'number')
+      throw new Error(`Could not read where ${ref} is on the page; nothing was clicked. Take a new snapshot.`)
     const delivered = (prep.w ?? 0) > 0 && (prep.h ?? 0) > 0
     // The frame-relative centre becomes a top-level click point by adding the frame's viewport offset (0 for the top
     // document); the mouse event is always dispatched on the page session, which routes to whichever frame is hit.
     await this.dispatchClick(tab.page, prep.x + loc.offsetX, prep.y + loc.offsetY, t)
     await this.settle(tab)
-    return { url: tab.url, ...(delivered ? {} : { delivered: false }) }
+    return { url: tab.url, ...(delivered ? {} : { delivered: false }), ...(note ? { note } : {}) }
   }
 
   /**
@@ -1463,21 +1790,39 @@ export class CdpBrowserCaller {
           send,
           frameId,
           DESCRIBE_FN,
-          [0, SNAP_ROLE_WORDS],
+          [0, SNAP_ROLE_WORDS, null],
           t,
-        )) ?? {
-          found: false,
-        }
+          tab.worlds,
+        )) ?? { found: false }
       )
     }
+    // The element an action on this ref would land on (see locate): the bound node while it still has the ref's role,
+    // else the only element that now has the ref's role and name. Nothing found: `{ found: false }`
+    const b = tab.refs?.get(ref)
+    if (!b) return { found: false }
     const loc = await this.resolveRef(tab, ref, t)
+    const loaderNow = await this.loaderOf(loc.send, loc.frameId, t).catch(() => undefined)
+    const sameDoc = !(b.loaderId && loaderNow && loaderNow !== b.loaderId)
+    if (b.backendNodeId !== undefined && sameDoc) {
+      const r = await this.callOnNode<Record<string, unknown>>(
+        loc.send,
+        loc.frameId,
+        b.backendNodeId,
+        DESCRIBE_FN,
+        [0, SNAP_ROLE_WORDS, { by: 'node' }],
+        t,
+        tab.worlds,
+      ).catch(() => undefined)
+      if (r?.found && r.role === b.role) return r
+    }
     const r = await this.evalFrame<Record<string, unknown>>(
       loc.send,
       loc.frameId,
       DESCRIBE_FN,
-      [loc.index, SNAP_ROLE_WORDS],
+      [0, SNAP_ROLE_WORDS, { by: 'name', role: b.role, name: b.name }],
       t,
-    )
+      tab.worlds,
+    ).catch(() => undefined)
     return r ?? { found: false }
   }
 
@@ -1494,28 +1839,22 @@ export class CdpBrowserCaller {
     return { url: tab.url }
   }
 
-  private async type(args: Record<string, unknown>, timeoutMs?: number): Promise<{ url?: string }> {
+  private async type(
+    args: Record<string, unknown>,
+    timeoutMs?: number,
+  ): Promise<{ url?: string; note?: string }> {
     const tab = this.tab(args)
     const t = timeoutMs ?? 20_000
     const ref = String(args.ref ?? '')
-    const loc = await this.resolveRef(tab, ref, t)
-    // TYPE_PREP runs in the ref's frame and focuses the field there (works for a same-process or a cross-origin frame);
-    // Input.insertText is then dispatched on the page session and lands in whatever frame now holds focus.
-    const prep = await this.evalFrame<{ found?: boolean }>(
-      loc.send,
-      loc.frameId,
-      TYPE_PREP_FN,
-      [loc.index, SNAP_ROLE_WORDS],
-      t,
-      tab.worlds,
-    )
-    if (!prep?.found) throw new Error(`Ref ${ref} is not on the page any more; read it again.`)
+    // The type prep runs in the ref's frame and focuses the field there (works for a same-process or a cross-origin
+    // frame); Input.insertText is then dispatched on the page session and lands in whatever frame now holds focus.
+    const { note } = await this.locate(tab, ref, 'type', t)
     // The value is inserted into the focused element; it is never read back, logged or put into an error here
     const text = String(args.text ?? '')
     if (text) await tab.page.send('Input.insertText', { text }, t)
     if (args.submit) await this.pressKey(tab.page, 'Enter', t)
     await this.settle(tab)
-    return { url: tab.url }
+    return { url: tab.url, ...(note ? { note } : {}) }
   }
 
   private async press(args: Record<string, unknown>, timeoutMs?: number): Promise<{ url?: string }> {
@@ -1525,27 +1864,22 @@ export class CdpBrowserCaller {
     return { url: tab.url }
   }
 
-  private async hover(args: Record<string, unknown>, timeoutMs?: number): Promise<{ url?: string }> {
+  private async hover(
+    args: Record<string, unknown>,
+    timeoutMs?: number,
+  ): Promise<{ url?: string; note?: string }> {
     const tab = this.tab(args)
     const t = timeoutMs ?? 20_000
     const ref = String(args.ref ?? '')
-    const loc = await this.resolveRef(tab, ref, t)
-    const prep = await this.evalFrame<{ found?: boolean; x?: number; y?: number }>(
-      loc.send,
-      loc.frameId,
-      CLICK_PREP_FN,
-      [loc.index, SNAP_ROLE_WORDS],
-      t,
-      tab.worlds,
-    )
-    if (!prep?.found || typeof prep.x !== 'number' || typeof prep.y !== 'number')
-      throw new Error(`Ref ${ref} is not on the page any more.`)
+    const { loc, prep, note } = await this.locate(tab, ref, 'hover', t)
+    if (typeof prep.x !== 'number' || typeof prep.y !== 'number')
+      throw new Error(`Could not read where ${ref} is on the page; take a new snapshot.`)
     await tab.page.send(
       'Input.dispatchMouseEvent',
       { type: 'mouseMoved', x: prep.x + loc.offsetX, y: prep.y + loc.offsetY, button: 'none', buttons: 0 },
       t,
     )
-    return { url: tab.url }
+    return { url: tab.url, ...(note ? { note } : {}) }
   }
 
   private async scroll(
@@ -1554,28 +1888,24 @@ export class CdpBrowserCaller {
   ): Promise<{
     url?: string
     scroll: { target: string; before: number; after: number; max: number; atEnd: boolean }
+    note?: string
   }> {
     const tab = this.tab(args)
     const t = timeoutMs ?? 15_000
     const dir = args.direction === 'up' ? 'up' : 'down'
     // A ref scrolls that element into view inside its own frame; no ref scrolls the top document's window.
-    const hasRef = typeof args.ref === 'string' && args.ref.length > 0
-    const loc = hasRef
-      ? await this.resolveRef(tab, String(args.ref), t)
-      : {
-          send: ((m, p, tt) => tab.page.send(m, p, tt)) as SessionSend,
-          frameId: await this.topFrameId(tab, t),
-          index: 0,
-          offsetX: 0,
-          offsetY: 0,
-        }
+    if (typeof args.ref === 'string' && args.ref.length > 0) {
+      const { prep, note } = await this.locate(tab, args.ref, 'scroll', t)
+      const scroll = prep.scroll ?? { target: 'box', before: 0, after: 0, max: 0, atEnd: false }
+      return { url: tab.url, scroll, ...(note ? { note } : {}) }
+    }
     const r = await this.evalFrame<{
       target: string
       before: number
       after: number
       max: number
       atEnd: boolean
-    }>(loc.send, loc.frameId, SCROLL_FN, [loc.index, dir, SNAP_ROLE_WORDS], t, tab.worlds)
+    }>((m, p, tt) => tab.page.send(m, p, tt), await this.topFrameId(tab, t), SCROLL_FN, [dir], t, tab.worlds)
     return { url: tab.url, scroll: r }
   }
 
@@ -1817,46 +2147,89 @@ export class CdpBrowserCaller {
     timeoutMs: number,
     worlds?: Map<string, number>,
   ): Promise<T> {
-    const call = (executionContextId: number) =>
-      send<{
-        result?: { value?: T }
-        exceptionDetails?: { text?: string; exception?: { description?: string } }
-      }>(
-        'Runtime.callFunctionOn',
-        {
-          functionDeclaration,
-          executionContextId,
-          arguments: args.map((value) => ({ value })),
-          returnByValue: true,
-          awaitPromise: true,
-        },
-        timeoutMs,
+    const r = await this.callInWorld<{
+      result?: { value?: T }
+      exceptionDetails?: { text?: string; exception?: { description?: string } }
+    }>(send, frameId, timeoutMs, worlds, (executionContextId) => ({
+      functionDeclaration,
+      executionContextId,
+      arguments: args.map((value) => ({ value })),
+      returnByValue: true,
+      awaitPromise: true,
+    }))
+    if (r.exceptionDetails)
+      throw new Error(
+        r.exceptionDetails.exception?.description ?? r.exceptionDetails.text ?? 'snapshot failed',
       )
+    return r.result?.value as T
+  }
+
+  /** Like {@link evalFrame}, but returns the result by reference (its objectId, in `objectGroup`) */
+  private async evalFrameRef(
+    send: SessionSend,
+    frameId: string,
+    functionDeclaration: string,
+    args: unknown[],
+    timeoutMs: number,
+    worlds: Map<string, number>,
+    objectGroup: string,
+  ): Promise<string> {
+    const r = await this.callInWorld<{
+      result?: { objectId?: string }
+      exceptionDetails?: { text?: string; exception?: { description?: string } }
+    }>(send, frameId, timeoutMs, worlds, (executionContextId) => ({
+      functionDeclaration,
+      executionContextId,
+      arguments: args.map((value) => ({ value })),
+      returnByValue: false,
+      awaitPromise: true,
+      objectGroup,
+    }))
+    if (r.exceptionDetails || !r.result?.objectId)
+      throw new Error(
+        r.exceptionDetails?.exception?.description ?? r.exceptionDetails?.text ?? 'snapshot failed',
+      )
+    return r.result.objectId
+  }
+
+  /** Runtime.callFunctionOn in Dool2's world of a frame, making the world again once if the cached one went away */
+  private async callInWorld<R extends Record<string, unknown>>(
+    send: SessionSend,
+    frameId: string,
+    timeoutMs: number,
+    worlds: Map<string, number> | undefined,
+    params: (executionContextId: number) => Record<string, unknown>,
+  ): Promise<R> {
     const cached = worlds?.get(frameId)
-    let r: Awaited<ReturnType<typeof call>> | undefined
     if (cached !== undefined) {
       try {
-        r = await call(cached)
+        return await send<R>('Runtime.callFunctionOn', params(cached), timeoutMs)
       } catch (err) {
         // The frame navigated since: its world went with the old document. Make a new one below
         if (!lostContext(err)) throw err
         worlds?.delete(frameId)
       }
     }
-    if (!r) {
-      const { executionContextId } = await send<{ executionContextId: number }>(
-        'Page.createIsolatedWorld',
-        { frameId, worldName: WORLD_NAME },
-        timeoutMs,
-      )
-      worlds?.set(frameId, executionContextId)
-      r = await call(executionContextId)
-    }
-    if (r.exceptionDetails)
-      throw new Error(
-        r.exceptionDetails.exception?.description ?? r.exceptionDetails.text ?? 'snapshot failed',
-      )
-    return r.result?.value as T
+    const ctx = await this.worldContext(send, frameId, timeoutMs, worlds)
+    return send<R>('Runtime.callFunctionOn', params(ctx), timeoutMs)
+  }
+
+  /** The execution context of Dool2's isolated world in a frame: the cached one, or a newly made one */
+  private async worldContext(
+    send: SessionSend,
+    frameId: string,
+    timeoutMs: number,
+    worlds?: Map<string, number>,
+  ): Promise<number> {
+    const cached = worlds?.get(frameId)
+    if (cached !== undefined) return cached
+    const { executionContextId } = await send<{ executionContextId: number }>(
+      'Page.createIsolatedWorld',
+      { frameId, worldName: WORLD_NAME },
+      timeoutMs,
+    )
+    worlds?.set(frameId, executionContextId)
+    return executionContextId
   }
 
   /**
