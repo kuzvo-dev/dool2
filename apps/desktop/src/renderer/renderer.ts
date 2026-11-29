@@ -14,7 +14,7 @@
 // same role the base smoke's seed played. Screens the v2 daemon has no data for (Explore, full Tasks history) keep
 // the look with a "coming soon" state rather than faking data.
 
-import type { AgentdEvent, HandoffChange } from '@dool2/agentd'
+import type { AgentdEvent, HandoffChange, StopSummary } from '@dool2/agentd'
 import type { AutonomyLevel } from '@dool2/core'
 import type { MemoryEntry } from '@dool2/engine'
 import type { Lang } from '@dool2/i18n'
@@ -60,6 +60,8 @@ interface Dool2Api {
   onHandoff(cb: (change: HandoffChange) => void): void
   memory(): Promise<MemoryEntry[]>
   forgetMemory(id: string): Promise<boolean>
+  stop(): Promise<StopSummary>
+  onStopped(cb: (summary: StopSummary) => void): void
   onEvent(cb: (event: AgentdEvent) => void): void
   onBrowserFrame(cb: (dataUrl: string | null) => void): void
   onUserMessage(cb: (text: string) => void): void
@@ -455,6 +457,17 @@ function wireHandoffInput(): void {
   })
 }
 
+/** A big stop happened (here or on the phone): say what was stopped, and clear the approvals shown as waiting. */
+function onStopped(summary: StopSummary): void {
+  workRow = undefined
+  threadEl.append(el('div', 'sep', t.stopped(summary)))
+  scrollDown()
+  if (summary.approvals > 0) {
+    pending = []
+    document.querySelector('.nextup')?.replaceWith(nextUpList())
+  }
+}
+
 // ── Center views ───────────────────────────────────────
 function comingView(): HTMLElement {
   const box = el('div', 'coming')
@@ -707,6 +720,8 @@ function buildPanel(): void {
   takeOver.type = 'button'
   const stop = el('button', 'btn-danger sm', icon('stop'), t.stop)
   stop.type = 'button'
+  // The big stop (ADR 0064): the turn, its sub-agents, waiting approvals, hand-offs and sheets, at once.
+  stop.addEventListener('click', () => void api.stop())
   head.append(el('h2', undefined, t.screenTitle), takeOver, stop)
   const foot = el('div', 'panel-foot', icon('shield'), t.localFoot)
   const panel = $('panel')
@@ -807,6 +822,7 @@ async function main(): Promise<void> {
   })
   api.onBrowserFrame(onFrame)
   api.onHandoff(onHandoff)
+  api.onStopped(onStopped)
   api.onUserMessage((text) => addUser(text))
   if (!config.smoke) void api.watchBrowser(true)
 

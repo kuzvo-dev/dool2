@@ -404,6 +404,21 @@ const DRAFT_FILE = /^(?:functions\/[A-Za-z0-9_-]+\.js|data\.json|risk\.json|bloc
 
 /** A skill id is a folder name: lowercase letters, digits and dashes. */
 const SKILL_ID = /^[a-z0-9][a-z0-9-]{0,63}$/
+/**
+ * What the big stop stopped (ADR 0064), for the screens to say: the running turn (and its sub-agents), the approval
+ * cards that were waiting, the tabs handed to the person, the sign-in / info sheets waiting on the phone, and the
+ * background tasks. Counts of 0 mean there was nothing of that kind.
+ */
+export interface StopSummary {
+  turn: boolean
+  approvals: number
+  handoffs: number
+  requests: number
+  tasks: number
+}
+
+/** A part of the daemon that stops its own work on the big stop and says how much it stopped. */
+export type Stopper = () => Partial<Pick<StopSummary, 'turn' | 'requests' | 'tasks'>> | undefined
 
 /** The outcome of approve(): ok (and now consumed + recorded), or a machine reason it was rejected. */
 export type ApproveResult =
@@ -471,6 +486,8 @@ export class Agentd {
    * note is not sent twice in a row.
    */
   readonly #skillNotes = new Map<string, string>()
+  readonly #stoppers = new Set<Stopper>()
+  readonly #stopListeners = new Set<(summary: StopSummary) => void>()
 
   constructor(opts: AgentdOptions) {
     this.#recipes = opts.recipes
@@ -692,6 +709,57 @@ export class Agentd {
   /** Queue a message to run after the current work, inside the running turn. False when no turn is running. */
   followUp(text: string): boolean {
     return this.#run?.followUp(text) ?? false
+  }
+
+  /**
+   * The big stop (ADR 0064): stop everything Dool2 is doing now, at once. The running turn is aborted (its sub-agents
+   * are aborted with it), background tasks are cancelled, the approval cards waiting for a signature are dropped (and
+   * anything signed but not yet run is forgotten, so nothing resumes later), tabs handed to the person come back, and
+   * every registered stopper (the phone link's sign-in sheets) stops its part. Listeners hear the summary. Never
+   * refused: stopping only takes power away, so any screen the person uses may call it.
+   */
+  stopAll(): StopSummary {
+    const summary: StopSummary = {
+      turn: this.abort(),
+      approvals: this.#pending.size,
+      handoffs: this.#handoff.cancelAll(),
+      requests: 0,
+      tasks: 0,
+    }
+    this.#pending.clear()
+    this.#approved.clear()
+    // Background tasks (ADR 0062) stop too.
+    for (const id of this.#tasks.keys()) if (this.cancelTask(id)) summary.tasks += 1
+    for (const stop of this.#stoppers) {
+      try {
+        const part = stop()
+        if (part?.turn) summary.turn = true
+        summary.requests += part?.requests ?? 0
+        summary.tasks += part?.tasks ?? 0
+      } catch {
+        // One part failing to stop never keeps the rest running.
+      }
+    }
+    for (const l of this.#stopListeners) {
+      try {
+        l(summary)
+      } catch {
+        // A failing listener never breaks the stop.
+      }
+    }
+    return summary
+  }
+
+  /** Register a part that stops its own work on the big stop (sign-in sheets, background tasks). Returns an unregister. */
+  addStopper(stop: Stopper): () => void {
+    this.#stoppers.add(stop)
+    return () => this.#stoppers.delete(stop)
+  }
+
+  /** Hear every big stop and what it stopped (the screens show it). Returns an unsubscribe. */
+  onStopped(cb: (summary: StopSummary) => void): () => void {
+    this.#stopListeners.add(cb)
+    return () => this.#stopListeners.delete(cb)
   }
 
   /** Stop the running turn, if any. Returns whether one was running. */

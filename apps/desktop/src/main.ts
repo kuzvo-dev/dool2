@@ -21,7 +21,7 @@ import type { Lang } from '@dool2/i18n'
 import { exportDevice, generateDevice, importDevice, type StoredDevice } from '@dool2/protocol/e2e'
 import { OFFICIAL_RELAY } from '@dool2/protocol/link'
 import { PAIRING_OFFER_VERSION, pairingUrl } from '@dool2/protocol/pair-rpc'
-import { app, BrowserWindow, ipcMain, nativeTheme, shell } from 'electron'
+import { app, BrowserWindow, globalShortcut, ipcMain, Menu, nativeTheme, shell, Tray } from 'electron'
 import * as QRCode from 'qrcode'
 import { demoBrain } from './demo.js'
 import { demoDraftsSnapshot } from './locales/drafts-demo.js'
@@ -201,6 +201,43 @@ async function startRelayIfConfigured(): Promise<void> {
   }
 }
 
+/** The tray icon with the big stop (kept referenced so it is not garbage-collected). */
+let tray: Tray | undefined
+/** The global shortcut for the big stop (ADR 0064), from anywhere on the PC. */
+const STOP_SHORTCUT = 'CommandOrControl+Shift+Escape'
+
+/**
+ * The big stop (ADR 0064) on the PC: the pane's Stop button, the tray menu and a global shortcut all call
+ * agentd.stopAll(). Whatever screen stopped it (this PC or the phone), the window is told what was stopped.
+ */
+function registerStop(): void {
+  const agentd = session?.agentd
+  if (!agentd) return
+  agentd.onStopped((summary) => {
+    if (win && !win.isDestroyed()) win.webContents.send('dool2:stopped', summary)
+  })
+  ipcMain.handle('dool2:stop', () => agentd.stopAll())
+  if (SMOKE) return
+  const text = mainText(uiLang())
+  try {
+    tray = new Tray(
+      join(here, '..', 'assets', process.platform === 'darwin' ? 'trayTemplate.png' : 'tray.png'),
+    )
+    tray.setToolTip(text.appName)
+    tray.setContextMenu(
+      Menu.buildFromTemplate([
+        { label: text.trayStop, accelerator: STOP_SHORTCUT, click: () => agentd.stopAll() },
+        { type: 'separator' },
+        { label: text.trayOpen, click: () => win?.show() },
+      ]),
+    )
+  } catch (err) {
+    console.error('[tray] could not show the tray icon:', err instanceof Error ? err.message : err)
+  }
+  if (!globalShortcut.register(STOP_SHORTCUT, () => agentd.stopAll()))
+    console.error(`[stop] the shortcut ${STOP_SHORTCUT} is taken by another app`)
+}
+
 /** The handed-over tab shown in the pane ("show on this PC"), and how to stop showing it. */
 let handoffShown: { tabId: number; stop: () => void } | undefined
 
@@ -350,6 +387,9 @@ async function smoke(w: BrowserWindow): Promise<void> {
     setTimeout(() => resolve('timeout'), 20_000)
   })
   if (SMOKE_VIEW === 'handoff') smokeHandoff(w)
+  // The big stop's line in the chat (ADR 0064), with a sample of what it stopped.
+  if (SMOKE_VIEW === 'stop')
+    w.webContents.send('dool2:stopped', { turn: true, approvals: 1, handoffs: 1, requests: 0, tasks: 2 })
   // Let the fonts, character images and seeded DOM settle before capturing.
   await new Promise((r) => setTimeout(r, 800))
   const out = process.env.DOOL2_SMOKE_OUT ?? join(here, '..', 'out')
@@ -358,7 +398,7 @@ async function smoke(w: BrowserWindow): Promise<void> {
   const name =
     SMOKE_VIEW === 'me'
       ? 'smoke-pair.png'
-      : SMOKE_VIEW === 'handoff' || SMOKE_VIEW === 'memory'
+      : SMOKE_VIEW === 'handoff' || SMOKE_VIEW === 'memory' || SMOKE_VIEW === 'stop'
         ? `smoke-${SMOKE_VIEW}.png`
         : 'smoke.png'
   await writeFile(join(out, name), img.toPNG())
@@ -395,11 +435,14 @@ app.whenReady().then(async () => {
   })
   registerIpc()
   registerHandoffIpc()
+  registerStop()
   await startRelayIfConfigured()
   win = await createWindow()
 
   if (SMOKE) await smoke(win)
 })
+
+app.on('will-quit', () => globalShortcut.unregisterAll())
 
 app.on('window-all-closed', () => {
   relayBridge?.close()

@@ -113,4 +113,25 @@ describe('background task sessions', () => {
     await agentd.taskDone(id)
     expect(agentd.tasks()[0]?.status).toBe('aborted')
   })
+
+  it('the big stop cancels running background tasks (ADR 0064)', async () => {
+    const gate = new Promise<void>(() => {})
+    const slow: Brain = {
+      ...scriptedBrain([]),
+      async *run() {
+        await gate
+        yield { kind: 'turn_end', stop: 'done' }
+      },
+    }
+    const agentd = new Agentd({
+      brain: scriptedBrain([bgRound, [end('done')]]),
+      bridges: makeFakeBridges(),
+      subBrain: () => slow,
+    })
+    await agentd.send('long job')
+    const id = agentd.tasks()[0]?.id ?? ''
+    expect(agentd.stopAll().tasks).toBe(1)
+    await agentd.taskDone(id)
+    expect(agentd.tasks()[0]?.status).toBe('aborted')
+  })
 })

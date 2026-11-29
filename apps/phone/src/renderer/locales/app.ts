@@ -10,6 +10,21 @@ import { messages } from '@dool2/i18n'
 const won = (lang: Lang, amount: number): string =>
   `₩${new Intl.NumberFormat(lang === 'ko' ? 'ko-KR' : 'en-US').format(amount)}`
 
+/** What the big stop stopped (mirrors the daemon's StopSummary). */
+interface StopCounts {
+  turn: boolean
+  approvals: number
+  handoffs: number
+  requests: number
+  tasks: number
+}
+
+/** "Stopped: a, b, c" from the parts that were not zero; empty when nothing was running. */
+function stoppedLine(head: string, parts: [number, (n: number) => string][]): string {
+  const said = parts.filter(([n]) => n > 0).map(([n, word]) => word(n))
+  return said.length ? head + said.join(', ') : ''
+}
+
 export const text = messages({
   ko: {
     // Brand + header
@@ -72,6 +87,16 @@ export const text = messages({
     handoffDown: '아래로',
     handoffWaiting: '화면을 가져오고 있어요…',
     handoffEnded: '두리가 이어서 하고 있어요. 이 화면은 닫아도 돼요.',
+    // The big stop (ADR 0064)
+    stopAll: '두리 모두 멈추기',
+    stopped: (s: StopCounts) =>
+      stoppedLine('멈췄어요: ', [
+        [s.turn ? 1 : 0, () => '하던 일'],
+        [s.tasks, (n) => `맡긴 일 ${n}개`],
+        [s.approvals, (n) => `승인 요청 ${n}개`],
+        [s.handoffs, (n) => `직접 해 달라던 화면 ${n}개`],
+        [s.requests, (n) => `입력 요청 ${n}개`],
+      ]) || '멈출 일이 없었어요.',
   },
   en: {
     appName: 'Dool2',
@@ -130,6 +155,15 @@ export const text = messages({
     handoffDown: 'Down',
     handoffWaiting: 'Getting the screen…',
     handoffEnded: 'Dool2 is carrying on. You can close this screen.',
+    stopAll: 'Stop everything',
+    stopped: (s: StopCounts) =>
+      stoppedLine('Stopped: ', [
+        [s.turn ? 1 : 0, () => 'the current work'],
+        [s.tasks, (n) => `${n} background task${n === 1 ? '' : 's'}`],
+        [s.approvals, (n) => `${n} approval request${n === 1 ? '' : 's'}`],
+        [s.handoffs, (n) => `${n} screen${n === 1 ? '' : 's'} handed to you`],
+        [s.requests, (n) => `${n} sign-in or info request${n === 1 ? '' : 's'}`],
+      ]) || 'Nothing was running.',
   },
 })
 

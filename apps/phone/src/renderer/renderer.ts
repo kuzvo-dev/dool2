@@ -114,6 +114,11 @@ async function boot(): Promise<void> {
     renderPair()
     return
   }
+  if (startScreen === 'stop') {
+    controller.showDemoStopped({ turn: true, approvals: 1, handoffs: 0, requests: 0, tasks: 2 })
+    signalReady('stop')
+    return
+  }
   if (startScreen === 'handoff') {
     const demo = demoHandoff(lang)
     controller.showDemoHandoff(demo.handoff, demo.frame)
@@ -246,9 +251,22 @@ function header(state: PhoneState): HTMLElement {
   return el('header', 'ph-head', iconButton(ICON.menu, t.menu), id, pc)
 }
 
+/** The big stop (ADR 0064): one button that stops everything Dool2 is doing on the PC, and the line saying what. */
+function stopBar(state: PhoneState): HTMLElement {
+  const stop = el('button', 'btn-danger lg ph-stop')
+  stop.type = 'button'
+  stop.textContent = t.stopAll
+  stop.addEventListener('click', () => void controller.stop())
+  const bar = el('div', 'ph-stopbar')
+  if (state.stopped) bar.append(el('p', 'meta ph-stopped', t.stopped(state.stopped)))
+  bar.append(stop)
+  return bar
+}
+
 function homeMain(state: PhoneState): HTMLElement {
   const main = el('main', 'ph-main')
   main.setAttribute('aria-hidden', state.card ? 'true' : 'false')
+  if (state.connected && !state.card) main.append(stopBar(state))
   if (state.handoff && !state.card) {
     main.append(handoffCard(state.handoff))
     return main

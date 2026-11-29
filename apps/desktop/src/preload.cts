@@ -54,6 +54,12 @@ contextBridge.exposeInMainWorld('dool2', {
   memory: (): Promise<unknown> => ipcRenderer.invoke('dool2:memory'),
   /** Delete one line (the daemon's DELETE /memory/<id>). */
   forgetMemory: (id: string): Promise<boolean> => ipcRenderer.invoke('dool2:forget-memory', id),
+  /** The big stop (ADR 0064): stop everything Dool2 is doing; resolves to what was stopped. */
+  stop: (): Promise<unknown> => ipcRenderer.invoke('dool2:stop'),
+  /** A big stop happened (from this PC or the phone), with what it stopped. */
+  onStopped: (cb: (summary: unknown) => void): void => {
+    ipcRenderer.on('dool2:stopped', (_e, summary) => cb(summary))
+  },
   /** Each daemon event during a turn (already safe to show; the renderer maps it to a line). */
   onEvent: (cb: (event: unknown) => void): void => {
     ipcRenderer.on('dool2:event', (_e, event) => cb(event))

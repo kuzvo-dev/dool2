@@ -26,6 +26,7 @@ import {
   type PairRpcHandoff,
   type PairRpcRequest,
   type PairRpcResponse,
+  type PairRpcStopped,
   RELAY_RPC_KIND,
 } from '@dool2/protocol/pair-rpc'
 import type { ApprovalNeeded } from './approval-card.js'
@@ -302,6 +303,14 @@ export class RelayPhoneClient implements DeviceRegistrar, ApprovalTransport {
     const res = await this.#rpc((rid) => ({ rid, t: 'handoff-done', token: this.#token as string, tabId }))
     if (res.t !== 'handoff-done') return { ok: false, reason: 'bad-response' }
     return { ok: res.ok, ...(res.reason !== undefined ? { reason: res.reason } : {}) }
+  }
+
+  /** The big stop (ADR 0064): stop everything Dool2 is doing now; resolves to what was stopped. */
+  async stop(): Promise<PairRpcStopped> {
+    if (!this.#token) throw new Error('not paired')
+    const res = await this.#rpc((rid) => ({ rid, t: 'stop', token: this.#token as string }))
+    if (res.t !== 'stop' || !res.ok) throw new Error(`stop failed: ${res.t === 'stop' ? res.reason : res.t}`)
+    return res.stopped
   }
 
   /** Close the relay connection. */

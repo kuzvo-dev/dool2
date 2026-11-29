@@ -4,6 +4,7 @@
 // and the Dool2 persona. This mirrors apps/daemon's locales/link.ts for the v2 daemon.
 
 import type { Lang } from '@dool2/i18n'
+import type { StopSummary } from '../agentd.js'
 
 export interface PhoneCopy {
   /** Social (one-tap) connect is not wired yet; ask the user to connect with an id/password instead. */
@@ -36,6 +37,8 @@ export interface PhoneCopy {
   screenNotHanded: string
   /** The handed-over tab's picture could not be taken right now. */
   screenUnavailable: string
+  /** What the big stop stopped, as one line in the chat; empty when there was nothing to stop. */
+  stopped: (s: StopSummary) => string
 }
 
 const ko: PhoneCopy = {
@@ -54,6 +57,14 @@ const ko: PhoneCopy = {
   vaultBadSignature: '폰 확인이 맞지 않아서 하지 않았어요. 다시 해 주세요.',
   screenNotHanded: '이 화면은 이제 두리가 쓰고 있어요.',
   screenUnavailable: '지금은 화면을 가져올 수 없어요. 잠시 뒤에 다시 열어 주세요.',
+  stopped: (s) =>
+    stoppedLine('멈췄어요: ', ', ', [
+      [s.turn ? 1 : 0, () => '하던 일'],
+      [s.tasks, (n) => `맡긴 일 ${n}개`],
+      [s.approvals, (n) => `승인 요청 ${n}개`],
+      [s.handoffs, (n) => `직접 해 달라던 화면 ${n}개`],
+      [s.requests, (n) => `입력 요청 ${n}개`],
+    ]),
 }
 
 const en: PhoneCopy = {
@@ -72,6 +83,20 @@ const en: PhoneCopy = {
   vaultBadSignature: "The phone check didn't match, so nothing was done. Please try again.",
   screenNotHanded: 'Dool2 is using this screen again.',
   screenUnavailable: "The screen can't be shown right now. Please open it again in a moment.",
+  stopped: (s) =>
+    stoppedLine('Stopped: ', ', ', [
+      [s.turn ? 1 : 0, () => 'the current work'],
+      [s.tasks, (n) => `${n} background task${n === 1 ? '' : 's'}`],
+      [s.approvals, (n) => `${n} approval request${n === 1 ? '' : 's'}`],
+      [s.handoffs, (n) => `${n} screen${n === 1 ? '' : 's'} handed to you`],
+      [s.requests, (n) => `${n} sign-in or info request${n === 1 ? '' : 's'}`],
+    ]),
+}
+
+/** "Stopped: a, b, c" from the parts that were not zero; empty when nothing was running. */
+function stoppedLine(head: string, sep: string, parts: [number, (n: number) => string][]): string {
+  const said = parts.filter(([n]) => n > 0).map(([n, word]) => word(n))
+  return said.length ? head + said.join(sep) : ''
 }
 
 /** The phone-link copy for a language (default Korean, the reference copy). */
