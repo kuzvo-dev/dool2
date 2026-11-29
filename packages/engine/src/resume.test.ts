@@ -1,4 +1,4 @@
-import { envelopeForAction, envelopeHash } from '@dool2/approvals'
+import { type ActionEnvelope, envelopeHash } from '@dool2/approvals'
 import type { HostBridges, PageSnapshot, VaultItemSummary } from '@dool2/sandbox'
 import { describe, expect, it } from 'vitest'
 import { runTurn } from './engine.js'
@@ -6,13 +6,14 @@ import { scriptedBrain } from './scripted-brain.js'
 
 // One labeled pay button at ref pay1. `clicks` records which refs actually ran, so a test can prove whether the gate
 // let the click through.
-function makePayBridges(): HostBridges & { clicks: string[] } {
+function makePayBridges(
+  name = 'Pay 50,000 won',
+  url = 'https://shop.example.com/checkout',
+): HostBridges & {
+  clicks: string[]
+} {
   const clicks: string[] = []
-  const snapshot: PageSnapshot = {
-    url: 'https://shop.example.com/checkout',
-    title: 'Checkout',
-    nodes: [{ ref: 'pay1', role: 'button', name: 'Pay 50,000 won' }],
-  }
+  const snapshot: PageSnapshot = { url, title: 'Checkout', nodes: [{ ref: 'pay1', role: 'button', name }] }
   return {
     clicks,
     page: {
@@ -56,11 +57,6 @@ function makePayBridges(): HostBridges & { clicks: string[] } {
   }
 }
 
-// The exact hash the gate computes for the pay click: tier pay (defaultClassify upgrades the click), label from the
-// sandbox GatedAction ("click pay1"), amount parsed from the button name. This is what agentd would mint + the phone
-// would sign, because both sides go through envelopeForAction.
-const PAY_HASH = envelopeHash(envelopeForAction({ tier: 'pay', label: 'click pay1', amountKrw: 50_000 }))
-
 const oneClick = [
   {
     kind: 'tool_call' as const,
@@ -84,61 +80,91 @@ const twoClicks = [
   { kind: 'turn_end' as const, stop: 'tool' as const },
 ]
 
+const done = [{ kind: 'turn_end' as const, stop: 'done' as const }]
+
+/** Run the first turn: the pay click is gated, and the engine issues the envelope the phone would sign. */
+async function firstTurn(): Promise<ActionEnvelope> {
+  const result = await runTurn(
+    { brain: scriptedBrain([oneClick, done]), bridges: makePayBridges(), level: 'ask', now: () => 1_000 },
+    { message: 'buy it' },
+  )
+  const env = result.approvals[0]?.envelope
+  if (!env) throw new Error('expected an approval')
+  return env
+}
+
 describe('the resume-after-signature seam in runTurn', () => {
-  it('a sign action NOT in the approved set surfaces approvalNeeded whose hash equals approvals.envelopeHash', async () => {
+  it('a gated pay surfaces approvalNeeded with an envelope bound to the live target, issued on the clock', async () => {
     const bridges = makePayBridges()
     const result = await runTurn(
-      { brain: scriptedBrain([oneClick, [{ kind: 'turn_end', stop: 'done' }]]), bridges, level: 'ask' },
+      {
+        brain: scriptedBrain([oneClick, done]),
+        bridges,
+        level: 'ask',
+        now: () => 1_000,
+        approvalTtlMs: 60_000,
+      },
       { message: 'buy it' },
     )
-
     expect(bridges.clicks).not.toContain('pay1') // it did not run
     expect(result.approvals).toHaveLength(1)
     const [outcome] = result.approvals
     expect(outcome?.status).toBe('approvalNeeded')
-    // the hash the engine surfaces is exactly what @dool2/approvals produces for this action — single hash source
-    expect(outcome?.hash).toBe(PAY_HASH)
-    expect(outcome && envelopeHash(outcome.envelope)).toBe(PAY_HASH)
+    expect(outcome && envelopeHash(outcome.envelope)).toBe(outcome?.hash)
+    expect(outcome?.envelope).toMatchObject({
+      tier: 'pay',
+      amountKrw: 50_000,
+      origin: 'https://shop.example.com',
+      provenance: 'page',
+      issuedAt: 1_000,
+      expiresAt: 61_000,
+    })
+    expect(outcome?.envelope.target).toContain('Pay 50,000 won')
     expect(result.consumedApprovals).toHaveLength(0)
   })
 
-  it('a sign action whose hash IS in the approved set runs, and the gate records it as run/approved', async () => {
+  it('the approved action runs when the live action still binds to the envelope', async () => {
+    const approved = await firstTurn()
     const bridges = makePayBridges()
     const result = await runTurn(
-      {
-        brain: scriptedBrain([oneClick, [{ kind: 'turn_end', stop: 'done' }]]),
-        bridges,
-        level: 'ask',
-        isApproved: (h) => h === PAY_HASH,
-      },
+      { brain: scriptedBrain([oneClick, done]), bridges, level: 'ask', approved: [approved] },
       { message: 'buy it' },
     )
-
-    expect(bridges.clicks).toContain('pay1') // the approved action ran
+    expect(bridges.clicks).toContain('pay1')
     expect(result.approvals).toHaveLength(0)
-    expect(result.gateDecisions).toHaveLength(1)
-    expect(result.gateDecisions[0]?.decision).toBe('run')
-    expect(result.gateDecisions[0]?.reason).toBe('approved')
-    expect(result.gateDecisions[0]?.allowed).toBe(true)
-    expect(result.consumedApprovals).toEqual([PAY_HASH])
+    expect(result.gateDecisions[0]).toMatchObject({ decision: 'run', reason: 'approved', allowed: true })
+    expect(result.consumedApprovals).toEqual([envelopeHash(approved)])
+  })
+
+  it('refuses when the page swapped the button or the origin after approval', async () => {
+    const approved = await firstTurn()
+    for (const bridges of [
+      makePayBridges('Pay 90,000 won'),
+      makePayBridges('Pay 50,000 won', 'https://evil.example.com/checkout'),
+    ]) {
+      const result = await runTurn(
+        { brain: scriptedBrain([oneClick, done]), bridges, level: 'ask', approved: [approved] },
+        { message: 'buy it' },
+      )
+      expect(bridges.clicks).toEqual([])
+      expect(result.consumedApprovals).toEqual([])
+      expect(result.approvals[0]?.reason).toMatch(/^mismatch: /)
+      const shown = result.transcript.find((t) => t.kind === 'tool_result')
+      expect(shown?.kind === 'tool_result' ? shown.result.content : '').toMatch(
+        /no longer matches the action approved/,
+      )
+    }
   })
 
   it('is single-use within the turn: the second identical action pauses again', async () => {
+    const approved = await firstTurn()
     const bridges = makePayBridges()
     const result = await runTurn(
-      {
-        brain: scriptedBrain([twoClicks, [{ kind: 'turn_end', stop: 'done' }]]),
-        bridges,
-        level: 'ask',
-        isApproved: (h) => h === PAY_HASH,
-      },
+      { brain: scriptedBrain([twoClicks, done]), bridges, level: 'ask', approved: [approved] },
       { message: 'buy it twice' },
     )
-
-    // the first click ran once; the second was gated again (not run)
     expect(bridges.clicks).toEqual(['pay1'])
-    expect(result.consumedApprovals).toEqual([PAY_HASH])
+    expect(result.consumedApprovals).toEqual([envelopeHash(approved)])
     expect(result.approvals).toHaveLength(1)
-    expect(result.approvals[0]?.hash).toBe(PAY_HASH)
   })
 })

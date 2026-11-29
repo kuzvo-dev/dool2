@@ -13,10 +13,14 @@ import type { ActionEnvelope } from './envelope.js'
  * on — the merchant it is paying, the recipient it is contacting, the site. Those are what the approval bound to, so
  * they are what must match.
  */
-export interface ExecutedAction extends GatedAction {
+export interface ExecutedAction extends Omit<GatedAction, 'target'> {
   merchant?: string
   recipient?: string
   site?: string
+  /** The tab origin the action runs in. */
+  origin?: string
+  /** The target fingerprint (see @dool2/approvals targetFingerprint). */
+  target?: string
 }
 
 /** The outcome of a match: ok, or not-ok with a short machine reason for the activity log. */
@@ -47,6 +51,12 @@ export function matchesApproved(executed: ExecutedAction, approved: ActionEnvelo
   }
   if (approved.site !== undefined && executed.site !== approved.site) {
     return { ok: false, reason: `site ${fmt(executed.site)} != approved ${fmt(approved.site)}` }
+  }
+  if (approved.origin !== undefined && executed.origin !== approved.origin) {
+    return { ok: false, reason: `origin ${fmt(executed.origin)} != approved ${fmt(approved.origin)}` }
+  }
+  if (approved.target !== undefined && executed.target !== approved.target) {
+    return { ok: false, reason: `target ${fmt(executed.target)} != approved ${fmt(approved.target)}` }
   }
   return { ok: true }
 }

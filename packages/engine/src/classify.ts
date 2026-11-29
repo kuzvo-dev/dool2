@@ -25,6 +25,10 @@ export interface RefinedAction extends ActionContext {
   tier: ActionTier
   /** What the target really is, when the classifier could tell. */
   target?: TargetFacts
+  /** The merchant/payee a pay goes to, when the daemon knows it (bound into the approval envelope). */
+  merchant?: string
+  /** The recipient of a contact, when known (bound into the approval envelope). */
+  recipient?: string
 }
 
 /**

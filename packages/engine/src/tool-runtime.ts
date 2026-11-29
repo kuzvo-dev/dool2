@@ -5,7 +5,14 @@
 // a CLI `code` call runs in the SAME sandbox and passes the SAME gate, never bypassing it. Secrets never cross it: a
 // ToolResult carries only masked values and gate outcomes, never a password/card/PIN.
 
-import { type ActionEnvelope, envelopeForAction, envelopeHash } from '@dool2/approvals'
+import {
+  type ActionEnvelope,
+  type ActionForEnvelope,
+  envelopeForAction,
+  envelopeHash,
+  resolveApproval,
+  targetFingerprint,
+} from '@dool2/approvals'
 import {
   type AutonomyLevel,
   decide,
@@ -39,6 +46,8 @@ export interface GateDecisionLog {
   /** Whether the action was allowed to run (true for `run`/`notify`). */
   allowed: boolean
   amountKrw?: number
+  /** The merchant a pay goes to, when the classifier knew it. */
+  merchant?: string
 }
 
 /** A gated action that did not run: it needs a phone signature/review, or it was blocked over a hard cap. */
@@ -50,9 +59,10 @@ export interface ApprovalOutcome {
   reason: string
   amountKrw?: number
   /**
-   * The canonical envelope this action binds to, built by @dool2/approvals envelopeForAction — the single source of
-   * truth for the hash. The daemon registers THIS exact envelope as the approval card, so the hash the phone signs
-   * equals the hash the engine checks when the action is re-run.
+   * The envelope this action binds to, issued by @dool2/approvals envelopeForAction: the bound facts (origin, target
+   * fingerprint, amount, merchant/recipient, provenance), their binding hash, and a real issued/expiry window. The
+   * daemon registers THIS envelope as the approval card; on resume the engine rebuilds the binding from the live action
+   * and runs it only when it matches.
    */
   envelope: ActionEnvelope
   /** sha256 hex of {@link envelope}. The approval-card hash, the phone-signed value, and the resume lookup key. */
@@ -71,10 +81,14 @@ export interface ToolRuntimeOptions {
   /** Sandbox limits override, mostly for tests. */
   limits?: Partial<SandboxLimits>
   /**
-   * The resume seam (ADR 0047): given the exact envelope hash the runtime computes for a gated `sign` action, return
-   * true to let that one action run. Each approved hash is marked consumed so it is single-use within the runtime.
+   * The resume seam (ADR 0047): envelopes the phone signed and the daemon verified (unspent, within their window). A
+   * gated action runs only when its LIVE binding equals one of these; each clears one run.
    */
-  isApproved?: (envelopeHash: string) => boolean
+  approved?: readonly ActionEnvelope[]
+  /** The clock envelopes are issued on (Unix ms). Default Date.now. */
+  now?: () => number
+  /** Life of an issued approval. Default @dool2/approvals DEFAULT_TTL_MS. */
+  approvalTtlMs?: number
 }
 
 /**
@@ -90,7 +104,7 @@ export interface ToolRuntime {
   readonly approvals: ApprovalOutcome[]
   /** Short human notes for `notify` decisions. */
   readonly notices: string[]
-  /** Hashes of pre-approved actions that actually ran (the resume seam fired). Single-use. */
+  /** Envelope hashes of pre-approved actions that actually ran (the resume seam fired). Single-use. */
   readonly consumedApprovals: string[]
   dispose(): void
 }
@@ -114,6 +128,8 @@ export function createToolRuntime(opts: ToolRuntimeOptions): ToolRuntime {
   const approvals: ApprovalOutcome[] = []
   const notices: string[] = []
   const consumed = new Set<string>()
+  const approvedEnvelopes = opts.approved ?? []
+  const now = opts.now ?? Date.now
 
   // Remember the latest page snapshot so the classifier can read the acted node (pay button, amount, ...).
   let lastSnapshot: PageSnapshot | undefined
@@ -166,28 +182,67 @@ export function createToolRuntime(opts: ToolRuntimeOptions): ToolRuntime {
       ...(refined.merchantKnown !== undefined ? { merchantKnown: refined.merchantKnown } : {}),
       ...(refined.underCap !== undefined ? { underCap: refined.underCap } : {}),
     }
-    const { decision, reason } = decide(level, refined.tier, ctx)
+    const decided = decide(level, refined.tier, ctx)
+    const { decision } = decided
+    let { reason } = decided
     const amount = refined.amountKrw !== undefined ? { amountKrw: refined.amountKrw } : {}
+    const merchant = refined.merchant !== undefined ? { merchant: refined.merchant } : {}
 
-    const envelope = envelopeForAction({ tier: refined.tier, label: action.label, ...amount })
-    const hash = envelopeHash(envelope)
-
-    // Resume seam: a `sign` the user already signed for runs once.
-    if (decision === 'sign' && opts.isApproved?.(hash) === true && !consumed.has(hash)) {
-      consumed.add(hash)
-      gateDecisions.push({
-        label: action.label,
-        tier: refined.tier,
-        decision: 'run',
-        reason: 'approved',
-        allowed: true,
-        ...amount,
-      })
-      return
+    // The facts the approval binds to, rebuilt from the live action every time (never taken from a hash handed back).
+    const origin = refined.target?.origin ?? originOf(lastSnapshot?.url)
+    const fingerprint = targetFingerprint(action.target, refined.target)
+    const pageDerived = action.target?.kind.startsWith('page-') === true
+    const facts: ActionForEnvelope = {
+      tier: refined.tier,
+      label: action.label,
+      ...amount,
+      ...merchant,
+      ...(refined.recipient !== undefined ? { recipient: refined.recipient } : {}),
+      ...(origin !== undefined ? { origin } : {}),
+      ...(fingerprint !== undefined ? { target: fingerprint } : {}),
+      ...(pageDerived ? { provenance: 'page' as const } : {}),
     }
 
-    const allowed = decision === 'run' || decision === 'notify'
-    gateDecisions.push({ label: action.label, tier: refined.tier, decision, reason, allowed, ...amount })
+    // Resume seam: an action the phone already approved runs once, but only if the live action still binds to it.
+    let mismatch: string | undefined
+    if ((decision === 'sign' || decision === 'review') && approvedEnvelopes.length > 0) {
+      const open = approvedEnvelopes.filter((e) => !consumed.has(envelopeHash(e)))
+      const r = resolveApproval(facts, open)
+      if (r?.ok) {
+        consumed.add(envelopeHash(r.envelope))
+        gateDecisions.push({
+          label: action.label,
+          tier: refined.tier,
+          decision: 'run',
+          reason: 'approved',
+          allowed: true,
+          ...amount,
+          ...merchant,
+        })
+        return
+      }
+      if (r && !r.ok) {
+        mismatch = r.reason
+        reason = `mismatch: ${r.reason}`
+      }
+    }
+
+    const envelope = envelopeForAction(facts, {
+      now: now(),
+      ...(opts.approvalTtlMs !== undefined ? { ttlMs: opts.approvalTtlMs } : {}),
+    })
+    const hash = envelopeHash(envelope)
+
+    const allowed = mismatch === undefined && (decision === 'run' || decision === 'notify')
+    gateDecisions.push({
+      label: action.label,
+      tier: refined.tier,
+      decision,
+      reason,
+      allowed,
+      ...amount,
+      ...merchant,
+    })
     if (decision === 'notify') notices.push(`done: ${action.label} (${reason})`)
     if (allowed) return
     const outcome: ApprovalOutcome = {
@@ -284,6 +339,9 @@ function describeApprovals(pending: ApprovalOutcome[]): string {
       if (a.status === 'blocked') {
         return `Blocked: "${a.label}"${amount} is over a hard limit (${a.reason}).`
       }
+      if (a.reason.startsWith('mismatch: ')) {
+        return `Refused: "${a.label}"${amount} no longer matches the action approved on the phone (${a.reason.slice(10)}). It did not run; a new approval was requested for the action as it is now.`
+      }
       return `Needs the user's approval on their phone: "${a.label}"${amount} [${a.reason}]. It did not run; once signed it can proceed.`
     })
     .join('\n')
@@ -324,6 +382,15 @@ function wrapBridges(
         return snapshot
       },
     },
+  }
+}
+
+function originOf(url: string | undefined): string | undefined {
+  if (!url) return undefined
+  try {
+    return new URL(url).origin
+  } catch {
+    return undefined
   }
 }
 

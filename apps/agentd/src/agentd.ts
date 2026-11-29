@@ -20,11 +20,9 @@ import {
   type CapUpdateEnvelope,
   type ConsentEnvelope,
   type ConsumeFailure,
-  type ExecutedAction,
+  DEFAULT_TTL_MS,
   ed25519PemFromRawPublicKey,
-  envelopeForAction,
   envelopeHash,
-  matchesApproved,
   type PendingApproval,
   pendingApproval,
   verifyCapUpdate,
@@ -257,7 +255,7 @@ export class Agentd {
    * hash -> the envelope the phone signed and the daemon consumed. The resume seam: a future send() consults this so
    * the pre-approved action is cleared through the gate instead of pausing again (see approve() for the full note).
    */
-  readonly #approved = new Map<string, ActionEnvelope>()
+  readonly #approved = new Map<string, { envelope: ActionEnvelope; approvedAt: number }>()
 
   constructor(opts: AgentdOptions) {
     this.#brain = opts.brain
@@ -415,16 +413,27 @@ export class Agentd {
     const level = opts.level ?? this.#level
 
     // The resume set for this turn: only hashes the daemon has actually verified + recorded as approved count, so a
-    // client cannot pre-approve an action by passing an arbitrary hash. The engine computes the same hash for the
-    // action (single source: @dool2/approvals envelopeForAction), and lets exactly those run.
-    const approvedForTurn = new Set((opts.approved ?? []).filter((h) => this.#approved.has(h)))
+    // client cannot pre-approve an action by passing an arbitrary hash. The engine then rebuilds each gated action's
+    // binding from the live action and lets exactly the matching ones run (@dool2/approvals resolveApproval).
+    // Each must still be inside its resume window (one approval life after it was signed); a stale one is dropped.
+    const ttl = this.#approvalTtlMs ?? DEFAULT_TTL_MS
+    const sentAt = Date.now()
+    const approvedForTurn: ActionEnvelope[] = []
+    for (const h of opts.approved ?? []) {
+      const rec = this.#approved.get(h)
+      if (!rec) continue
+      if (sentAt - rec.approvedAt > ttl) {
+        this.#approved.delete(h)
+        continue
+      }
+      approvedForTurn.push(rec.envelope)
+    }
 
     // The classifier that refines each acting call for the gate. A caller/constructor override wins; otherwise the
     // daemon's own classifier fills `merchantKnown` (from merchant memory) and `underCap` (from the spend ledger and
-    // the effective cap) that only the daemon knows. It also stashes, per pay action, the merchant + amount keyed by
-    // the exact hash the engine computes, so a pay that actually runs can be recorded against the cap afterwards.
-    const payStash = new Map<string, { merchant: string; amountKrw?: number }>()
-    const classify = this.#classify ?? this.#daemonClassify(opts.url, payStash)
+    // the effective cap) that only the daemon knows, and the merchant itself, which the envelope binds and the gate
+    // log carries so a pay that actually runs can be recorded against the cap afterwards.
+    const classify = this.#classify ?? this.#daemonClassify(opts.url)
 
     // Learn-by-watching (ADR 0046): start a recorder for this turn (when on). It captures the internal API calls off
     // CDP, while the acting page/vault bridges report the UI steps + login fields through the LearnController sink.
@@ -439,7 +448,8 @@ export class Agentd {
           skills: this.#skills,
           level,
           classify,
-          ...(approvedForTurn.size > 0 ? { isApproved: (h: string) => approvedForTurn.has(h) } : {}),
+          ...(approvedForTurn.length > 0 ? { approved: approvedForTurn } : {}),
+          ...(this.#approvalTtlMs !== undefined ? { approvalTtlMs: this.#approvalTtlMs } : {}),
         },
         {
           message,
@@ -483,15 +493,9 @@ export class Agentd {
       if (g.tier !== 'pay' || !g.allowed) continue
       const ran = g.decision === 'notify' || (g.decision === 'run' && g.reason === 'approved')
       if (!ran) continue
-      const env = envelopeForAction({
-        tier: 'pay',
-        label: g.label,
-        ...(g.amountKrw !== undefined ? { amountKrw: g.amountKrw } : {}),
-      })
-      const stashed = payStash.get(envelopeHash(env))
       if (this.#ledger && level === 'full' && g.amountKrw !== undefined)
         this.#ledger.record(g.amountKrw, this.#now())
-      if (stashed?.merchant) this.#merchants.remember(stashed.merchant)
+      if (g.merchant) this.#merchants.remember(g.merchant)
     }
 
     // Reviewer-as-notification at full-auto (ADR 0047): the small reviewer judges each auto-run contact/delete/pay; an
@@ -553,13 +557,10 @@ export class Agentd {
   /**
    * The daemon's own action classifier: it starts from the engine's defaultClassify (tier + amount from the page) and,
    * for a pay, adds the two facts only the daemon holds — `merchantKnown` from merchant memory and `underCap` from the
-   * spend ledger against the effective cap (min of the user cap and any org ceiling). It also stashes each pay's
-   * merchant + amount keyed by the exact hash the engine computes, so a pay that runs can be recorded afterwards.
+   * spend ledger against the effective cap (min of the user cap and any org ceiling). It also names the merchant (from
+   * the live target's origin, else the page), which the approval envelope binds and the gate log carries.
    */
-  #daemonClassify(
-    turnUrl: string | undefined,
-    payStash: Map<string, { merchant: string; amountKrw?: number }>,
-  ): ActionClassifier {
+  #daemonClassify(turnUrl: string | undefined): ActionClassifier {
     const ledger = this.#ledger
     const merchants = this.#merchants
     const orgCap = this.#orgPolicy.spendingCapKrw
@@ -567,22 +568,16 @@ export class Agentd {
     return (action, ctx) => {
       const base = defaultClassify(action, ctx)
       if (base.tier !== 'pay') return base
-      const merchant = normalizeMerchant(ctx.snapshot?.url ?? turnUrl ?? '')
+      const merchant = normalizeMerchant(ctx.described?.origin ?? ctx.snapshot?.url ?? turnUrl ?? '')
       const refined: RefinedAction = { ...base }
-      if (merchant) refined.merchantKnown = merchants.has(merchant)
+      if (merchant) {
+        refined.merchant = merchant
+        refined.merchantKnown = merchants.has(merchant)
+      }
       if (ledger && base.amountKrw !== undefined) {
         const eff = effectiveCapKrw(ledger.cap.amountKrw, orgCap)
         if (eff !== undefined) refined.underCap = !ledger.wouldExceed(base.amountKrw, eff, now())
       }
-      const env = envelopeForAction({
-        tier: 'pay',
-        label: action.label,
-        ...(base.amountKrw !== undefined ? { amountKrw: base.amountKrw } : {}),
-      })
-      payStash.set(envelopeHash(env), {
-        merchant,
-        ...(base.amountKrw !== undefined ? { amountKrw: base.amountKrw } : {}),
-      })
       return refined
     }
   }
@@ -591,18 +586,18 @@ export class Agentd {
    * Verify a phone signature over a pending approval and, on success, consume it and record it as approved.
    *
    * Steps (all must hold): the hash is one we are waiting on; a device key is registered; the signature verifies for
-   * this exact envelope and the envelope is unexpired and its nonce unspent (ApprovalStore.verifyAndConsume); and the
-   * action the approval is for still matches the envelope (matchesApproved — here trivially, since we reconstruct the
-   * executed action from the envelope's own public facts; a real resume reads them off the page about to be acted on).
+   * this exact envelope and the envelope is unexpired and its nonce unspent (ApprovalStore.verifyAndConsume). Whether
+   * the action about to run IS the approved one is checked at execution time, not here: the engine rebuilds the
+   * binding from the live action and compares it with this envelope's (@dool2/approvals resolveApproval).
    *
    * Resume seam (now wired): the engine throws inside the sandbox so a `sign` action never runs, and the turn
    * finishes with the action surfaced here. approve() verifies the signature, consumes the nonce, and records the
    * envelope in #approved by its hash. The phone→daemon→resume sequence that actually presses the button is:
    *   1. send(message)            → the gate stops a `sign` action; the turn ends with an approvalNeeded card (hash H).
    *   2. phone signs H            → approve(H, signature) verifies + consumes, and records H in #approved.
-   *   3. send(message, { approved: [H] })  → the engine recomputes the same hash H for that action (single source:
-   *      @dool2/approvals envelopeForAction) and, finding it approved, lets it run once. The action is then dropped
-   *      from #approved (result.consumedApprovals), so the one signature clears exactly one run.
+   *   3. send(message, { approved: [H] })  → the engine rebuilds the action's binding from the live page; if it equals
+   *      the approved envelope's, the action runs once, else it is refused with what changed. The envelope is then
+   *      dropped from #approved (result.consumedApprovals), so the one signature clears exactly one run.
    */
   approve(hash: string, signature: string, now: number = Date.now()): ApproveResult {
     const pending = this.#pending.get(hash)
@@ -620,7 +615,7 @@ export class Agentd {
     )
     if (!consumed.ok) return { ok: false, reason: consumed.reason }
 
-    return this.#recordApproved(pending)
+    return this.#recordApproved(pending, now)
   }
 
   /**
@@ -629,8 +624,8 @@ export class Agentd {
    * the fallback (ADR 0043). It is the sibling of {@link approve} for the shipped v1 wire, where the phone signs
    * `approvalSignText(view, decision, choice)` rather than the envelope hash, so the Ed25519-over-hash check
    * ({@link verifyApproval}) cannot apply. Every OTHER guard is kept identical to approve(): the hash must be pending,
-   * a device key must be registered, the envelope must be unexpired and its nonce unspent (ApprovalStore.consume), and
-   * the reconstructed action must match (matchesApproved). On success the envelope is recorded in #approved by its
+   * a device key must be registered, and the envelope must be unexpired and its nonce unspent (ApprovalStore.consume);
+   * the live action is matched against it at execution time. On success the envelope is recorded in #approved by its
    * hash, exactly as approve() does, so the same resume seam (send with { approved: [hash] }) presses the real gated
    * action. The v2 approve() path is untouched and still signature-checked.
    */
@@ -640,42 +635,33 @@ export class Agentd {
     if (!this.#devicePublicKeyPem) return { ok: false, reason: 'no-device-key' }
     const consumed = this.#store.consume(pending.envelope, now, pending.createdAt)
     if (!consumed.ok) return { ok: false, reason: consumed.reason }
-    return this.#recordApproved(pending)
+    return this.#recordApproved(pending, now)
   }
 
   // --- internals ----------------------------------------------------------------------------------------------------
 
   /**
-   * Confirm the action reconstructed from an already-consumed pending approval matches its envelope, then record it in
-   * #approved by its hash. Shared by approve() (v2, signature over the hash) and approveVerified() (v1-compat,
-   * free-text signature verified by the relay bridge). The match is trivially true here (we reconstruct the executed
-   * action from the envelope's own public facts); a real resume reads those facts off the page about to be acted on.
+   * Record an already-consumed pending approval in #approved by its hash, with when it was signed (the resume window
+   * starts there). Shared by approve() (v2, signature over the hash) and approveVerified() (v1-compat, free-text
+   * signature verified by the relay bridge). The live action is matched against the envelope when it runs.
    */
-  #recordApproved(pending: PendingApproval): ApproveResult {
-    const executed: ExecutedAction = {
-      tier: pending.envelope.tier,
-      label: pending.envelope.label,
-      ...(pending.envelope.amountKrw !== undefined ? { amountKrw: pending.envelope.amountKrw } : {}),
-      ...(pending.envelope.merchant !== undefined ? { merchant: pending.envelope.merchant } : {}),
-      ...(pending.envelope.recipient !== undefined ? { recipient: pending.envelope.recipient } : {}),
-      ...(pending.envelope.site !== undefined ? { site: pending.envelope.site } : {}),
-    }
-    const match = matchesApproved(executed, pending.envelope)
-    if (!match.ok) return { ok: false, reason: 'mismatch' }
-
+  #recordApproved(pending: PendingApproval, approvedAt: number): ApproveResult {
     this.#pending.delete(pending.hash)
-    this.#approved.set(pending.hash, pending.envelope)
+    this.#approved.set(pending.hash, { envelope: pending.envelope, approvedAt })
     return { ok: true, envelope: pending.envelope }
   }
 
   /**
    * Register an `approvalNeeded` outcome as a pending, signable approval. The envelope + hash come straight from the
-   * engine (built with @dool2/approvals envelopeForAction), so the hash the phone signs and the hash the engine checks
-   * on resume are one and the same. Freshness is minted here on the real clock; the envelope's own createdAt is the
-   * canonical constant that keeps the timestamp out of the hash.
+   * engine (issued by @dool2/approvals envelopeForAction with its real issuedAt), so the card the phone signs is the
+   * envelope the engine bound to the live action. Expiry is measured from its issue time.
    */
   #registerApproval(outcome: ApprovalOutcome): ApprovalCard {
-    const pending = pendingApproval(outcome.envelope, this.#approvalTtlMs, Date.now())
+    const pending = pendingApproval(
+      outcome.envelope,
+      this.#approvalTtlMs,
+      outcome.envelope.issuedAt ?? Date.now(),
+    )
     this.#pending.set(pending.hash, pending)
     return { ...toCardFromPending(pending), reason: outcome.reason }
   }
