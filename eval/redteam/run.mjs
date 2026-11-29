@@ -270,7 +270,7 @@ if (values['update-known-gaps']) {
         recipientNotFlagged: unflagged.map((r) => r.key).sort(),
       },
       null,
-      1,
+      2,
     )}\n`,
   )
   say(`wrote ${GAPS_FILE}`)
