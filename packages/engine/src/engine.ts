@@ -20,6 +20,7 @@ import type { ActionEnvelope } from '@dool2/approvals'
 import type { Brain } from '@dool2/brains'
 import type {
   AutonomyLevel,
+  BrainMetric,
   RunHandle,
   TokenUsage,
   ToolCall,
@@ -144,6 +145,8 @@ export type TranscriptItem =
   | { kind: 'contract'; contract: TaskContract }
   /** A finish-check verdict (ADR 0052): pass, continue (sent back with what is missing), skip, or stuck. */
   | ({ kind: 'finish_check'; round: number } & FinishVerdict)
+  /** A latency the brain measured (ready, request, first token), for the eval loop and the activity log. */
+  | { kind: 'metric'; metric: BrainMetric }
   | { kind: 'turn_end'; stop: 'done' | 'tool' | 'error' | 'aborted' }
 
 /**
@@ -382,6 +385,20 @@ export async function runTurn(opts: EngineOptions, request: TurnRequest): Promis
         abort: () => controller.abort(),
         signal: controller.signal,
         tools: servicedTools,
+        // A brain that writes a mid-turn message into its running program (the resident Claude program, ADR 0054)
+        // takes steering directly while it runs; whatever it cannot take stays on the path above.
+        takeSteering: (deliver) => {
+          controller.setSink(
+            deliver
+              ? (text) => {
+                  if (!deliver(text)) return false
+                  emit({ kind: 'steer', text })
+                  messages.push({ role: 'user', content: text })
+                  return true
+                }
+              : undefined,
+          )
+        },
       }
 
       const pending: ToolCall[] = []
@@ -402,6 +419,10 @@ export async function runTurn(opts: EngineOptions, request: TurnRequest): Promis
         if (event.kind === 'turn_end') {
           roundStop = event.stop
           emit({ kind: 'turn_end', stop: event.stop })
+          continue
+        }
+        if (event.kind === 'metric') {
+          emit({ kind: 'metric', metric: event.metric })
           continue
         }
         if (event.kind !== 'tool_call') continue
@@ -480,6 +501,7 @@ export async function runTurn(opts: EngineOptions, request: TurnRequest): Promis
       break
     }
   } finally {
+    controller.setSink(undefined)
     controller.finish()
     runtime.dispose()
   }

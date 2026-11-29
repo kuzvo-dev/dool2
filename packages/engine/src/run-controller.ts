@@ -12,13 +12,25 @@ export class RunController {
   readonly #followUps: string[] = []
   readonly #abort = new AbortController()
   #finished = false
+  #sink: ((text: string) => boolean) | undefined
 
   /** Inject a message mid-turn. Returns false when the turn already finished (the caller should start a new turn). */
   steer(text: string): boolean {
     if (this.#finished || this.#abort.signal.aborted) return false
     const t = text.trim()
-    if (t) this.#steering.push(t)
+    if (t && !this.#sink?.(t)) this.#steering.push(t)
     return true
+  }
+
+  /**
+   * While set, a steering message goes to `sink` at once (a brain that hands it to its running program, ADR 0054);
+   * a message the sink refuses is queued as usual. Setting a sink hands it what is already queued.
+   */
+  setSink(sink: ((text: string) => boolean) | undefined): void {
+    this.#sink = sink
+    if (!sink) return
+    const queued = this.#steering.splice(0)
+    for (const t of queued) if (!sink(t)) this.#steering.push(t)
   }
 
   /** Queue a message to run after the current work, inside the same turn. False when the turn already finished. */
