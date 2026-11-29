@@ -391,6 +391,7 @@ app.whenReady().then(async () => {
     dataDir: dataDir(),
     level,
     ...(store ? { store } : {}),
+    ...(SMOKE ? {} : { appVersion: app.getVersion() }),
   })
   registerIpc()
   registerHandoffIpc()

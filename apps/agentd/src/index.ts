@@ -70,6 +70,18 @@ export {
 } from './learn.js'
 export { LegacyPhoneLink, type LegacyPhoneLinkOptions } from './legacy-phone.js'
 export { MerchantMemory, normalizeMerchant } from './merchants.js'
+export {
+  CHECK_EVERY_MS,
+  DEFAULT_PACK_BASE,
+  FIRST_CHECK_MS,
+  type PackChannel,
+  type PackCheck,
+  type PackState,
+  PackUpdater,
+  type PackUpdaterOptions,
+  packFeedUrl,
+  packOptionsFromEnv,
+} from './pack-update.js'
 export { MAX_RECIPES, RecipeBook, type RecipeBookOptions, type RecipeSaved } from './recipes.js'
 export { type RelayBridge, type RelayBridgeOptions, startRelayBridge } from './relay-bridge.js'
 export {

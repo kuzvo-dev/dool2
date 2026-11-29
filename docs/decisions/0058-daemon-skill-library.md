@@ -28,9 +28,14 @@ approved learn-by-watching draft went nowhere (the desktop button reported `wire
    `<data>/skills/local/<id>/` (or `<id>-local` when a more trusted skill already uses the id) and reloads;
    `discardDraft(id)` drops it. The desktop IPC and `POST /drafts/approve|discard` call these. A draft stays on this
    PC; sharing still goes through a maintainer who signs a pack.
-4. **Packs arrive on their own** (`pack-update.ts`, the next change): the daemon checks the release feed a minute
-   after start and every 6 hours, verifies the signature (embedded official key, or `DOOL2_PACK_KEY`), refuses an
-   older pack, swaps the folder atomically and reloads.
+4. **Packs arrive on their own** (`pack-update.ts`): the daemon checks the release feed a minute after start and
+   every 6 hours, verifies the signature (embedded official key, or `DOOL2_PACK_KEY`), refuses an older or equal
+   pack, writes the full snapshot into a staging folder, swaps it in and reloads. A pack verified with the official
+   key goes to `pack`; one verified with a configured key goes to `pack-local`. The feed is one signed
+   `@dool2/packs` file in the `connectors` release: `skills-pack-beta.json` for test PCs, built by
+   `.github/workflows/skill-packs.yml` (`scripts/skill-pack-build.mjs`) on every merge to main that changes
+   `packages/skills/skills`, and `skills-pack.json` for everyone after the workflow's promote run.
+   `DOOL2_PACK_CHANNEL=stable|beta|off` and `DOOL2_PACK_URL` choose the feed.
 
 ## Why
 

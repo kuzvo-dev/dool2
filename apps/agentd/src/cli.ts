@@ -23,6 +23,7 @@ import { brainConfigFromEnv, chooseBrain } from './brain-config.js'
 import { buildHostBridges } from './bridges.js'
 import { startHttpServer } from './http.js'
 import { LearnController } from './learn.js'
+import { PackUpdater, packOptionsFromEnv } from './pack-update.js'
 import { RecipeBook } from './recipes.js'
 import { openSkillLibrary, skillDirs } from './skills.js'
 
@@ -80,7 +81,7 @@ function dataDir(): string {
 function makeAgentd(
   level: 'ask' | 'auto' | 'full',
   url?: string,
-): { agentd: Agentd; close: () => Promise<void>; brainLabel: string } {
+): { agentd: Agentd; close: () => Promise<void>; brainLabel: string; packs: PackUpdater } {
   // Pick the brain from config/env (default: the scripted demo brain). Build it BEFORE the bridges so a bad config
   // (e.g. DOOL2_BRAIN=pi with no key) fails fast without opening a browser. The demo brain opens `url` first only
   // when the built-in browser is on; a real brain decides for itself.
@@ -91,6 +92,14 @@ function makeAgentd(
   // re-reads it every turn; the vault reads each skill's `login` hints to find the right login fields on a site.
   const dirs = skillDirs(dataDir())
   const library = openSkillLibrary(dirs)
+  // Signed skill packs from the release feed (pack-update.ts); `serve` starts the periodic check.
+  const packs = new PackUpdater({
+    dirs,
+    library,
+    ...packOptionsFromEnv(),
+    ...(process.env.DOOL2_APP_VERSION ? { appVersion: process.env.DOOL2_APP_VERSION } : {}),
+    log: (l) => console.log(`[packs] ${l}`),
+  })
   // Learn-by-watching: the controller is the recorder sink (page/vault report acting steps to it) AND the draft
   // store. The browser caller lives inside buildHostBridges, so it hands back the recorder factory, which we set on
   // the controller afterwards (breaking the construction order).
@@ -123,7 +132,7 @@ function makeAgentd(
     await brain.close?.()
     await built.close()
   }
-  return { agentd, close, brainLabel: brain.label }
+  return { agentd, close, brainLabel: brain.label, packs }
 }
 
 function printEvent(event: AgentdEvent): void {
@@ -213,8 +222,9 @@ async function cmdServe(args: Args): Promise<number> {
   const port = typeof args.flags.port === 'string' ? Number(args.flags.port) : 0
   const token = process.env.DOOL2_AGENTD_TOKEN ?? randomBytes(24).toString('hex')
 
-  const { agentd, close, brainLabel } = makeAgentd(level)
+  const { agentd, close, brainLabel, packs } = makeAgentd(level)
   agentd.setLevel(level)
+  const stopPacks = packs.start()
   const http = await startHttpServer({ agentd, token, port, log: (l) => console.log(`[agentd] ${l}`) })
   console.log(`agentd serving at ${http.url}  brain=${brainLabel}`)
   console.log(`token: ${token}`)
@@ -223,6 +233,7 @@ async function cmdServe(args: Args): Promise<number> {
   )
 
   const stop = async (): Promise<void> => {
+    stopPacks()
     await http.close()
     await close()
     process.exit(0)
@@ -249,7 +260,8 @@ function help(): void {
 Brain: DOOL2_BRAIN=claude|codex|pi (default: demo). pi needs DOOL2_API_KEY; claude/codex use their installed,
        signed-in CLI. DOOL2_MODEL, DOOL2_BRAIN_BASEURL, DOOL2_BRAIN_PROVIDER (anthropic|openai) tune it.
 Env:   DOOL2_BUILTIN_BROWSER=1 drives Dool2's own hidden Chromium; DOOL2_DATA_DIR sets the data folder;
-       DOOL2_AGENTD_TOKEN pins the serve token.`)
+       DOOL2_AGENTD_TOKEN pins the serve token. Skill packs: DOOL2_PACK_CHANNEL=stable|beta|off, DOOL2_PACK_URL,
+       DOOL2_PACK_KEY (an extra signing key).`)
 }
 
 async function main(): Promise<number> {

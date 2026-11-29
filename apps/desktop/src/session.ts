@@ -19,7 +19,9 @@ import {
   InMemoryVault,
   LearnController,
   openSkillLibrary,
+  PackUpdater,
   PersistentVault,
+  packOptionsFromEnv,
   skillDirs,
 } from '@dool2/agentd'
 import type { Brain } from '@dool2/brains'
@@ -41,10 +43,14 @@ export interface SessionOptions {
    * on every change, so they survive a restart. Omitted => in memory only (tests, smoke).
    */
   store?: DaemonStore
+  /** The app version, for the skill pack's version window. Packs are checked only when this is given (not in smoke). */
+  appVersion?: string
 }
 
 export interface Session {
   agentd: Agentd
+  /** Takes new signed skill packs (checked a minute after start, then every 6 hours), when appVersion was given. */
+  packs?: PackUpdater
   /** The skill library the turns read (built-in + installed pack + approved local skills), when a dataDir was given. */
   library?: ReturnType<typeof openSkillLibrary>
   /**
@@ -77,6 +83,17 @@ export function createSession(opts: SessionOptions): Session {
   // The skill library (built-in + installed pack + approved local skills), re-read every turn by the daemon.
   const dirs = opts.dataDir ? skillDirs(opts.dataDir) : undefined
   const library = dirs ? openSkillLibrary(dirs) : undefined
+  const packs =
+    dirs && library && opts.appVersion !== undefined
+      ? new PackUpdater({
+          dirs,
+          library,
+          ...packOptionsFromEnv(),
+          appVersion: opts.appVersion,
+          log: (l) => console.log(`[packs] ${l}`),
+        })
+      : undefined
+  const stopPacks = packs?.start()
   // Learn-by-watching: records turns on the real browser into review-pending drafts the person can approve.
   const learn = new LearnController()
 
@@ -136,6 +153,7 @@ export function createSession(opts: SessionOptions): Session {
   return {
     agentd,
     ...(library ? { library } : {}),
+    ...(packs ? { packs } : {}),
     ...(vault !== undefined ? { vault } : {}),
     captureFrame,
     watchBrowser(onFrame) {
@@ -143,6 +161,7 @@ export function createSession(opts: SessionOptions): Session {
       return startBrowserMirror({ caller, captureFrame, onFrame, quality: 40, maxWidth: 1000 })
     },
     async close() {
+      stopPacks?.()
       if (caller) await caller.closeBrowser()
     },
   }
