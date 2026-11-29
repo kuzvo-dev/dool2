@@ -57,6 +57,21 @@ export interface PhoneCopy {
   deviceKept: string
   /** The device-change request is gone (expired or already answered). */
   deviceExpired: string
+  /** The language of this copy (payment-method checks answer in it). */
+  lang: Lang
+  /** The level the PC now runs at (ADR 0047, 0083). */
+  levelSet: (level: 'ask' | 'auto' | 'full') => string
+  /** Full-auto asked for, but no spending cap is set yet. */
+  levelNeedsCap: string
+  /** The level change was refused by the PC's rules (the org, no paired phone). */
+  levelRefused: string
+  paySaved: string
+  payTooMany: (max: number) => string
+  /** Start over finished. */
+  resetDone: (services: boolean) => string
+  /** A problem report was kept in this file on the PC. */
+  reportKept: (file: string) => string
+  reportUnavailable: string
   /** The generic wake-up line per notification kind (ADR 0080): never a label, amount, site or answer. */
   push: Record<PushKind, { title: string; body: string }>
 }
@@ -97,6 +112,23 @@ const ko: PhoneCopy = {
   deviceMoved: (name) => `이제 ${name}에서 승인해요. 이 폰의 연결은 풀렸어요.`,
   deviceKept: '새 폰 연결을 거절했어요. 이 폰에서 계속 승인해요.',
   deviceExpired: '새 폰 연결 요청이 지났어요. 새 폰에서 QR을 다시 찍어 주세요.',
+  lang: 'ko',
+  levelSet: (level) =>
+    level === 'full'
+      ? '이제 완전 자동이에요. 결제도 한도 안에서 두리가 해요.'
+      : level === 'auto'
+        ? '이제 알아서 해요. 결제·보내기는 계속 승인을 받아요.'
+        : '이제 하나하나 물어봐요.',
+  levelNeedsCap: '완전 자동은 결제 한도를 먼저 정해야 켤 수 있어요.',
+  levelRefused: '이 PC에서는 그 단계로 바꿀 수 없어요.',
+  paySaved: '결제 수단을 저장했어요.',
+  payTooMany: (max) => `결제 수단은 ${max}개까지 저장할 수 있어요.`,
+  resetDone: (services) =>
+    services
+      ? '처음부터 다시 시작해요. 대화, 기억, 연결 표시를 지웠어요. 금고와 폰 연결은 그대로예요.'
+      : '처음부터 다시 시작해요. 대화와 기억을 지웠어요. 금고와 폰 연결은 그대로예요.',
+  reportKept: (file) => `문제 기록을 PC에 남겼어요: ${file}`,
+  reportUnavailable: '이 PC에서는 문제 기록을 남길 수 없어요.',
   push: {
     approval: { title: '승인이 필요해요', body: '두리가 기다리고 있어요. 열어서 확인해 주세요.' },
     ask: { title: '두리가 여쭤봐요', body: '열어서 답해 주세요.' },
@@ -146,6 +178,23 @@ const en: PhoneCopy = {
   deviceMoved: (name) => `Approvals now go to ${name}. This phone is no longer connected.`,
   deviceKept: 'You turned down the new phone. Approvals stay on this phone.',
   deviceExpired: 'That new-phone request has expired. Scan the QR again on the new phone.',
+  lang: 'en',
+  levelSet: (level) =>
+    level === 'full'
+      ? 'Full-auto is on. Dool2 pays too, within the limit.'
+      : level === 'auto'
+        ? 'Dool2 now goes ahead on its own. Payments and sending still need your approval.'
+        : 'Dool2 now asks you before each step.',
+  levelNeedsCap: 'Set a spending limit first to turn on full-auto.',
+  levelRefused: "This PC can't switch to that level.",
+  paySaved: 'Payment methods saved.',
+  payTooMany: (max) => `You can keep up to ${max} payment methods.`,
+  resetDone: (services) =>
+    services
+      ? 'Starting over: the chat, memory and connection marks are gone. The vault and this phone stay connected.'
+      : 'Starting over: the chat and memory are gone. The vault and this phone stay connected.',
+  reportKept: (file) => `The problem report is kept on the PC: ${file}`,
+  reportUnavailable: "This PC can't keep a problem report.",
   push: {
     approval: { title: 'Approval needed', body: 'Dool2 is waiting. Open to check.' },
     ask: { title: 'Dool2 has a question', body: 'Open to answer.' },

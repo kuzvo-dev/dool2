@@ -202,6 +202,33 @@ export class DaemonStore {
       .run('relayDevice', sealed)
   }
 
+  // --- small phone-facing settings (PC name, payment methods; ADR 0083) ---------------------------------------------
+
+  /** A JSON setting kept under `setting:<name>` (never a secret), or undefined. */
+  setting<T>(name: 'pcName' | 'payMethods' | 'payChoices'): T | undefined {
+    const row = this.#db.prepare('SELECT value FROM kv WHERE key = ?').get(`setting:${name}`) as
+      | { value: string }
+      | undefined
+    if (!row) return undefined
+    try {
+      return JSON.parse(row.value) as T
+    } catch {
+      return undefined
+    }
+  }
+
+  saveSetting(name: 'pcName' | 'payMethods' | 'payChoices', value: unknown): void {
+    if (value === undefined) {
+      this.#db.prepare('DELETE FROM kv WHERE key = ?').run(`setting:${name}`)
+      return
+    }
+    this.#db
+      .prepare(
+        'INSERT INTO kv (key, value) VALUES (?, ?) ON CONFLICT(key) DO UPDATE SET value = excluded.value',
+      )
+      .run(`setting:${name}`, JSON.stringify(value))
+  }
+
   // --- v1 paired phones + connected marks (LegacyPhoneLink) --------------------------------------------------------
 
   phones(): StoredPhone[] {

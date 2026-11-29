@@ -7,8 +7,15 @@
 
 import { randomBytes } from 'node:crypto'
 import type { AutonomyLevel } from '@dool2/core'
-import type { VaultEntry } from '@dool2/protocol'
-import type { PageBridge, PageSnapshot, VaultBridge, VaultItemSummary } from '@dool2/sandbox'
+import type { PayMethod, VaultEntry } from '@dool2/protocol'
+import { payMethodDetail, payMethodTitle } from '@dool2/protocol/pay-methods'
+import type {
+  PageBridge,
+  PageSnapshot,
+  PayMethodSummary,
+  VaultBridge,
+  VaultItemSummary,
+} from '@dool2/sandbox'
 import type { LoginFieldHint, LoginHints, SkillMeta } from '@dool2/skill-sdk'
 import { resolveSkills } from '@dool2/skill-sdk'
 import {
@@ -123,6 +130,18 @@ export class InMemoryVault {
   readonly #meta = new Map<string, { createdAt: number; lastUsedAt?: number }>()
   /** The phone-first login seam (set by the phone link); undefined => the vault cannot ask for a missing login. */
   #requester: LoginRequester | undefined
+  /** The person's payment methods (ADR 0023, 0083): preferences only, main one first. Set by the phone link. */
+  #payMethods: PayMethod[] = []
+
+  /** The payment methods, main one first. No secret exists in them. */
+  payMethods(): readonly PayMethod[] {
+    return this.#payMethods
+  }
+
+  /** Replace the payment methods (the phone link checks and persists them). */
+  setPayMethods(methods: readonly PayMethod[]): void {
+    this.#payMethods = [...methods]
+  }
 
   constructor(items: VaultItem[] = defaultVaultItems(), opts: InMemoryVaultOptions = {}) {
     this.#items = items
@@ -552,6 +571,15 @@ export function makeVaultBridge(vault: InMemoryVault, deps: VaultBridgeDeps): Va
   return {
     async listItems(): Promise<VaultItemSummary[]> {
       return vault.summaries()
+    },
+
+    async payMethods(): Promise<PayMethodSummary[]> {
+      return vault.payMethods().map((m, i) => ({
+        id: m.id,
+        title: payMethodTitle(m),
+        detail: payMethodDetail(m),
+        main: i === 0,
+      }))
     },
 
     async fillLogin(id: string): Promise<void> {

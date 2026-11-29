@@ -100,6 +100,10 @@ export interface RelayBridgeOptions {
   store?: ConstructorParameters<typeof LegacyPhoneLink>[0]['store']
   /** Lists the service connections the shipped app shows (connected + connectable). Omitted => an empty list. */
   connections?: ConstructorParameters<typeof LegacyPhoneLink>[0]['connections']
+  /** Where the store app's problem reports are kept on the PC (ADR 0083). */
+  reportDir?: string
+  /** This PC app's version, written into a problem report. */
+  appVersion?: string
 }
 
 export interface RelayBridge {
@@ -192,6 +196,8 @@ export async function startRelayBridge(opts: RelayBridgeOptions): Promise<RelayB
     ...(opts.vault ? { vault: opts.vault } : {}),
     ...(opts.store ? { store: opts.store } : {}),
     ...(opts.connections ? { connections: opts.connections } : {}),
+    ...(opts.reportDir ? { reportDir: opts.reportDir } : {}),
+    ...(opts.appVersion ? { appVersion: opts.appVersion } : {}),
     ...(opts.log ? { log: opts.log } : {}),
     ...(opts.now ? { now: opts.now } : {}),
   })

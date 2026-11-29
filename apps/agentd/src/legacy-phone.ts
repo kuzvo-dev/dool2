@@ -78,6 +78,7 @@ import { type PushKind, type PushSender, sendAppPush, validAppPush } from './app
 import { type PhoneCopy, phoneCopy } from './locales/phone.js'
 import { phoneImage } from './phone-image.js'
 import { panelView } from './phone-panel.js'
+import { PhoneSettings } from './phone-settings.js'
 import { SideThreads } from './side-threads.js'
 import { type DaemonStore, type StoredPhone, WriteThroughMap, WriteThroughSet } from './store.js'
 import type { InMemoryVault } from './vault.js'
@@ -171,6 +172,15 @@ export const REMOTE_OPERATIONS: Readonly<Record<string, 'paired' | 'signed'>> = 
   // The full-auto spending cap and a hand-over to a new phone (ADR 0079): chip-signed like the vault operations.
   'spending-cap': 'signed',
   'device-change': 'signed',
+  // Settings rows (ADR 0083). Raising the level, payment methods and start over need the chip signature; lowering
+  // the level, a PC name, forgetting a site's payment choice and a problem report only take power away or say things.
+  level: 'signed',
+  'auto-approve': 'signed',
+  'pay-methods-set': 'signed',
+  reset: 'signed',
+  'pay-choice-forget': 'paired',
+  'rename-pc': 'paired',
+  report: 'paired',
   'profile-get': 'paired',
   'profile-set': 'paired',
   'profile-clear': 'paired',
@@ -255,8 +265,15 @@ export interface LegacyPhoneLinkOptions {
    * The daemon store (store.ts). When given, paired phones and the connected marks are loaded from it and written
    * back on every change, so a pairing and a connection survive a restart. Omitted => in memory only.
    */
-  store?: Pick<DaemonStore, 'phones' | 'savePhone' | 'deletePhone' | 'connected' | 'setConnected'> &
+  store?: Pick<
+    DaemonStore,
+    'phones' | 'savePhone' | 'deletePhone' | 'connected' | 'setConnected' | 'setting' | 'saveSetting'
+  > &
     Partial<Pick<DaemonStore, 'sideThreads' | 'saveSideThread' | 'deleteSideThread'>>
+  /** Where "report a problem" files are kept on the PC (ADR 0083). Omitted => the phone hears it cannot be kept. */
+  reportDir?: string
+  /** This PC app's version, written into a problem report. */
+  appVersion?: string
   /**
    * Hands one sealed wake-up to the relay's /push (ADR 0080). Defaults to the official relay; tests inject a fake.
    * The notification carries only a generic line per kind; the content is fetched over the link once the app opens.
@@ -276,7 +293,8 @@ export class LegacyPhoneLink {
   #pairing: { secret: string; issuedAt: number; used: boolean; failures: number }
   readonly #relayUrl: string
   readonly #send: (env: Envelope) => void
-  readonly #pcName: string
+  /** The settings rows the store app shows (level, payment methods, start over, PC name, report; ADR 0083). */
+  readonly #settings: PhoneSettings
   readonly #onApproved: ((approval: { hash: string; choice?: string }) => void) | undefined
   readonly #vault: InMemoryVault | undefined
   readonly #connections: (() => ConnectionItem[] | Promise<ConnectionItem[]>) | undefined
@@ -387,7 +405,6 @@ export class LegacyPhoneLink {
     this.#pairing = { secret: opts.secret, issuedAt: (opts.now ?? Date.now)(), used: false, failures: 0 }
     this.#relayUrl = opts.relayUrl
     this.#send = opts.send
-    this.#pcName = opts.pcName || hostname().replace(/\.local$/, '')
     this.#onApproved = opts.onApproved
     this.#vault = opts.vault
     this.#connections = opts.connections
@@ -414,6 +431,26 @@ export class LegacyPhoneLink {
       log: this.#log,
     })
     this.#pushSender = opts.pushSender ?? ((reg, msg) => sendAppPush(reg, msg))
+    this.#settings = new PhoneSettings(
+      {
+        agentd: this.#agentd,
+        copy: this.#copy,
+        store,
+        vault: this.#vault,
+        chipRefusal: (phone, text, msg) => this.#chipRefusal(phone as LegacyPhone, text, msg),
+        reply: (phone, body) => this.#send2(phone as LegacyPhone, body),
+        broadcastState: () => this.#broadcastState(),
+        clearConversation: () => this.#clearConversation(),
+        clearConnected: () => {
+          for (const id of [...this.#connected]) this.#connected.delete(id)
+        },
+        reportDir: opts.reportDir,
+        appVersion: opts.appVersion,
+        now: this.#now,
+        log: this.#log,
+      },
+      opts.pcName || hostname().replace(/\.local$/, ''),
+    )
     // Wire the phone-first login seam: when the engine's vault bridge needs a login it does not hold, it asks the
     // phone through this link (a login sheet) WITHOUT waiting, and the phone's reply goes straight into this same
     // vault; then a follow-up turn does the fill (see #askLoginForTurn). The vault bridge reads the requester off the
@@ -459,7 +496,7 @@ export class LegacyPhoneLink {
       pc: this.#keys.id,
       k: this.#keys.boxPub,
       s: this.#pairing.secret,
-      n: this.#pcName,
+      n: this.#settings.pcName,
       r: this.#relayUrl,
     }
   }
@@ -567,7 +604,7 @@ export class LegacyPhoneLink {
     this.#phones.set(phone.id, phone)
     this.#pairing.used = true
     this.#log(`v1 phone paired: ${phone.name} (${phone.id.slice(0, 8)}…)`)
-    await this.#send2(phone, { kind: 'paired', pcName: this.#pcName })
+    await this.#send2(phone, { kind: 'paired', pcName: this.#settings.pcName })
     await this.#sendState(phone)
   }
 
@@ -679,6 +716,20 @@ export class LegacyPhoneLink {
         return this.#receiveSpendingCap(phone, msg)
       case 'device-change':
         return this.#receiveDeviceChange(phone, msg)
+      case 'level':
+        return this.#settings.level(phone, msg)
+      case 'auto-approve':
+        return this.#settings.autoApprove(phone, msg)
+      case 'pay-methods-set':
+        return this.#settings.payMethodsSet(phone, msg)
+      case 'pay-choice-forget':
+        return this.#settings.payChoiceForget(phone, msg)
+      case 'reset':
+        return this.#settings.reset(phone, msg)
+      case 'rename-pc':
+        return this.#settings.rename(phone, msg)
+      case 'report':
+        return this.#settings.report(phone, msg)
       case 'profile-get':
       case 'profile-set':
       case 'profile-clear':
@@ -1052,6 +1103,18 @@ export class LegacyPhoneLink {
     if (i >= 0) this.#queued.splice(i, 1)
     if (!this.#queued.includes(t)) this.#queuedImages.delete(t)
     return this.#broadcastStatus()
+  }
+
+  /** Start over (ADR 0083): forget the conversation the phones show, and send them the empty one. */
+  async #clearConversation(): Promise<void> {
+    this.#messages.length = 0
+    this.#queued = []
+    this.#resumes = []
+    await Promise.all(
+      [...this.#phones.values()].map((phone) =>
+        this.#send2(phone, { kind: 'conversation', state: this.#conversationState(CONV_DEFAULT_LIMIT) }),
+      ),
+    )
   }
 
   #addMessage(role: StoredMessage['role'], text: string): StoredMessage {
@@ -1450,7 +1513,7 @@ export class LegacyPhoneLink {
     }
     const have: Record<string, string> = {}
     for (const [k, v] of this.#profile) have[k] = maskValue(v)
-    return this.#send2(phone, { kind: 'profile', have, missing: [], payChoices: {} })
+    return this.#send2(phone, { kind: 'profile', have, missing: [], ...this.#settings.profileExtras() })
   }
 
   // --- cards that ask the person (ADR 0063) -------------------------------------------------------------------------
@@ -1640,7 +1703,7 @@ export class LegacyPhoneLink {
     }
     this.#phones.set(next.id, next)
     this.#log(`v1 device changed to ${next.name} (${next.id.slice(0, 8)}…)`)
-    await this.#send2(next, { kind: 'paired', pcName: this.#pcName })
+    await this.#send2(next, { kind: 'paired', pcName: this.#settings.pcName })
     return this.#sendState(next)
   }
 
@@ -1857,7 +1920,7 @@ export class LegacyPhoneLink {
     const infos = [...this.#pendingInfos.values()].map((p) => p.view)
     const state: Extract<PcToPhone, { kind: 'state' }> = {
       kind: 'state',
-      pcName: this.#pcName,
+      pcName: this.#settings.pcName,
       agents: [],
       extension: false,
       threads: this.#side.summaries(),
@@ -1866,6 +1929,8 @@ export class LegacyPhoneLink {
       ...(infos.length ? { infos } : {}),
       approveKeys: Boolean(phone.approveKeys),
       appPush: Boolean(phone.appPush),
+      level: this.#agentd.level,
+      autoApprove: this.#agentd.level !== 'ask',
       payKey: Boolean(phone.approveKeys?.pay),
       payConfirm: Boolean(phone.approveKeys?.pay && phone.payConfirm !== false),
       ...this.#spendingState(),

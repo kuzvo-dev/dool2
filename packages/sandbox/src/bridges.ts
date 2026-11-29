@@ -139,6 +139,19 @@ export interface VaultBridge {
    * host-side and never returned. Optional so existing fakes stay valid.
    */
   fillPaymentPin?(id: string): Promise<void>
+  /**
+   * The person's payment methods by name, main one first (ADR 0023, 0083): "Naver Pay", "Shinhan Card · ending 1234".
+   * Preferences only; no card number, expiry, CVC or password exists in them. Optional so existing fakes stay valid.
+   */
+  payMethods?(): Promise<PayMethodSummary[]>
+}
+
+/** One payment method as the AI sees it: a name and a short detail, never a secret. */
+export interface PayMethodSummary {
+  id: string
+  title: string
+  detail: string
+  main: boolean
 }
 
 // --- pc -----------------------------------------------------------------------------------------------------------
@@ -320,6 +333,7 @@ export const BRIDGE_METHODS: Record<BridgeName, Record<string, BridgeMethodMeta>
   },
   vault: {
     listItems: { acting: false },
+    payMethods: { acting: false },
     fillLogin: { acting: true, classify: (a) => act(`fill login ${asString(a[0])}`) },
     fillTotp: { acting: true, classify: (a) => act(`fill TOTP ${asString(a[0])}`) },
     // Labelled without pay-words on purpose: the PIN fill is a sub-step, gated as a plain `act`; whether it may run
