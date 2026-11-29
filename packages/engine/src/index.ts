@@ -24,6 +24,17 @@ export {
 export { effectOf, isSubmitKey, maxTier, parseAmountKrw } from './effects.js'
 export type { EngineOptions, TranscriptItem, TurnRequest, TurnResult } from './engine.js'
 export { defaultIsSequentialTool, Engine, runBatch, runTurn, steeringNote } from './engine.js'
+export type { FinishCheckOptions, FinishVerdict, TaskContract } from './finish-check.js'
+export {
+  ASK_REASONS,
+  finishCheckHooks,
+  MAX_CONTINUES,
+  makeContract,
+  numbersIn,
+  remainingNote,
+  STUCK_LADDER,
+  unsourcedNumbers,
+} from './finish-check.js'
 export type {
   BeforeToolCallResult,
   FinishContext,
