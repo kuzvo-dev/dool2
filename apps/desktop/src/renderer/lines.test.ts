@@ -96,3 +96,11 @@ describe('lineFor', () => {
     ).toBeNull()
   })
 })
+
+describe('progress status (ADR 0053)', () => {
+  it('maps each engine phase to the in-place work line', () => {
+    for (const phase of ['thinking', 'checking', 'continuing', 'compacting'] as const) {
+      expect(lineFor({ type: 'status', phase })).toEqual({ role: 'work', key: phase })
+    }
+  })
+})

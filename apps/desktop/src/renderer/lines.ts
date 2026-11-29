@@ -11,6 +11,7 @@
 //   - notice          -> a small note (an after-the-fact "done: …" from the engine).
 //   - approvalNeeded  -> an approval card (label + optional amount); the phone signs it, not this screen.
 //   - blocked         -> a note that a hard-capped action did not run.
+//   - status          -> the in-place work line (thinking / double-checking / carrying on / tidying up), ADR 0053.
 //   - thinking/gate/turn_end -> null (internal; the activity log, not the chat).
 
 import type { AgentdEvent } from '@dool2/agentd'
@@ -53,6 +54,9 @@ export function lineFor(event: AgentdEvent): UiLine | null {
           : ''
       return { role: 'work', key: classifyCode(code) }
     }
+    case 'status':
+      // The engine's progress phase (ADR 0053): the same in-place work line, worded from the locale file.
+      return { role: 'work', key: event.phase }
     case 'notice': {
       const text = event.text.trim()
       return text ? { role: 'note', text } : null
