@@ -25,6 +25,7 @@ export { effectOf, isSubmitKey, maxTier, parseAmountKrw } from './effects.js'
 export type {
   EngineOptions,
   ProgressPhase,
+  RecipeEvent,
   StatusItem,
   TranscriptItem,
   TurnRequest,
@@ -55,7 +56,13 @@ export { composeHooks } from './hooks.js'
 export type { ModelProfile, ModelRole } from './models.js'
 export { DEFAULT_PROFILE, MODEL_PROFILES, modelForRole, profileFor, SIDE_ROLES } from './models.js'
 export type { AssembledPrompt, AssembleOptions, EngineSkill, InjectedSkill, PromptContext } from './prompt.js'
-export { assembleSystemPrompt, BASE_PROMPT } from './prompt.js'
+export {
+  assembleSystemPrompt,
+  BASE_PROMPT,
+  MAX_RECIPES_OFFERED,
+  RECIPE_MIN_LIKE,
+  recipeLikeness,
+} from './prompt.js'
 export { RunController } from './run-controller.js'
 export { scriptedBrain } from './scripted-brain.js'
 export type { SideJobOptions, SideJobRequest, SideJobs } from './side-jobs.js'

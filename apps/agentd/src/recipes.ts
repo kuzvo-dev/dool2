@@ -10,11 +10,14 @@
 
 import { mkdirSync, readdirSync, readFileSync, rmSync, statSync, writeFileSync } from 'node:fs'
 import { dirname, join } from 'node:path'
-import type { TurnResult } from '@dool2/engine'
+import type { EngineSkill, RecipeEvent, TurnResult } from '@dool2/engine'
 import { type CapturedRecipe, captureRecipe, type RecipeMeta } from '@dool2/skill-learn'
+import { type LoadedSkill, loadSkillsFromDir } from '@dool2/skill-sdk/loader'
 
 /** Most recipes kept; the least recently updated go first. */
 export const MAX_RECIPES = 60
+/** A recipe whose replay stopped this many times, and more often than it got through, is forgotten (ADR 0044). */
+export const FORGET_AFTER_MISSES = 3
 
 export interface RecipeBookOptions {
   /** The folder recipes are written to (a user-local skills root). */
@@ -38,6 +41,8 @@ export class RecipeBook {
   readonly dir: string
   readonly #now: () => number
   readonly #max: number
+  /** The loaded recipe skills, until something is written. */
+  #cache: LoadedSkill[] | undefined
 
   constructor(opts: RecipeBookOptions) {
     this.dir = opts.dir
@@ -52,6 +57,49 @@ export class RecipeBook {
     } catch {
       return undefined
     }
+  }
+
+  /** The kept recipes as skills for the engine (offered only on a request that reads like theirs). */
+  skills(): EngineSkill[] {
+    this.#cache ??= loadSkillsFromDir(this.dir, { source: 'user-local' }).filter(
+      (s) => s.recipe !== undefined,
+    )
+    return this.#cache
+  }
+
+  /**
+   * Count a turn's recipe events on each recipe (offered, hits, misses, time saved). Returns the ids forgotten
+   * because their replays kept stopping.
+   */
+  record(events: readonly RecipeEvent[]): string[] {
+    const forgot: string[] = []
+    const byId = new Map<string, RecipeEvent[]>()
+    for (const e of events) byId.set(e.id, [...(byId.get(e.id) ?? []), e])
+    for (const [id, list] of byId) {
+      const meta = this.meta(id)
+      if (!meta) continue
+      for (const e of list) {
+        if (e.event === 'offered') meta.offered++
+        if (e.event === 'hit') {
+          meta.hits++
+          meta.savedMs += e.savedMs ?? 0
+        }
+        // A step the gate held for the person is not the recipe failing.
+        if (e.event === 'miss' && e.reason !== 'gate') meta.misses++
+      }
+      try {
+        if (meta.misses >= FORGET_AFTER_MISSES && meta.misses > meta.hits) {
+          rmSync(join(this.dir, id), { recursive: true, force: true })
+          forgot.push(id)
+        } else {
+          writeFileSync(join(this.dir, id, 'recipe.json'), `${JSON.stringify(meta, null, 2)}\n`)
+        }
+      } catch {
+        // Counting is best effort.
+      }
+      this.#cache = undefined
+    }
+    return forgot
   }
 
   /** Every kept recipe's metadata. */
@@ -92,6 +140,8 @@ export class RecipeBook {
       this.#prune()
     } catch {
       return undefined
+    } finally {
+      this.#cache = undefined
     }
     return {
       id: recipe.id,

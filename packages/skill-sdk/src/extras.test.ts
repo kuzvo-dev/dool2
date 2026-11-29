@@ -3,7 +3,15 @@ import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { runInNewContext } from 'node:vm'
 import { afterAll, describe, expect, it } from 'vitest'
-import { parseSkillBlock, parseSkillData, parseSkillFunction, parseSkillRisk, raiseTier } from './extras.js'
+import {
+  parseSkillBlock,
+  parseSkillData,
+  parseSkillFunction,
+  parseSkillRecipe,
+  parseSkillRisk,
+  raiseTier,
+  requestLikeness,
+} from './extras.js'
 import { loadSkillsFromDir, mergeSkillSources, SkillLibrary } from './loader.js'
 import { buildSkillsPrelude, skillCallSyntax } from './prelude.js'
 import { resolveSkills } from './resolve.js'
@@ -224,5 +232,30 @@ describe('loader with sibling files and trust levels', () => {
     expect(lib.reload()).toBe(before + 1)
     expect(lib.version).toBe(v + 1)
     expect(lib.skills().some((s) => s.meta.id === 'later')).toBe(true)
+  })
+})
+
+describe('recipe.json and request likeness', () => {
+  it('reads the template, requests, steps and baseline', () => {
+    const r = parseSkillRecipe({
+      template: '{q} 찾아줘',
+      requests: ['물티슈 찾아줘', 3],
+      steps: 2,
+      baselineMs: 900,
+    })
+    expect(r.recipe).toEqual({
+      template: '{q} 찾아줘',
+      requests: ['물티슈 찾아줘'],
+      steps: 2,
+      baselineMs: 900,
+    })
+    expect(parseSkillRecipe({}).problems).toHaveLength(1)
+  })
+
+  it('reads Korean requests alike without splitting words', () => {
+    expect(
+      requestLikeness('생수 찾아서 장바구니에 담아줘', '물티슈 찾아서 장바구니에 담아줘'),
+    ).toBeGreaterThan(0.6)
+    expect(requestLikeness('내일 날씨 어때', '물티슈 찾아서 장바구니에 담아줘')).toBeLessThan(0.34)
   })
 })

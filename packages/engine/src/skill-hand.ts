@@ -23,7 +23,11 @@ export function skillExtrasSection(skill: EngineSkill): string {
   if (skill.functions && skill.functions.length > 0) {
     lines.push('Functions (call inside the code tool; they use the same page and pass the same gate):')
     for (const f of skill.functions) {
-      const draft = f.draft ? ' [draft: untested, check the result]' : ''
+      const draft = f.recipe
+        ? ' [recipe: the earlier steps run whole; where the page differs it stops and says what changed]'
+        : f.draft
+          ? ' [draft: untested, check the result]'
+          : ''
       lines.push(
         `- \`${skillCallSyntax(skill.meta.id, f.name)}\`${f.description ? ` — ${f.description}` : ''}${draft}`,
       )

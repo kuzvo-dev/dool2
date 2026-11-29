@@ -55,6 +55,12 @@ export interface SandboxOptions {
    * unsigned action surfaces to the model.
    */
   onAction?: (action: GatedAction, run: RunContext) => void | Promise<void>
+  /**
+   * Receives what code passes to the global `__dool2_note(data)`: plain JSON data for the daemon's metrics (a recipe
+   * replay reports its hit or miss this way, ADR 0055). It returns nothing to the code and can do nothing on the host;
+   * anything the code passes is only data, capped at 2,000 characters. Unset -> no `__dool2_note` global.
+   */
+  onNote?: (note: unknown, run: RunContext) => void
 }
 
 /**
@@ -123,6 +129,7 @@ export class Sandbox {
   readonly #bridges: HostBridges
   readonly #limits: SandboxLimits
   readonly #onAction: ((action: GatedAction, run: RunContext) => void | Promise<void>) | undefined
+  readonly #onNote: ((note: unknown, run: RunContext) => void) | undefined
 
   #context: QuickJSContext | undefined
   /** The run currently executing. Bridge functions read it at call time, so a call is tied to the run that made it. */
@@ -140,6 +147,7 @@ export class Sandbox {
     this.#bridges = opts.bridges
     this.#limits = { ...DEFAULT_LIMITS, ...opts.limits }
     this.#onAction = opts.onAction
+    this.#onNote = opts.onNote
   }
 
   /**
@@ -259,6 +267,28 @@ export class Sandbox {
     })
     vm.setProp(vm.global, 'display', display)
     display.dispose()
+
+    const onNote = this.#onNote
+    if (onNote) {
+      const note = vm.newFunction('__dool2_note', (h: QuickJSHandle) => {
+        const run = this.#run
+        if (!run || run.cancelled) return
+        let data: unknown
+        try {
+          data = vm.dump(h)
+          if (JSON.stringify(data).length > 2_000) return
+        } catch {
+          return
+        }
+        try {
+          onNote(data, run)
+        } catch {
+          // A failing listener never breaks the code run.
+        }
+      })
+      vm.setProp(vm.global, '__dool2_note', note)
+      note.dispose()
+    }
   }
 
   #installBridges(vm: QuickJSContext): void {

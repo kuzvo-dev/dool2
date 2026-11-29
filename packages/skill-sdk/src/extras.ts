@@ -357,6 +357,65 @@ export function parseSkillBlock(raw: unknown): { block?: SkillBlock; problems: s
   return { block, problems }
 }
 
+// --- recipe.json ------------------------------------------------------------------------------------------------
+
+/**
+ * What the engine reads from a recipe's `recipe.json` (ADR 0055): the requests it was learned from (to tell whether
+ * this message is the same kind of request) and how long its steps took when the AI did them (to count time saved).
+ * The file holds more (counts, parameters); the daemon owns those.
+ */
+export interface SkillRecipe {
+  /** The request with its parameters as `{name}`. */
+  template: string
+  /** The last few requests it was learned from. */
+  requests: string[]
+  /** Steps the function replays. */
+  steps: number
+  /** Time those steps took when the AI did them, ms. */
+  baselineMs: number
+}
+
+/** Parse the part of `recipe.json` the engine needs. */
+export function parseSkillRecipe(raw: unknown): { recipe?: SkillRecipe; problems: string[] } {
+  if (!isObject(raw)) return { problems: ['recipe.json: expected an object'] }
+  const template = str(raw.template)
+  if (!template) return { problems: ['recipe.json: needs a "template"'] }
+  const requests = Array.isArray(raw.requests)
+    ? raw.requests.filter((r): r is string => typeof r === 'string')
+    : []
+  const num = (v: unknown): number => (typeof v === 'number' && Number.isFinite(v) && v >= 0 ? v : 0)
+  return {
+    recipe: { template, requests, steps: num(raw.steps), baselineMs: num(raw.baselineMs) },
+    problems: [],
+  }
+}
+
+/**
+ * How alike two requests read, 0..1: the share of character pairs they have in common (Dice), spaces and case
+ * ignored. Works for Korean without splitting words (v1 recipes, ADR 0044, offered at 0.34).
+ */
+export function requestLikeness(a: string, b: string): number {
+  const pairs = (s: string): Map<string, number> => {
+    const t = [...s.toLowerCase().replace(/\s+/g, '')]
+    const m = new Map<string, number>()
+    for (let i = 0; i + 1 < t.length; i++) {
+      const k = `${t[i]}${t[i + 1]}`
+      m.set(k, (m.get(k) ?? 0) + 1)
+    }
+    return m
+  }
+  const pa = pairs(a)
+  const pb = pairs(b)
+  let total = 0
+  let common = 0
+  for (const n of pa.values()) total += n
+  for (const [k, n] of pb) {
+    total += n
+    common += Math.min(n, pa.get(k) ?? 0)
+  }
+  return total === 0 ? 0 : (2 * common) / total
+}
+
 // --- trust ------------------------------------------------------------------------------------------------------
 
 /**

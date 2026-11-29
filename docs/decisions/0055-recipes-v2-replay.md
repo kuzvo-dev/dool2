@@ -70,3 +70,20 @@ missing is keeping them, making them fit the next request, and knowing when they
   parameter it should not be. The replay then uses this request's word there; a wrong page shows as a stop.
 - Revisit with the numbers: offered/hit/miss counts and time saved per recipe (the follow-up wires offering and the
   metric events), and the speed harness.
+
+## Follow-up (2026-11-29): offering and metrics
+
+1. **Offer.** The daemon adds the kept recipes (`RecipeBook.skills()`, loaded from `recipes/` as `user-local` skills)
+   to each turn's skills. A matched recipe rides on the message only when the message reads like one of its requests
+   (shared character pairs, `RECIPE_MIN_LIKE` 0.34, as v1 measured in ADR 0044); at most 2 do. Its function is listed
+   as `skills["recipe-…"].replay(args)` with a note that it runs the earlier steps whole and stops where the page
+   differs. The AI decides whether to call it.
+2. **Count.** The kit's recipe runner reports its end through `__dool2_note`, a sandbox global that takes plain JSON
+   (at most 2,000 characters), returns nothing and reaches nothing on the host; the engine turns it into `recipe`
+   transcript items: `offered` (with the likeness), `hit` (`ms`, and `savedMs` = the time the AI took for those steps
+   when the recipe was learned minus the replay's time) and `miss` (`step`, `reason`: page, element, gate or error).
+   They stream as `recipe` events from the daemon and land in `TurnResult.recipes`. Code could fake a note; it only
+   changes these counts.
+3. **Adapt.** `recipe.json` counts offered, hits, misses and time saved. A stop because the gate held a step for the
+   person is not a miss. A recipe that stopped 3 times and more often than it got through is forgotten. A turn that
+   replayed a recipe is not captured again as a new recipe.
