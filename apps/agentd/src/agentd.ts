@@ -44,6 +44,12 @@ import {
 import { clampAutonomy, type OrgPolicy } from '@dool2/org'
 import type { HostBridges } from '@dool2/sandbox'
 import type { CoverageStats } from '@dool2/skill-learn'
+import {
+  DEVICE_CHANGE_MAX_AGE_MS,
+  type DeviceChangeProof,
+  deviceKeyHash,
+  verifyDeviceChange,
+} from './device-change.js'
 import type { LearnController, LocalDraft } from './learn.js'
 import { MerchantMemory, normalizeMerchant } from './merchants.js'
 import { effectiveCapKrw, SpendLedger } from './spending.js'
@@ -206,7 +212,24 @@ export type SetLevelResult =
 /** The outcome of updateSpendingCap(): ok (and now at `cap`), or a machine reason the phone-signed change was refused. */
 export type CapUpdateResult =
   | { ok: true; cap: SpendingCap }
-  | { ok: false; reason: 'no-device-key' | 'bad-signature' }
+  | { ok: false; reason: 'no-device-key' | 'bad-signature' | 'expired' | 'replayed' }
+
+/**
+ * The outcome of setSpendingCap() (the unsigned path): ok, or refused because the change raises the cap after a phone
+ * has paired — that needs a phone-signed update (updateSpendingCap).
+ */
+export type SetCapResult = { ok: true; cap: SpendingCap } | { ok: false; reason: 'signature-required' }
+
+/**
+ * The outcome of registerDevice(): ok, or refused. Once a phone is paired, a different key needs a proof signed by
+ * the paired key (`proof-required` without one, `bad-proof` when it does not verify, is stale, or was used before).
+ */
+export type RegisterDeviceResult =
+  | { ok: true; replaced: boolean }
+  | { ok: false; reason: 'proof-required' | 'bad-proof' | 'invalid-key' }
+
+/** How long a phone-signed cap update stays usable. */
+const CAP_UPDATE_MAX_AGE_MS = 10 * 60_000
 
 /** What the tool-less reviewer is shown: the user's request and the normalized facts of one acting call. */
 export interface ReviewInput {
@@ -251,6 +274,8 @@ export class Agentd {
   #ledger: SpendLedger | undefined
   /** The stored, verified full-auto consent. Present only while full-auto is active via a phone signature. */
   #consent: FullAutoConsent | undefined
+  /** Nonces of phone-signed settings changes (cap updates, device changes) already applied, so none replays. */
+  readonly #usedNonces = new Set<string>()
 
   readonly #store: ApprovalStore
   /** hash -> the pending approval awaiting a phone signature. Cleared on approve or when a new turn supersedes it. */
@@ -341,20 +366,41 @@ export class Agentd {
     this.revokeFullAuto()
   }
 
-  /** Set the spending cap at onboarding (local, unsigned). Creates the ledger if there is none yet. */
-  setSpendingCap(cap: SpendingCap): void {
+  /**
+   * Set the spending cap without a signature. Allowed while onboarding (no cap yet, or no phone paired to sign with)
+   * and, afterwards, only to LOWER the cap (same period, amount not higher): removing a brake needs the phone, adding
+   * one never does (ADR 0047). Raising it or changing its period after a phone paired needs updateSpendingCap().
+   */
+  setSpendingCap(cap: SpendingCap): SetCapResult {
+    const current = this.#ledger?.cap
+    const onboarding = !current || !this.#devicePublicKeyPem
+    const lowering =
+      current !== undefined && cap.period === current.period && cap.amountKrw <= current.amountKrw
+    if (!onboarding && !lowering) return { ok: false, reason: 'signature-required' }
+    this.#applyCap(cap)
+    return { ok: true, cap }
+  }
+
+  #applyCap(cap: SpendingCap): void {
     if (this.#ledger) this.#ledger.setCap(cap, this.#now())
     else this.#ledger = new SpendLedger(cap, this.#now())
   }
 
-  /** Change the spending cap with a phone-signed update (ADR 0047). Refused without a device key or a valid signature. */
+  /**
+   * Change the spending cap with a phone-signed update (ADR 0047). Refused without a device key or a valid signature,
+   * when the signed update is older than ten minutes, or when its nonce was already applied (no replay).
+   */
   updateSpendingCap(signed: SignedCapUpdate): CapUpdateResult {
     if (!this.#devicePublicKeyPem) return { ok: false, reason: 'no-device-key' }
     if (!verifyCapUpdate(signed.envelope, signed.signature, this.#devicePublicKeyPem)) {
       return { ok: false, reason: 'bad-signature' }
     }
+    if (Math.abs(this.#now() - signed.envelope.createdAt) > CAP_UPDATE_MAX_AGE_MS)
+      return { ok: false, reason: 'expired' }
+    if (this.#usedNonces.has(signed.envelope.nonce)) return { ok: false, reason: 'replayed' }
+    this.#usedNonces.add(signed.envelope.nonce)
     const cap: SpendingCap = { amountKrw: signed.envelope.amountKrw, period: signed.envelope.period }
-    this.setSpendingCap(cap)
+    this.#applyCap(cap)
     return { ok: true, cap }
   }
 
@@ -371,16 +417,47 @@ export class Agentd {
   }
 
   /**
-   * Register (or replace) the phone's device public key — done at pairing. Approvals cannot be verified without it.
+   * Register the phone's device public key — done at pairing. Approvals cannot be verified without it.
    * Accepts either an SPKI PEM (the v2 relay/HTTP pairing path) or a RAW 32-byte Ed25519 public key in base64url (the
    * shipped v1 phone's `signPub`, which the v1-compat pairing path passes straight through). A raw key is converted to
    * SPKI PEM so `hasDevice()` and the v2 verify paths stay uniform; the v1 phone's own approvals are verified over the
    * relay with its secure-chip keys, not this one (see legacy-phone.ts).
+   *
+   * The first pairing needs nothing beyond the caller's own gate (loopback token / one-time pairing code). Once a key
+   * is registered, re-pairing the SAME key is fine, but a DIFFERENT key replaces the one that signs payments, so it
+   * needs `proof`: a device change signed by the currently paired key over the exact new key (device-change.ts),
+   * fresh (ten minutes) and single-use. Without a valid proof the paired key stays.
    */
-  registerDevice(publicKey: string): void {
-    this.#devicePublicKeyPem = publicKey.includes('PUBLIC KEY')
-      ? publicKey
-      : ed25519PemFromRawPublicKey(publicKey)
+  registerDevice(publicKey: string, proof?: DeviceChangeProof): RegisterDeviceResult {
+    let pem: string
+    try {
+      pem = publicKey.includes('PUBLIC KEY') ? publicKey : ed25519PemFromRawPublicKey(publicKey)
+    } catch {
+      return { ok: false, reason: 'invalid-key' }
+    }
+    const current = this.#devicePublicKeyPem
+    if (current === undefined) {
+      this.#devicePublicKeyPem = pem
+      return { ok: true, replaced: false }
+    }
+    if (current.trim() === pem.trim()) return { ok: true, replaced: false }
+    if (!proof) return { ok: false, reason: 'proof-required' }
+    const env = proof.envelope
+    const fresh =
+      typeof env?.createdAt === 'number' && Math.abs(this.#now() - env.createdAt) <= DEVICE_CHANGE_MAX_AGE_MS
+    if (
+      !fresh ||
+      env.newKeyHash !== deviceKeyHash(pem) ||
+      this.#usedNonces.has(env.nonce) ||
+      !verifyDeviceChange(env, proof.signature, current)
+    ) {
+      return { ok: false, reason: 'bad-proof' }
+    }
+    this.#usedNonces.add(env.nonce)
+    this.#devicePublicKeyPem = pem
+    // A new key starts without the old key's standing consent: full-auto must be re-consented from the new phone.
+    if (this.#level === 'full') this.revokeFullAuto()
+    return { ok: true, replaced: true }
   }
 
   /** Whether a phone has paired (a device public key is registered). The desktop's pairing screen reflects this. */
