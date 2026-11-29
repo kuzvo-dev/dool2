@@ -21,6 +21,7 @@ type Block =
   | { type: 'text'; text: string }
   | { type: 'tool_use'; id: string; name: string; input: unknown }
   | { type: 'tool_result'; tool_use_id: string; content: string; is_error?: boolean }
+  | { type: 'image'; source: { type: 'base64'; media_type: string; data: string } }
 
 interface WireMessage {
   role: 'user' | 'assistant'
@@ -86,8 +87,17 @@ export function toWireMessages(input: TurnInput): WireMessage[] {
       } else if (m.content) {
         push('user', [{ type: 'text', text: `Tool result:\n${m.content}` }])
       }
-    } else if (m.content) {
-      push('user', [{ type: 'text', text: m.content }])
+    } else if (m.content || m.images?.length) {
+      // Pictures the person attached (ADR 0084) go before the text, as the API recommends.
+      push('user', [
+        ...(m.images ?? []).map(
+          (i): Block => ({
+            type: 'image',
+            source: { type: 'base64', media_type: i.mediaType, data: i.data },
+          }),
+        ),
+        ...(m.content ? [{ type: 'text', text: m.content } as Block] : []),
+      ])
     }
   }
   closeOpen()

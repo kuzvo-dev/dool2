@@ -14,7 +14,7 @@
 // program is refused, and the program reads its own sign-in as it does for the person.
 
 import type { CliStreamProcess, McpBinding, SessionMcp, SpawnCliStream } from '@dool2/brain-cli-util'
-import type { BrainMetric, ToolHandler, TurnEvent } from '@dool2/core'
+import type { BrainMetric, MessageImage, ToolHandler, TurnEvent } from '@dool2/core'
 import { CodexAppMapper } from './appmap.js'
 import type { CodexPolicyViolation } from './parse.js'
 import { JsonRpcClient } from './rpc.js'
@@ -62,6 +62,8 @@ export interface CodexSessionOptions {
 /** What a turn needs from its caller. */
 export interface CodexTurn {
   text: string
+  /** Pictures attached to the message (ADR 0084). */
+  images?: readonly MessageImage[]
   /** This turn's tool handler (its sandbox + gate); the program's tool server routes calls to it while it runs. */
   tools?: ToolHandler
   signal?: AbortSignal
@@ -70,7 +72,11 @@ export interface CodexTurn {
   effort?: 'low' | 'medium' | 'high'
 }
 
-const userInput = (text: string) => [{ type: 'text', text, text_elements: [] }]
+/** One turn's input items: the pictures the person attached (ADR 0084) as data URLs, then the text. */
+const userInput = (text: string, images: readonly MessageImage[] = []) => [
+  ...images.map((i) => ({ type: 'image', url: `data:${i.mediaType};base64,${i.data}` })),
+  { type: 'text', text, text_elements: [] },
+]
 
 /** The answer to a request the program sends us. Built-in hands are off, so their approvals are declined. */
 function answerServerRequest(method: string, params: Json): unknown {
@@ -367,7 +373,7 @@ export class CodexSession {
       try {
         const res = await program.rpc.request<Json>('turn/start', {
           threadId,
-          input: userInput(text),
+          input: userInput(text, turn.images),
           ...(model ? { model } : {}),
           ...(effort ? { effort } : {}),
         })

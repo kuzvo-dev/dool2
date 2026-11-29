@@ -133,3 +133,27 @@ describe('openai wire: tool_calls / tool role', () => {
     ])
   })
 })
+
+describe('a picture the person attached (ADR 0084)', () => {
+  const input: TurnInput = {
+    system: 'sys',
+    messages: [
+      { role: 'user', content: 'what is this?', images: [{ mediaType: 'image/jpeg', data: 'QUJD' }] },
+    ],
+  }
+  it('rides as an image block before the text (Anthropic)', () => {
+    expect(anthropicWire(input)[0]?.content).toEqual([
+      { type: 'image', source: { type: 'base64', media_type: 'image/jpeg', data: 'QUJD' } },
+      { type: 'text', text: 'what is this?' },
+    ])
+  })
+  it('rides as an image part before the text (Chat Completions)', () => {
+    expect(openaiWire(input)[1]).toEqual({
+      role: 'user',
+      content: [
+        { type: 'image_url', image_url: { url: 'data:image/jpeg;base64,QUJD' } },
+        { type: 'text', text: 'what is this?' },
+      ],
+    })
+  })
+})

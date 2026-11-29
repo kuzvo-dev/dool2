@@ -14,8 +14,11 @@ import {
 } from '@dool2/core'
 import type { BuildRequestArgs, Provider, ProviderRequest } from '../types.js'
 
+type UserPart = { type: 'text'; text: string } | { type: 'image_url'; image_url: { url: string } }
+
 type WireMessage =
-  | { role: 'system' | 'user'; content: string }
+  | { role: 'system'; content: string }
+  | { role: 'user'; content: string | UserPart[] }
   | {
       role: 'assistant'
       content: string | null
@@ -36,9 +39,9 @@ export function toWireMessages(input: TurnInput): WireMessage[] {
   const out: WireMessage[] = []
   if (input.system) out.push({ role: 'system', content: input.system })
   let open: string[] = []
-  let held: string[] = []
+  let held: (string | UserPart[])[] = []
   const flushHeld = (): void => {
-    for (const text of held) out.push({ role: 'user', content: text })
+    for (const content of held) out.push({ role: 'user', content })
     held = []
   }
   const closeOpen = (): void => {
@@ -76,9 +79,21 @@ export function toWireMessages(input: TurnInput): WireMessage[] {
         if (open.length) held.push(text)
         else out.push({ role: 'user', content: text })
       }
-    } else if (m.content) {
-      if (open.length) held.push(m.content)
-      else out.push({ role: 'user', content: m.content })
+    } else if (m.content || m.images?.length) {
+      // Pictures the person attached (ADR 0084) ride as image parts before the text.
+      const content: string | UserPart[] = m.images?.length
+        ? [
+            ...m.images.map(
+              (i): UserPart => ({
+                type: 'image_url',
+                image_url: { url: `data:${i.mediaType};base64,${i.data}` },
+              }),
+            ),
+            ...(m.content ? [{ type: 'text', text: m.content } as UserPart] : []),
+          ]
+        : m.content
+      if (open.length) held.push(content)
+      else out.push({ role: 'user', content })
     }
   }
   closeOpen()

@@ -38,6 +38,7 @@ import {
   type AutonomyLevel,
   type BrainMetric,
   cleanAnswers,
+  type MessageImage,
   type SpendingCap,
 } from '@dool2/core'
 import {
@@ -259,6 +260,11 @@ export interface SendOptions {
    * the approved set afterwards (single-use across the session).
    */
   approved?: string[]
+  /**
+   * Pictures the person attached to the message (a photo from the phone, ADR 0084): base64 JPEG/PNG/WebP, already
+   * checked for type and size by the caller. Untrusted content, like a page.
+   */
+  images?: MessageImage[]
   /** Called for each event as the turn is replayed, so the HTTP layer can stream and the CLI can print live. */
   onEvent?: (event: AgentdEvent) => void
   /**
@@ -1346,6 +1352,7 @@ export class Agentd {
         },
         {
           message,
+          ...(opts.images?.length ? { images: opts.images } : {}),
           ...(opts.url !== undefined ? { url: opts.url } : {}),
           ...(history !== undefined ? { history } : {}),
           ...(noteGiven !== undefined ? { skillNoteGiven: noteGiven } : {}),

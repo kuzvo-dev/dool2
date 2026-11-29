@@ -168,6 +168,32 @@ describe('resident Codex on app-server (recorded against a stand-in model)', () 
 })
 
 describe('resident Codex segments', () => {
+  it('sends a picture the person attached as an image item before the text (ADR 0084)', async () => {
+    const { spawn, procs } = fakeAppServer(() => [], scripted())
+    const brain = createCodexBrain({
+      spawnStream: spawn,
+      which: foundWhich,
+      catalog,
+      mcpConnector: connector,
+    })
+    await collect(
+      brain.run(
+        {
+          system: 'sys',
+          messages: [{ role: 'user', content: 'what?', images: [{ mediaType: 'image/png', data: 'QUJD' }] }],
+        },
+        handle(),
+      ),
+    )
+    expect(procs[0]?.request('turn/start')).toMatchObject({
+      input: [
+        { type: 'image', url: 'data:image/png;base64,QUJD' },
+        { type: 'text', text: 'what?' },
+      ],
+    })
+    await brain.close?.()
+  })
+
   it('sends only the new message and keeps one program', async () => {
     const { spawn, procs } = fakeAppServer(() => [], scripted())
     const brain = createCodexBrain({
