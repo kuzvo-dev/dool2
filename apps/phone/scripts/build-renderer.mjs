@@ -12,13 +12,14 @@
 import { cpSync, mkdirSync } from 'node:fs'
 import { createRequire } from 'node:module'
 import { dirname, resolve } from 'node:path'
-import { fileURLToPath } from 'node:url'
+import { fileURLToPath, pathToFileURL } from 'node:url'
 import { build } from 'esbuild'
 
 const here = dirname(fileURLToPath(import.meta.url))
 const appRoot = resolve(here, '..')
 const require = createRequire(import.meta.url)
-const { copyUi } = await import(require.resolve('@dool2/ui/copy.mjs'))
+// require.resolve gives an absolute path; dynamic import() needs a file:// URL (a bare `D:\…` path fails on Windows).
+const { copyUi } = await import(pathToFileURL(require.resolve('@dool2/ui/copy.mjs')).href)
 
 mkdirSync(resolve(appRoot, 'dist/renderer'), { recursive: true })
 for (const f of ['index.html', 'style.css']) {
