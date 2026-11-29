@@ -17,9 +17,47 @@ export const CODEX_BINARY = 'codex'
 /** The fixed, non-interactive JSON-stream flags. `--skip-git-repo-check` lets it run outside a git repo. */
 export const CODEX_EXEC_FLAGS = ['exec', '--json', '--skip-git-repo-check'] as const
 
+/**
+ * Turn OFF Codex's own hands so it acts only through Dool2's gated MCP tools (AGENTS.md: the agent's own shell, file
+ * and web features are off). These are Codex's own `-c` config overrides, the same set Dool2's earlier app-server
+ * adapter checked against Codex 0.169.0 by reading the tool list Codex sent to a stand-in model: no shell tool, no web
+ * search, a read-only sandbox, never an interactive approval prompt, no sub-agents, goals, sleep timer, image viewer
+ * (it reads any picture on the PC) or ask-the-user tool. Codex ignores `-c` keys it does not know (a warning, not an
+ * error), so an older or newer build degrades instead of failing to start.
+ *
+ * This is defence in depth, not the boundary. Which built-in tools a model gets is also decided per model in Codex's
+ * model catalog (newer models run a JavaScript `exec` tool and a file-patch tool there), and its resumable exec tool
+ * ignores user opt-outs, so flags alone cannot remove every built-in hand. parse.ts therefore aborts the turn on any
+ * built-in shell / file / web / sub-agent event, and the brain is experimental (opt-in only).
+ */
+export const CODEX_LOCKDOWN_FLAGS = [
+  '-c',
+  'features.shell_tool=false',
+  '-c',
+  'features.unified_exec=false',
+  '-c',
+  'web_search="disabled"',
+  '-c',
+  'sandbox_mode="read-only"',
+  '-c',
+  'approval_policy="never"',
+  '-c',
+  'features.multi_agent=false',
+  '-c',
+  'features.multi_agent_v2.disable_native_tools=true',
+  '-c',
+  'features.goals=false',
+  '-c',
+  'features.sleep_tool=false',
+  '-c',
+  'features.view_image=false',
+  '-c',
+  'tools.experimental_request_user_input={enabled=false}',
+] as const
+
 /** Build the argv for one turn. A pure function, pinned by tests. The trailing '-' reads the prompt from stdin. */
 export function buildCodexArgs(_input: TurnInput, opts: CodexBrainOptions): string[] {
-  const out: string[] = [...CODEX_EXEC_FLAGS]
+  const out: string[] = [...CODEX_EXEC_FLAGS, ...CODEX_LOCKDOWN_FLAGS]
   if (opts.model) out.push('--model', opts.model)
   out.push('-')
   return out

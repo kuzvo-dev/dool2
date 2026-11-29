@@ -1,0 +1,4 @@
+{"id":"0","msg":{"type":"task_started"}}
+{"id":"0","msg":{"type":"exec_command_begin","call_id":"call_9","command":["bash","-lc","ls ~"],"cwd":"/tmp/dool2-brain-cwd"}}
+{"id":"0","msg":{"type":"exec_command_end","call_id":"call_9","stdout":"Documents","exit_code":0}}
+{"id":"0","msg":{"type":"task_complete","last_agent_message":"done"}}

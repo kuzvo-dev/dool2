@@ -111,6 +111,47 @@ describe('createCodexBrain run()', () => {
     expect(call?.stdin).toContain('hello')
   })
 
+  it('runs in a neutral cwd, never the daemon cwd', async () => {
+    const seen: Array<string | undefined> = []
+    const { spawn } = fakeCodex(PLAIN_TEXT)
+    const brain = createCodexBrain({
+      spawn: (c, a, o) => {
+        seen.push(o.cwd)
+        return spawn(c, a, o)
+      },
+      which: foundWhich,
+    })
+    await collect(brain.run({ system: 's', messages: [] }, noop))
+    expect(seen[0]).toBeTruthy()
+    expect(seen[0]).not.toBe(process.cwd())
+  })
+
+  it('aborts the turn and reports a violation when Codex runs its own shell', async () => {
+    const killed: boolean[] = []
+    const lines = [
+      JSON.stringify({ type: 'turn.started' }),
+      JSON.stringify({
+        type: 'item.started',
+        item: { id: 'item_0', type: 'command_execution', command: 'ls ~', status: 'in_progress' },
+      }),
+      JSON.stringify({ type: 'item.completed', item: { id: 'item_1', type: 'agent_message', text: 'x' } }),
+    ]
+    const { spawn } = fakeCodex(lines)
+    const violations: unknown[] = []
+    const brain = createCodexBrain({
+      spawn: (c, a, o) => {
+        const p = spawn(c, a, o)
+        return { ...p, kill: () => killed.push(true) }
+      },
+      which: foundWhich,
+      onPolicyViolation: (v) => violations.push(v),
+    })
+    const ev = await collect(brain.run({ system: 's', messages: [] }, noop))
+    expect(ev).toEqual([{ kind: 'turn_end', stop: 'error' }])
+    expect(violations).toEqual([{ event: 'command_execution' }])
+    expect(killed.length).toBeGreaterThan(0)
+  })
+
   it('runs the official binary with no forged identity (no client id, no UA)', async () => {
     const { spawn, calls } = fakeCodex(PLAIN_TEXT)
     const brain = createCodexBrain({ spawn, which: foundWhich })
