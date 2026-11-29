@@ -54,6 +54,7 @@ We record decisions that affect the structure of the project, together with why 
 | [0048](0048-skill-shape.md) | Skill shape: functions, data paths, risk points and block notes next to SKILL.md | Accepted |
 | [0049](0049-hook-based-turn-loop.md) | The turn loop has hooks, runs tools in parallel, and takes messages mid-turn | Accepted |
 | [0050](0050-context-and-prompt-cache.md) | Context management (clear old tool output, summarize at ~85%) and a cached stable prefix with per-request hit rate | Accepted |
+| [0051](0051-model-roles-v2.md) | Model roles in v2: judge, summarize and review on the small model of the same brain, per-request model | Accepted |
 
 ## How to write a new decision
 

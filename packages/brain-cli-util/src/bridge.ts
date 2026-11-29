@@ -168,6 +168,9 @@ export function createCliBrain(spec: CliBrainSpec, opts: CliBrainBaseOptions = {
       // A controller the finally aborts: if the daemon stops reading early (it called handle.abort and broke the
       // loop), this cancels the child. The bridge also kills it in its own finally.
       const controller = new AbortController()
+      // The engine's abort (ADR 0049) ends the child at once, even while it is thinking between lines.
+      const onAbort = (): void => controller.abort()
+      handle.signal?.addEventListener('abort', onAbort, { once: true })
       try {
         yield* runCli({
           spawn,
@@ -179,6 +182,7 @@ export function createCliBrain(spec: CliBrainSpec, opts: CliBrainBaseOptions = {
           cwd: opts.cwd ?? neutralCwd(),
         })
       } finally {
+        handle.signal?.removeEventListener('abort', onAbort)
         controller.abort()
         if (binding) await binding.close()
       }

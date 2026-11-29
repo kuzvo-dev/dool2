@@ -56,9 +56,11 @@ export const CODEX_LOCKDOWN_FLAGS = [
 ] as const
 
 /** Build the argv for one turn. A pure function, pinned by tests. The trailing '-' reads the prompt from stdin. */
-export function buildCodexArgs(_input: TurnInput, opts: CodexBrainOptions): string[] {
+export function buildCodexArgs(input: TurnInput, opts: CodexBrainOptions): string[] {
   const out: string[] = [...CODEX_EXEC_FLAGS, ...CODEX_LOCKDOWN_FLAGS]
-  if (opts.model) out.push('--model', opts.model)
+  // A per-request model (a side job on the small model, ADR 0051) wins over the configured one.
+  const model = input.model || opts.model
+  if (model) out.push('--model', model)
   out.push('-')
   return out
 }

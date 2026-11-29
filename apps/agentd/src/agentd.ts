@@ -34,6 +34,7 @@ import {
   type ActionClassifier,
   type ApprovalOutcome,
   CacheTracker,
+  createSideJobs,
   defaultClassify,
   type EngineSkill,
   type GateDecisionLog,
@@ -309,9 +310,12 @@ export class Agentd {
   #run: RunController | undefined
   /** Prompt-cache accounting across this session's turns, so a cold cache is told apart from a broken prefix. */
   readonly #cache = new CacheTracker()
+  /** Short side jobs (compaction summary, finish-check judge) on the brain's small model (ADR 0051). */
+  readonly #sideJobs: ReturnType<typeof createSideJobs>
 
   constructor(opts: AgentdOptions) {
     this.#brain = opts.brain
+    this.#sideJobs = createSideJobs(opts.brain)
     this.#bridges = opts.bridges
     this.#level = opts.level ?? 'ask'
     this.#skills = opts.skills ?? []
@@ -585,6 +589,7 @@ export class Agentd {
           level,
           classify,
           cache: this.#cache,
+          sideJobs: this.#sideJobs,
           ...(approvedForTurn.length > 0 ? { approved: approvedForTurn } : {}),
           ...(this.#approvalTtlMs !== undefined ? { approvalTtlMs: this.#approvalTtlMs } : {}),
         },
