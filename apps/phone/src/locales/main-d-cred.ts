@@ -62,6 +62,9 @@ const catalog = messages({
     connecting: '두리가 로그인하는 중…',
     connect: '연결하기',
     connectToast: (name: string) => `${name} 로그인은 두리가 PC에서 할게요. 끝나면 대화로 알려 드릴게요`,
+    orWithId: '또는 아이디·비밀번호로',
+    socialOpening: (provider: string, name: string) =>
+      `${provider} 로그인 화면을 여는 중이에요. ${name}에 로그인해 주세요`,
     pickAccount: '계정 고르기',
   },
   en: {
@@ -124,6 +127,9 @@ const catalog = messages({
     connect: 'Connect',
     connectToast: (name: string) =>
       `Dool2 will sign in to ${name} on your PC. I’ll tell you in the chat when it’s done`,
+    orWithId: 'Or with username and password',
+    socialOpening: (provider: string, name: string) =>
+      `Opening the ${provider} sign-in screen. Please sign in to ${name}`,
     pickAccount: 'Pick an account',
   },
 })
