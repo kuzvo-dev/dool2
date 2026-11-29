@@ -94,7 +94,15 @@ export const TOOL_INPUT_SCHEMAS: Record<ToolName, ToolInputSchema> = {
   },
   ask: {
     type: 'object',
-    properties: { question: { type: 'string', description: 'The question to put to the user.' } },
+    properties: {
+      question: { type: 'string', description: 'The question to put to the user.' },
+      reason: {
+        type: 'string',
+        enum: ['needs_person', 'approval', 'identity', 'captcha'],
+        description:
+          'Why only the person can answer: a choice or fact that is theirs alone, approval of money/contact/deletion, an identity check, or a CAPTCHA.',
+      },
+    },
     required: ['question'],
     additionalProperties: false,
   },
@@ -141,7 +149,11 @@ export const TOOLS: ToolSpec[] = [
     description:
       'Run code to read and act on the open page, the vault, PC apps, and files. The broad hand: prefer the data path (the site API with the user session) before clicking.',
   },
-  { name: 'ask', description: 'Ask the user a question only when nothing else can resolve it.' },
+  {
+    name: 'ask',
+    description:
+      'Ask the person a question: { question, reason }. For what only they can give — reason "needs_person" (a choice that is theirs, a fact no account, mail, memory or file holds), "approval" (money, contact, deletion), "identity" or "captcha". Look in memory, the vault, connected services and pages first.',
+  },
   { name: 'approve', description: 'Request a phone signature for a pay/contact/delete action.' },
   { name: 'task', description: 'Start or hand off a background task, or spawn a subagent.' },
   { name: 'memory', description: 'Search or write the user memory.' },

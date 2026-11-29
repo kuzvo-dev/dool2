@@ -79,6 +79,17 @@ export type AgentdEvent =
     }
   /** The working context was compacted before a round (ADR 0050). */
   | { type: 'compaction'; mode: string; beforeTokens: number; afterTokens: number; folded: number }
+  /** The task contract the small model made from the request (ADR 0052). */
+  | { type: 'contract'; goal: string; doneWhen: string[]; needsPerson: string[]; risky: boolean }
+  /** A finish-check verdict (ADR 0052). `continue` means Dool2 found something left and keeps working. */
+  | {
+      type: 'finish_check'
+      outcome: string
+      reason?: string
+      missing: string[]
+      unsourced: string[]
+      continues: number
+    }
   | {
       type: 'gate'
       label: string
@@ -206,6 +217,13 @@ export interface AgentdOptions {
   now?: () => number
   /** Max age in ms a signed full-auto consent stays valid when verified. Omit for no expiry. */
   consentMaxAgeMs?: number
+  /** The model the person chose for the brain, if any (model profile, side-job routing; ADR 0051). */
+  model?: string
+  /**
+   * The task contract + finish check (ADR 0052), on the brain's small model. Off by default so scripted/demo brains
+   * are not asked side jobs; the daemon entry turns it on for a real brain.
+   */
+  finishCheck?: boolean
 }
 
 /** The phone-signed one-time consent that unlocks full-auto: the exact envelope the phone signed plus its signature. */
@@ -312,10 +330,14 @@ export class Agentd {
   readonly #cache = new CacheTracker()
   /** Short side jobs (compaction summary, finish-check judge) on the brain's small model (ADR 0051). */
   readonly #sideJobs: ReturnType<typeof createSideJobs>
+  readonly #finishCheck: boolean
+  readonly #model: string | undefined
 
   constructor(opts: AgentdOptions) {
     this.#brain = opts.brain
-    this.#sideJobs = createSideJobs(opts.brain)
+    this.#sideJobs = createSideJobs(opts.brain, opts.model !== undefined ? { model: opts.model } : {})
+    this.#finishCheck = opts.finishCheck === true
+    this.#model = opts.model
     this.#bridges = opts.bridges
     this.#level = opts.level ?? 'ask'
     this.#skills = opts.skills ?? []
@@ -590,6 +612,8 @@ export class Agentd {
           classify,
           cache: this.#cache,
           sideJobs: this.#sideJobs,
+          finishCheck: this.#finishCheck,
+          ...(this.#model !== undefined ? { model: this.#model } : {}),
           ...(approvedForTurn.length > 0 ? { approved: approvedForTurn } : {}),
           ...(this.#approvalTtlMs !== undefined ? { approvalTtlMs: this.#approvalTtlMs } : {}),
         },
@@ -851,6 +875,23 @@ function toTranscriptEvent(item: TranscriptItem): AgentdEvent {
         ...(item.usage ? { input: item.usage.input, output: item.usage.output } : {}),
         ...(item.usage?.cacheRead !== undefined ? { cacheRead: item.usage.cacheRead } : {}),
         ...(item.usage?.cacheWrite !== undefined ? { cacheWrite: item.usage.cacheWrite } : {}),
+      }
+    case 'contract':
+      return {
+        type: 'contract',
+        goal: item.contract.goal,
+        doneWhen: item.contract.done_when,
+        needsPerson: item.contract.needs_person,
+        risky: item.contract.risky,
+      }
+    case 'finish_check':
+      return {
+        type: 'finish_check',
+        outcome: item.outcome,
+        ...(item.reason !== undefined ? { reason: item.reason } : {}),
+        missing: item.missing,
+        unsourced: item.unsourced,
+        continues: item.continues,
       }
     case 'compaction':
       return {

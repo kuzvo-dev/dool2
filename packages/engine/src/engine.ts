@@ -38,6 +38,7 @@ import {
   estimateTokens,
   SUMMARY_INSTRUCTIONS,
 } from './context.js'
+import { type FinishVerdict, finishCheckHooks, type TaskContract } from './finish-check.js'
 import { composeHooks, type LoopContext, type LoopHooks, type Message } from './hooks.js'
 import { profileFor } from './models.js'
 import { assembleSystemPrompt, type EngineSkill, type InjectedSkill } from './prompt.js'
@@ -114,6 +115,11 @@ export interface EngineOptions {
    * check. Omitted → compaction drops the older part with a note instead of summarizing it.
    */
   sideJobs?: SideJobs
+  /**
+   * The task contract + finish check + ask budget (ADR 0052). Needs `sideJobs`; on by default when they are given.
+   * `false` turns it off.
+   */
+  finishCheck?: boolean | { maxContinues?: number }
   /** Prompt-cache accounting across turns. The daemon keeps one per session; omitted → one per turn. */
   cache?: CacheTracker
 }
@@ -131,6 +137,10 @@ export type TranscriptItem =
   | ({ kind: 'usage'; round: number; usage?: TokenUsage } & CacheRecord)
   /** The working context was compacted before a round (ADR 0050). */
   | ({ kind: 'compaction'; round: number } & CompactionInfo)
+  /** The task contract the small model made from the request (ADR 0052). */
+  | { kind: 'contract'; contract: TaskContract }
+  /** A finish-check verdict (ADR 0052): pass, continue (sent back with what is missing), skip, or stuck. */
+  | ({ kind: 'finish_check'; round: number } & FinishVerdict)
   | { kind: 'turn_end'; stop: 'done' | 'tool' | 'error' | 'aborted' }
 
 /** The result of one turn. */
@@ -248,6 +258,17 @@ export async function runTurn(opts: EngineOptions, request: TurnRequest): Promis
             emit({ kind: 'compaction', round, ...info })
             contextOpts.onCompact?.(info)
           },
+        })
+      : undefined,
+    opts.sideJobs && opts.finishCheck !== false
+      ? finishCheckHooks({
+          sideJobs: opts.sideJobs,
+          ...(typeof opts.finishCheck === 'object' && opts.finishCheck.maxContinues !== undefined
+            ? { maxContinues: opts.finishCheck.maxContinues }
+            : {}),
+          pendingApprovals: () => runtime.approvals.length,
+          onContract: (contract) => emit({ kind: 'contract', contract }),
+          onVerdict: (v) => emit({ kind: 'finish_check', round, ...v }),
         })
       : undefined,
     opts.hooks,

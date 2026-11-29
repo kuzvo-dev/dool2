@@ -96,7 +96,16 @@ function makeAgentd(
     recorderSink: learn,
   })
   if (built.newRecorder) learn.setFactory(built.newRecorder)
-  const agentd = new Agentd({ brain, bridges: built.bridges, level, learn })
+  // A real brain gets the task contract + finish check on its small model (ADR 0052); the demo brain does not.
+  const realBrain = (config.brain ?? 'demo') !== 'demo'
+  const agentd = new Agentd({
+    brain,
+    bridges: built.bridges,
+    level,
+    learn,
+    finishCheck: realBrain,
+    ...(config.model ? { model: config.model } : {}),
+  })
   return { agentd, close: built.close, brainLabel: brain.label }
 }
 
