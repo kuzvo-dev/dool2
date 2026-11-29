@@ -32,6 +32,13 @@ android {
         }
     }
     buildTypes {
+        // A debug build is a test build: its own app id and name ("두리 테스트", src/debug), so it installs next to the
+        // store app instead of failing to update it (a debug signature can't replace the Play install). The store
+        // build (release) keeps com.dool2.app and versionCode 77+.
+        debug {
+            applicationIdSuffix ".test"
+            versionNameSuffix "-test"
+        }
         release {
             if (ks) signingConfig signingConfigs.release
             minifyEnabled false

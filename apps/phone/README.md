@@ -45,6 +45,10 @@ pnpm --filter @dool2/phone-app test
 
 ## Android builds
 
+- **Debug = test build.** `./gradlew assembleDebug` makes `com.dool2.app.test` named "두리 테스트" (`src/debug`), so it
+  installs next to the store app (a debug signature can't update the Play install) and pairs on its own. Its Firebase
+  client entry is `src/debug/google-services.json`. Release builds stay `com.dool2.app`, versionCode 77+.
+
 ```bash
 pnpm turbo run build --filter=@dool2/phone-app && (cd apps/phone && pnpm exec cap sync android)
 cd apps/phone/android

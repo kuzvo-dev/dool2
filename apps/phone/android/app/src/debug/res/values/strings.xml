@@ -1,0 +1,6 @@
+<?xml version='1.0' encoding='utf-8'?>
+<!-- Debug builds are test builds: their own app id (com.dool2.app.test) and name, so they install next to the store app -->
+<resources>
+    <string name="app_name">두리 테스트</string>
+    <string name="title_activity_main">두리 테스트</string>
+</resources>

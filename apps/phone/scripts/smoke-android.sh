@@ -12,8 +12,8 @@ pnpm exec cap sync android >/dev/null
 (cd android && ./gradlew assembleDebug --no-daemon -q)
 "$ADB" install -r android/app/build/outputs/apk/debug/app-debug.apk >/dev/null
 shot() { "$ADB" exec-out screencap -p >"$OUT/smoke-$1.png"; echo "$OUT/smoke-$1.png"; }
-"$ADB" shell pm clear com.dool2.app >/dev/null
-"$ADB" shell am start -n com.dool2.app/.MainActivity >/dev/null
+"$ADB" shell pm clear com.dool2.app.test >/dev/null
+"$ADB" shell am start -n com.dool2.app.test/com.dool2.app.MainActivity >/dev/null
 sleep 6
 shot intro
 "$ADB" shell input tap 540 1694 # Look around without a PC
