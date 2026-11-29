@@ -94,7 +94,15 @@ export const TOOL_INPUT_SCHEMAS: Record<ToolName, ToolInputSchema> = {
   },
   ask: {
     type: 'object',
-    properties: { question: { type: 'string', description: 'The question to put to the user.' } },
+    properties: {
+      question: { type: 'string', description: 'The question to put to the user.' },
+      reason: {
+        type: 'string',
+        enum: ['needs_person', 'approval', 'identity', 'captcha'],
+        description:
+          'Why only the person can answer: a choice or fact that is theirs alone, approval of money/contact/deletion, an identity check, or a CAPTCHA.',
+      },
+    },
     required: ['question'],
     additionalProperties: false,
   },
