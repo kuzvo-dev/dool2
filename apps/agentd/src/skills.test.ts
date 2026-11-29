@@ -1,4 +1,4 @@
-import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
+import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { scriptedBrain, type TurnEvent } from '@dool2/engine'
@@ -135,6 +135,33 @@ describe('approving a learn-by-watching draft', () => {
     const next = new Agentd({ brain: scriptedBrain(done()), bridges: makeFakeBridges(), skills: library })
     const turn = await next.send('show', { url: 'https://shop.example.io/list' })
     expect(turn.system).toContain(`## Skill: ${skill?.meta.name ?? result.skillId}`)
+  })
+
+  it('writes the draft sibling files too, and only at skill-folder paths', () => {
+    const dirs = skillDirs(dataDir())
+    const library = openSkillLibrary(dirs)
+    const store = new LocalDraftStore()
+    const { draft } = store.learn(recording('shop.example.io'))
+    draft.skill.files = {
+      'functions/orders.js':
+        '/** Get the order list. */\nasync function orders(args) {\n  return await page.fetch("/api/orders")\n}',
+      'risk.json': JSON.stringify({ points: [{ effect: 'pay', endpoint: 'shop.example.io/api/pay' }] }),
+      '../escape.js': 'nope',
+    }
+    const agentd = new Agentd({
+      brain: scriptedBrain(done()),
+      bridges: makeFakeBridges(),
+      skills: library,
+      learn: new LearnController({ store }),
+      localSkills: { dir: dirs.local, library },
+    })
+    const r = agentd.approveDraft(draft.id)
+    expect(r.ok).toBe(true)
+    if (!r.ok) return
+    const skill = library.skills().find((s) => s.meta.id === r.skillId)
+    expect(skill?.functions?.map((f) => f.name)).toEqual(['orders'])
+    expect(skill?.risk?.points).toHaveLength(1)
+    expect(existsSync(join(dirs.local, 'escape.js'))).toBe(false)
   })
 
   it('renames a draft whose id a built-in skill uses, and discards on request', () => {
