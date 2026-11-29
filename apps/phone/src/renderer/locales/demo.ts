@@ -6,6 +6,7 @@
 // booking without naming a rail operator or a card brand, and every would-be secret is masked ("····4821").
 // This is a `locales/` file, so the Korean display copy lives here.
 
+import type { AskCard } from '@dool2/core'
 import type { Lang } from '@dool2/i18n'
 import type { PendingCard } from '../../lib/card.js'
 import { hashEnvelopeHex } from '../../lib/webcrypto.js'
@@ -89,5 +90,39 @@ export function demoHandoff(lang: Lang): {
   return {
     handoff: { id: 'h1', tabId: 1, reason: c.reason, why: 'captcha', owner: 'handedToPerson' },
     frame: `data:image/svg+xml;charset=utf-8,${encodeURIComponent(svg)}`,
+  }
+}
+
+/** A seeded card Dool2 puts to the person (ADR 0063), one of each kind, for the ask smoke screenshot. Generic data. */
+export function demoAskCard(lang: Lang): AskCard {
+  const ko = lang === 'ko'
+  return {
+    id: 'demo-ask',
+    createdAt: 0,
+    items: [
+      {
+        id: 'q1',
+        kind: 'question',
+        text: ko ? '몇 시 기차로 할까요?' : 'Which train?',
+        options: ko ? ['08:00', '10:30', '13:00'] : ['08:00', '10:30', '13:00'],
+        allowOther: false,
+      },
+      {
+        id: 'q2',
+        kind: 'scope',
+        text: ko ? '카드 사용 내역을 봐도 될까요?' : 'May Dool2 read your card statements?',
+        scope: ko ? 'card.example.com · 이번 달 · 보기만' : 'card.example.com · this month · read-only',
+      },
+      {
+        id: 'q3',
+        kind: 'confirm',
+        text: ko ? '민아 님께 이렇게 보낼게요.' : 'Dool2 will send this to Mina.',
+        draft: {
+          kind: 'message',
+          to: ko ? '민아' : 'Mina',
+          body: ko ? '20일 10시 30분 기차로 갈게!' : 'Taking the 10:30 train on the 20th!',
+        },
+      },
+    ],
   }
 }

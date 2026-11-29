@@ -58,6 +58,26 @@ export interface MemoryText {
   removed: (what: string) => string
 }
 
+/** Copy for the cards Dool2 puts to the person (ADR 0063). */
+export interface AskText {
+  title: (count: number) => string
+  kinds: Record<'scope' | 'confirm' | 'question', string>
+  allow: string
+  deny: string
+  go: string
+  stop: string
+  other: string
+  fixPlaceholder: string
+  send: string
+  draftKinds: Record<'message' | 'email' | 'payment' | 'other', string>
+  to: string
+  subject: string
+  amount: string
+  answered: string
+  closed: string
+  needAll: string
+}
+
 export interface AppText {
   /** Brand + nav. */
   brandSmall: string
@@ -95,6 +115,8 @@ export interface AppText {
   levels: Record<'ask' | 'auto' | 'full', { name: string; desc: string }>
   /** The review panel (folded under 나의 두리). */
   review: ReviewText
+  /** Cards to the person (ADR 0063): scope, confirm with a draft, question with options. */
+  ask: AskText
   /** What Dool2 knows (ADR 0061), folded under 나의 두리. */
   memory: MemoryText
   /** The "폰 연결" pairing screen (ADR 0047): pair a phone to approve payments/sends. */
@@ -183,6 +205,24 @@ const KO: AppText = {
     ask: { name: '허락받기', desc: '일마다 먼저 물어보고 나서 해요.' },
     auto: { name: '자동', desc: '웬만한 일은 알아서 하고, 돈 드는 일만 물어봐요.' },
     full: { name: '완전 자동', desc: '정해 둔 한도 안에서 끝까지 알아서 해요. 폰 승인이 필요해요.' },
+  },
+  ask: {
+    title: (count) => (count > 1 ? `두리가 ${count}가지 여쭤봐요` : '두리가 여쭤봐요'),
+    kinds: { scope: '허락이 필요해요', confirm: '이대로 할까요?', question: '골라 주세요' },
+    allow: '허락할게요',
+    deny: '안 돼요',
+    go: '이대로 해요',
+    stop: '하지 마세요',
+    other: '직접 쓸게요',
+    fixPlaceholder: '고칠 점이 있으면 적어 주세요',
+    send: '답하기',
+    draftKinds: { message: '보낼 메시지', email: '보낼 메일', payment: '결제 내용', other: '할 일' },
+    to: '받는 곳',
+    subject: '제목',
+    amount: '금액',
+    answered: '답했어요. 두리가 이어서 할게요.',
+    closed: '이 질문은 닫혔어요.',
+    needAll: '모든 질문에 답해 주세요.',
   },
   memory: {
     title: '두리가 아는 것',
@@ -319,6 +359,29 @@ const EN: AppText = {
     ask: { name: 'Ask first', desc: 'Checks with you before each task.' },
     auto: { name: 'Auto', desc: 'Handles the everyday things, asks only when money is involved.' },
     full: { name: 'Full auto', desc: 'Finishes on its own within a set limit. Needs phone approval.' },
+  },
+  ask: {
+    title: (count) => (count > 1 ? `Dool2 has ${count} questions` : 'Dool2 has a question'),
+    kinds: { scope: 'Permission needed', confirm: 'Go ahead like this?', question: 'Please choose' },
+    allow: 'Allow',
+    deny: 'Don’t allow',
+    go: 'Go ahead',
+    stop: 'Don’t do it',
+    other: 'Write my own',
+    fixPlaceholder: 'Anything to change? Write it here',
+    send: 'Answer',
+    draftKinds: {
+      message: 'Message to send',
+      email: 'Email to send',
+      payment: 'Payment',
+      other: 'What happens',
+    },
+    to: 'To',
+    subject: 'Subject',
+    amount: 'Amount',
+    answered: 'Answered. Dool2 carries on.',
+    closed: 'This question was closed.',
+    needAll: 'Please answer every question.',
   },
   memory: {
     title: 'What Dool2 knows',

@@ -16,6 +16,7 @@
 // with no live daemon. The device key lives in a WebCrypto keystore and never leaves it; only the public key, a
 // signature and the bearer token ever cross the wire. No secret (card number, password) is ever in the card.
 
+import { type AskCard, AskPicks } from '@dool2/core'
 import { type Lang, resolveLang } from '@dool2/i18n'
 import { offerFromHash } from '@dool2/protocol/pair-rpc'
 import type { CardView } from '../lib/card.js'
@@ -23,7 +24,7 @@ import { cardView } from '../lib/card.js'
 import { PhoneController, type PhoneState } from '../lib/controller.js'
 import { LazyKeyStore } from '../lib/webcrypto.js'
 import { type Text, text } from './locales/app.js'
-import { demoCard, demoHandoff } from './locales/demo.js'
+import { demoAskCard, demoCard, demoHandoff } from './locales/demo.js'
 
 const SVGNS = 'http://www.w3.org/2000/svg'
 const app = document.getElementById('app') as HTMLDivElement
@@ -125,6 +126,11 @@ async function boot(): Promise<void> {
     signalReady('handoff')
     return
   }
+  if (startScreen === 'ask') {
+    controller.showDemoAsk(demoAskCard(lang))
+    signalReady('ask')
+    return
+  }
   // Default: offline demo — seed a generic pending card so the approval screen renders with no daemon.
   const card = await demoCard(lang)
   controller.setDemoCard(card)
@@ -150,6 +156,125 @@ function render(state: PhoneState): void {
   }
   app.replaceChildren(header(state), homeMain(state))
   if (state.card) app.append(scrim(), sheet(state, state.card))
+  else if (state.ask) app.append(scrim(), askSheet(state, state.ask))
+}
+
+/** A card Dool2 put to the person (ADR 0063), as a bottom sheet: every item, answered together. */
+let askPicks: AskPicks | undefined
+function askSheet(state: PhoneState, card: AskCard): HTMLElement {
+  const section = el('section', 'sheet approve-sheet ask-sheet')
+  section.setAttribute('role', 'dialog')
+  section.setAttribute('aria-label', t.askTitle(card.items.length))
+  if (state.answered) {
+    const close = el('button', 'btn lg')
+    close.type = 'button'
+    close.textContent = t.close
+    close.style.width = '100%'
+    close.addEventListener('click', () => void controller.closeAsk())
+    section.append(
+      el(
+        'div',
+        'sheet-outcome',
+        dooriImg('done', 'ph-char', t.name),
+        el('h1', undefined, t.askAnswered),
+        el('p', undefined, t.askAnsweredBody),
+        close,
+      ),
+    )
+    return section
+  }
+  if (askPicks?.card.id !== card.id) askPicks = new AskPicks(card)
+  const picks = askPicks
+  const head = el('div', 'sheet-head')
+  head.append(dooriImg('asking', 'ph-char', t.name), el('h1', 'sheet-q', t.askTitle(card.items.length)))
+  section.append(head)
+  const send = el('button', 'btn lg sheet-approve')
+  send.type = 'button'
+  send.textContent = t.askSend
+  const refresh = (): void => {
+    send.disabled = state.busy || !picks.complete
+  }
+  for (const item of card.items) {
+    const block = el('div', 'ask-item')
+    block.append(
+      el(
+        'div',
+        'sheet-source',
+        { scope: t.askKindScope, confirm: t.askKindConfirm, question: t.askKindQuestion }[item.kind],
+      ),
+      el('div', 'ask-text', item.text),
+    )
+    if (item.scope) block.append(el('div', 'meta', item.scope))
+    if (item.draft) {
+      const d = item.draft
+      const kv = el('dl', 'kv sheet-kv')
+      kv.append(
+        el(
+          'dt',
+          undefined,
+          {
+            message: t.askDraftMessage,
+            email: t.askDraftEmail,
+            payment: t.askDraftPayment,
+            other: t.askDraftOther,
+          }[d.kind],
+        ),
+        el('dd'),
+      )
+      if (d.to) kv.append(el('dt', undefined, t.askTo), el('dd', undefined, d.to))
+      if (d.subject) kv.append(el('dt', undefined, t.askSubject), el('dd', undefined, d.subject))
+      if (d.amountKrw !== undefined)
+        kv.append(el('dt', undefined, t.askAmount), el('dd', undefined, t.amount(d.amountKrw)))
+      for (const r of d.details ?? []) kv.append(el('dt', undefined, r.key), el('dd', undefined, r.value))
+      block.append(kv)
+      if (d.body) block.append(el('p', 'ask-body', d.body))
+    }
+    const chips = el('div', 'chips')
+    const chip = (label: string, on: () => void, selected: boolean): HTMLButtonElement => {
+      const b = el('button', `chip${selected ? ' on' : ''}`)
+      b.type = 'button'
+      b.textContent = label
+      b.addEventListener('click', () => {
+        on()
+        for (const c of chips.querySelectorAll('.chip')) c.classList.toggle('on', c === b)
+        refresh()
+      })
+      return b
+    }
+    const got = picks.get(item.id)
+    if (item.kind === 'question') {
+      for (const o of item.options ?? [])
+        chips.append(chip(o, () => picks.choose(item.id, o), got?.choice === o))
+    } else {
+      const [yes, no] = item.kind === 'scope' ? [t.askAllow, t.askDeny] : [t.askGo, t.askStop]
+      chips.append(
+        chip(yes, () => picks.setYes(item.id, true), got?.yes === true),
+        chip(no, () => picks.setYes(item.id, false), got?.yes === false),
+      )
+    }
+    block.append(chips)
+    const free = item.kind === 'question' ? (item.allowOther ?? !item.options) : item.kind === 'confirm'
+    if (free) {
+      const input = el('input', 'field ask-input') as HTMLInputElement
+      input.placeholder = item.kind === 'confirm' ? t.askFix : t.askOther
+      input.value = got?.text ?? ''
+      input.addEventListener('input', () => {
+        picks.write(item.id, input.value)
+        refresh()
+      })
+      block.append(input)
+    }
+    section.append(block)
+  }
+  send.addEventListener('click', () => void controller.answerAsk(picks.answers()))
+  refresh()
+  const later = el('button', 'btn-ghost lg')
+  later.type = 'button'
+  later.textContent = t.askLater
+  later.addEventListener('click', () => void controller.closeAsk())
+  section.append(send, el('div', 'sheet-actions', later))
+  if (state.error) section.append(el('p', 'pair-error', t.error(state.error)))
+  return section
 }
 
 /** The "do this yourself" card for a tab Dool2 handed over: Dool2's words for the step and "Open the screen". */
@@ -235,7 +360,7 @@ function remoteView(v: NonNullable<PhoneState['viewing']>): HTMLElement[] {
 }
 
 function header(state: PhoneState): HTMLElement {
-  const waiting = Boolean(state.card) && !state.outcome
+  const waiting = (Boolean(state.card) && !state.outcome) || (Boolean(state.ask) && !state.answered)
   const mood = waiting ? 'asking' : 'idle'
   const statusText = waiting ? t.statusWaiting : state.connected ? t.statusConnected : t.statusIdle
 
@@ -265,13 +390,13 @@ function stopBar(state: PhoneState): HTMLElement {
 
 function homeMain(state: PhoneState): HTMLElement {
   const main = el('main', 'ph-main')
-  main.setAttribute('aria-hidden', state.card ? 'true' : 'false')
-  if (state.connected && !state.card) main.append(stopBar(state))
-  if (state.handoff && !state.card) {
+  main.setAttribute('aria-hidden', state.card || state.ask ? 'true' : 'false')
+  if (state.connected && !state.card && !state.ask) main.append(stopBar(state))
+  if (state.handoff && !state.card && !state.ask) {
     main.append(handoffCard(state.handoff))
     return main
   }
-  if (state.card) {
+  if (state.card || state.ask) {
     // A faint hint of the conversation behind the sheet, like the design.
     main.append(el('div', 'ph-me', t.threadMe), el('p', 'ph-say', t.threadSay))
   } else {

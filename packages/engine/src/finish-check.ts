@@ -15,6 +15,7 @@
 // a question waits on the person.
 
 import type { ToolCall, ToolResult } from '@dool2/core'
+import { askItemsFrom } from '@dool2/core'
 import type { FinishContext, LoopHooks } from './hooks.js'
 import { parseJsonObject, type SideJobs } from './side-jobs.js'
 
@@ -182,9 +183,21 @@ export function finishCheckHooks(
 
     async beforeToolCall(call: ToolCall, ctx) {
       if (call.name !== 'ask') return undefined
-      const args = (call.args ?? {}) as { question?: unknown; reason?: unknown }
-      const question = typeof args.question === 'string' ? args.question.trim() : JSON.stringify(call.args)
-      const reason = typeof args.reason === 'string' ? args.reason : ''
+      const args = (call.args ?? {}) as { question?: unknown; reason?: unknown; questions?: unknown }
+      const items = askItemsFrom('ask', call.args)
+      const question =
+        typeof args.question === 'string'
+          ? args.question.trim()
+          : items.length > 0
+            ? items.map((i) => i.text).join(' / ')
+            : JSON.stringify(call.args)
+      // A scope permission or a draft to confirm is an approval by nature (ADR 0063).
+      const reason =
+        typeof args.reason === 'string'
+          ? args.reason
+          : items.length > 0 && items.every((i) => i.kind !== 'question')
+            ? 'approval'
+            : ''
       const c = await ensureContract(ctx.request, ctx.signal)
       const allowed =
         (ASK_REASONS as readonly string[]).includes(reason) ||

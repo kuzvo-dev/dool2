@@ -114,6 +114,8 @@ export interface ToolRuntimeOptions {
   restrict?: (action: GatedAction, refined: RefinedAction) => string | undefined
   /** Runs a `task` call (sub-agents, ADR 0062). Omitted → the tool says sub-agents are not available here. */
   task?: ToolHandler
+  /** Runs `ask` and `approve` calls as cards the person answers (ADR 0063). Omitted → the question is only noted. */
+  ask?: ToolHandler
 }
 
 /** The page node an acting call targeted, as the latest snapshot named it, and the page it was on. */
@@ -381,11 +383,13 @@ export function createToolRuntime(opts: ToolRuntimeOptions): ToolRuntime {
       case 'code':
         return runCode(call)
       case 'ask':
+        if (opts.ask) return opts.ask(call)
         return {
           id: call.id,
           content: `Asked the user: ${fieldOf(call.args, 'question') ?? stringify(call.args)}`,
         }
       case 'approve':
+        if (opts.ask) return opts.ask(call)
         return {
           id: call.id,
           content: `Requested a phone signature for: ${fieldOf(call.args, 'label') ?? stringify(call.args)}`,

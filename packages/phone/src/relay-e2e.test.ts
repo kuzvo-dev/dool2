@@ -229,6 +229,67 @@ describe('phone <-> daemon over the relay', () => {
     expect(harness.bridges.calls).toContain('page.click:e2')
     expect(resumed.gateDecisions.find((g) => g.tier === 'pay')?.decision).toBe('run')
   })
+
+  it('shows a card from the PC and the answer resumes the same turn (ADR 0063)', async () => {
+    harness = await setup()
+    const asking: Brain = {
+      id: 'pi',
+      label: 'ask',
+      async ready() {
+        return true
+      },
+      async *run(input) {
+        const tool = input.messages.find((m) => m.role === 'tool')
+        if (tool) {
+          yield { kind: 'text', text: String(tool.content) }
+          yield { kind: 'turn_end', stop: 'done' }
+          return
+        }
+        yield {
+          kind: 'tool_call',
+          call: {
+            id: 'a1',
+            name: 'ask',
+            args: {
+              reason: 'needs_person',
+              questions: [
+                { text: 'Which seat?', options: ['Window', 'Aisle'] },
+                { kind: 'confirm', text: 'Pay?', draft: { kind: 'payment', amountKrw: 59800 } },
+              ],
+            },
+          },
+        }
+        yield { kind: 'turn_end', stop: 'tool' }
+      },
+    }
+    const agentd = new Agentd({ brain: asking, bridges: makeFakeBridges() })
+    harness.bridge.close()
+    harness.bridge = await startRelayBridge({
+      agentd,
+      relayUrl: harness.relay.url,
+      pairingCode: CODE,
+      WebSocketImpl: WSImpl,
+    })
+    const phone2 = makePhone(harness)
+    await pairDevice(phone2, new InMemoryKeyStore(), { deviceId: phone2.deviceId })
+    const turn = agentd.send('book the train')
+    let cards: Awaited<ReturnType<typeof phone2.asks>> = []
+    for (let i = 0; i < 50 && cards.length === 0; i++) {
+      cards = await phone2.asks()
+      if (cards.length === 0) await new Promise((r) => setTimeout(r, 10))
+    }
+    expect(cards[0]?.items.map((i) => i.kind)).toEqual(['question', 'confirm'])
+    const ok = await phone2.answer(cards[0]?.id ?? '', [
+      { itemId: 'q1', choice: 'Window' },
+      { itemId: 'q2', yes: true },
+    ])
+    expect(ok.ok).toBe(true)
+    const result = await turn
+    const said = result.transcript.flatMap((t) => (t.kind === 'text' ? [t.text] : [])).join('')
+    expect(said).toContain('Which seat? → Window')
+    expect(said).toContain('Pay? → go ahead')
+    expect(agentd.asks()).toHaveLength(0)
+  })
 })
 
 describe('a handed-over tab over the relay (ADR 0056)', () => {

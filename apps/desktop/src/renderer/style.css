@@ -503,6 +503,73 @@ body {
   color: var(--brand-text);
 }
 
+/* cards Dool2 puts to the person (ADR 0063) */
+.ask-card {
+  display: flex;
+  flex-direction: column;
+  gap: 14px;
+}
+.ask-item {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  padding-top: 12px;
+  border-top: 1px solid var(--line);
+}
+.ask-kind {
+  font: var(--text-caption);
+  font-weight: 650;
+  color: var(--brand-text);
+}
+.ask-choices {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+}
+.ask-choices .chip.on {
+  background: var(--ink);
+  color: var(--surface);
+  border-color: var(--ink);
+}
+.ask-draft {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  padding: 12px 14px;
+  border-radius: var(--radius-md);
+  background: var(--bg);
+}
+.ask-draft-title {
+  font: var(--text-caption);
+  color: var(--ink-muted);
+}
+.ask-row {
+  display: flex;
+  gap: 12px;
+  font-size: 13.5px;
+}
+.ask-row .k {
+  width: 64px;
+  color: var(--ink-muted);
+}
+.ask-body {
+  font-size: 14px;
+  line-height: 21px;
+  white-space: pre-wrap;
+}
+.ask-text {
+  font: inherit;
+  font-size: 14px;
+  padding: 9px 12px;
+  border: 1px solid var(--line);
+  border-radius: var(--radius-md);
+  background: var(--surface);
+  color: var(--ink);
+}
+.ask-card.done {
+  opacity: 0.7;
+}
+
 /* what Dool2 knows (folded under My Dool2) */
 .memory-list,
 .memory-group {

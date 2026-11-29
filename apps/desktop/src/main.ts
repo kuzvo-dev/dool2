@@ -34,6 +34,7 @@ import {
 } from 'electron'
 import * as QRCode from 'qrcode'
 import { demoBrain } from './demo.js'
+import { demoAskCard } from './locales/ask-demo.js'
 import { demoDraftsSnapshot } from './locales/drafts-demo.js'
 import { demoHandoff } from './locales/handoff-demo.js'
 import { mainText } from './locales/main.js'
@@ -400,6 +401,12 @@ function registerIpc(): void {
     }
   })
 
+  // Cards to the person (ADR 0063): the same answer the HTTP daemon's POST /answer and the phone's relay take.
+  ipcMain.handle('dool2:answer', (_e, id: string, answers: unknown) => {
+    if (SMOKE) return { ok: true }
+    if (!session) return { ok: false, reason: 'no-session' }
+    return session.agentd.answer(String(id), (Array.isArray(answers) ? answers : []) as never)
+  })
   // What Dool2 knows (ADR 0061): the same ledger the `memory` tool uses. The smoke run shows demo lines.
   let smokeMemory = SMOKE ? demoMemory(uiLang()) : []
   ipcMain.handle('dool2:memory', () => (SMOKE ? smokeMemory : (session?.agentd.memory() ?? [])))
@@ -444,6 +451,8 @@ async function smoke(w: BrowserWindow): Promise<void> {
   // The big stop's line in the chat (ADR 0064), with a sample of what it stopped.
   if (SMOKE_VIEW === 'stop')
     w.webContents.send('dool2:stopped', { turn: true, approvals: 1, handoffs: 1, requests: 0, tasks: 2 })
+  // The ask view shows a demo card with each kind (ADR 0063) at the end of the chat.
+  if (SMOKE_VIEW === 'ask') w.webContents.send('dool2:event', { type: 'ask', card: demoAskCard(uiLang()) })
   // Let the fonts, character images and seeded DOM settle before capturing.
   await new Promise((r) => setTimeout(r, 800))
   const out = process.env.DOOL2_SMOKE_OUT ?? join(here, '..', 'out')
@@ -452,7 +461,7 @@ async function smoke(w: BrowserWindow): Promise<void> {
   const name =
     SMOKE_VIEW === 'me'
       ? 'smoke-pair.png'
-      : ['handoff', 'memory', 'stop', 'forget'].includes(SMOKE_VIEW)
+      : ['handoff', 'memory', 'stop', 'forget', 'ask'].includes(SMOKE_VIEW)
         ? `smoke-${SMOKE_VIEW}.png`
         : 'smoke.png'
   await writeFile(join(out, name), img.toPNG())

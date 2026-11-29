@@ -59,6 +59,9 @@ contextBridge.exposeInMainWorld('dool2', {
   onHandoff: (cb: (change: unknown) => void): void => {
     ipcRenderer.on('dool2:handoff', (_e, change) => cb(change))
   },
+  /** Answer a card Dool2 put to the person (ADR 0063); the waiting turn goes on. */
+  answer: (id: string, answers: unknown[]): Promise<{ ok: boolean; reason?: string }> =>
+    ipcRenderer.invoke('dool2:answer', id, answers),
   /** What Dool2 knows (ADR 0061): every ledger line (the daemon's GET /memory). */
   memory: (): Promise<unknown> => ipcRenderer.invoke('dool2:memory'),
   /** Delete one line (the daemon's DELETE /memory/<id>). */
