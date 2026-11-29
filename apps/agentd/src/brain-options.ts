@@ -120,6 +120,11 @@ export class SwitchableBrain implements Brain {
     return this.#brain.run(input, handle)
   }
 
+  /** A sub-agent's own brain from whichever runner is in now (ADR 0072). Without one, the sub-agent runs on this. */
+  subAgent(opts: { kind: 'explore' | 'work' }): Brain {
+    return this.#brain.subAgent?.(opts) ?? this
+  }
+
   /** Swap the runner. The old one is closed (a resident program ends); the next message uses the new one. */
   async set(brain: Brain, choice: BrainChoice): Promise<void> {
     const old = this.#brain

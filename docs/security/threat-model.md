@@ -98,6 +98,7 @@ These tests must not be deleted or weakened. To change them, you must also edit 
 - A handed-over tab refuses Dool2's acting calls, and its frames and input reach only a tab handed over now (`apps/agentd/src/handoff.test.ts`)
 - A sub-agent's tab reaches only its own tabs, one sub-agent per site, an explore tab refuses typing and submits, and its tabs close when it ends (`packages/browser/src/tab-lease.test.ts`, `apps/agentd/src/bridges.test.ts`)
 - Dool2's Claude session loads no user settings, hooks, plugins, skills or CLAUDE.md (`packages/brain-claude/src/isolation.test.ts`)
+- Each sub-agent runs on a brain session of its own with its own tool server (socket and token), ended when it ends; a work fork is a copy of the parent's CLI session (`packages/brain-claude/src/subagent.test.ts`, `packages/engine/src/subagents.test.ts`)
 - Over the relay, pairing transfers only the phone's public key, a wrong/expired code is refused, the scoped phone token can approve but not call admin, and a tampered signature is rejected (`packages/phone/src/relay-e2e.test.ts`)
 
 If you find a vulnerability, please report it privately following the [security policy](../../SECURITY.md).

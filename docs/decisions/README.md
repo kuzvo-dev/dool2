@@ -72,6 +72,7 @@ We record decisions that affect the structure of the project, together with why 
 | [0069](0069-proactive-checks-v2.md) | Proactive checks and routines: hourly daytime look at due done items and RRULE routines in hidden sessions; only news reaches the person | Accepted |
 | [0070](0070-sub-agent-tabs.md) | A hidden tab of its own for each sub-agent: a browser lease scoped to its tabs, one per site, read-only for explore, closed when it ends | Accepted |
 | [0071](0071-claude-session-isolation.md) | Dool2's Claude session loads none of the person's own Claude Code settings, hooks, plugins or CLAUDE.md; sign-in unchanged | Accepted |
+| [0072](0072-sub-agent-brains.md) | A brain session of its own for each sub-agent: its own program and tool server; a work fork continues a copy of the parent's CLI session | Accepted |
 
 ## How to write a new decision
 

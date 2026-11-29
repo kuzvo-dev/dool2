@@ -18,4 +18,4 @@ export {
   RESIDENT_IDLE_MS,
   userLine,
 } from './session.js'
-export type { ClaudeBrainOptions } from './types.js'
+export type { ClaudeBrainOptions, ClaudeForkPoint } from './types.js'

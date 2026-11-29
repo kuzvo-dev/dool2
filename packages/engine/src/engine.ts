@@ -491,6 +491,9 @@ export async function runTurn(opts: EngineOptions, request: TurnRequest): Promis
     children.add(child)
     emit({ kind: 'task', id, taskKind: spec.kind, phase: 'start', goal: spec.goal })
     let tab: Awaited<ReturnType<NonNullable<TaskHost['openTab']>>> | undefined
+    // A brain of its own (ADR 0072): the host's choice, else the brain's own sub-agent session, else the parent's.
+    const subBrain =
+      opts.tasks?.brainFor?.(spec.kind) ?? opts.brain.subAgent?.({ kind: spec.kind }) ?? opts.brain
     try {
       tab = await opts.tasks?.openTab?.({
         id,
@@ -500,7 +503,7 @@ export async function runTurn(opts: EngineOptions, request: TurnRequest): Promis
       const sub = await runTurn(
         {
           ...opts,
-          brain: opts.tasks?.brainFor?.(spec.kind) ?? opts.brain,
+          brain: subBrain,
           bridges: tab?.bridges ?? opts.bridges,
           subAgent: { kind: spec.kind, id },
           hooks: undefined,
@@ -532,6 +535,8 @@ export async function runTurn(opts: EngineOptions, request: TurnRequest): Promis
       children.delete(child)
       release()
       await tab?.close().catch(() => {})
+      // Its session and tool server end with it.
+      if (subBrain !== opts.brain) await subBrain.close?.().catch(() => {})
     }
   }
 

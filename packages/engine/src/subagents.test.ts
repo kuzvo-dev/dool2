@@ -62,6 +62,37 @@ function tabs(): { openTab: () => Promise<TaskTab>; opened: number; peak: number
 }
 
 describe('task: explore sub-agents', () => {
+  it("runs each sub-agent on the brain's own sub-agent session and closes it after (ADR 0072)", async () => {
+    const made: { kind: string; closed: boolean }[] = []
+    const parent = scriptedBrain([
+      [tool('t1', 'task', { kind: 'work', goal: 'check the cart' }), end('tool')],
+      [text('Done.'), end('done')],
+    ])
+    let parentClosed = false
+    const brain: Brain = {
+      ...parent,
+      async close() {
+        parentClosed = true
+      },
+      subAgent({ kind }) {
+        const rec = { kind, closed: false }
+        made.push(rec)
+        return {
+          ...scriptedBrain([[text('Cart has 2 items.'), end('done')]]),
+          async close() {
+            rec.closed = true
+          },
+        }
+      },
+    }
+    const result = await runTurn({ brain, bridges: makeFakeBridges() }, { message: 'check my cart' })
+    expect(result.stop).toBe('done')
+    expect(made).toEqual([{ kind: 'work', closed: true }])
+    expect(parentClosed).toBe(false)
+    const r = result.transcript.find((t) => t.kind === 'tool_result')
+    expect(r?.kind === 'tool_result' && r.result.content).toContain('Cart has 2 items.')
+  })
+
   it('runs explores in parallel in their own tabs and returns tagged summaries', async () => {
     const host = tabs()
     const subInputs: TurnInput[] = []
