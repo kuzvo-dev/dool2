@@ -288,6 +288,14 @@ export async function handle(msg: PcToPhone) {
       st.deviceChanges = [...st.deviceChanges.filter((x) => x.id !== msg.request.id), msg.request]
       openOverlay({ kind: 'device-change', id: msg.request.id })
       break
+    case 'reset-done':
+      toast(msg.message)
+      // The chat is gone on the PC too: start the screen from the empty conversation it sends
+      if (msg.ok) st.conv = []
+      break
+    case 'reported':
+      toast(msg.message)
+      break
     case 'signed-result':
       toast(msg.message)
       // This phone let a new phone take over: the PC no longer answers it, so it goes back to the start

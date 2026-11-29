@@ -17,7 +17,7 @@ import type {
 import type { ConnectionItem } from '@dool2/protocol/connect'
 import { LINK_VERSION, seal } from '@dool2/protocol/e2e'
 import type { LinkClient } from '@dool2/protocol/link'
-import type { PayMethod } from '@dool2/protocol/pay-methods'
+import type { PayKind, PayMethod } from '@dool2/protocol/pay-methods'
 import { lang } from '../lang.js'
 import { approvalText } from '../locales/main-b-approval.js'
 import { chatText } from '../locales/main-b-chat.js'
@@ -66,6 +66,11 @@ export type Overlay =
   | { kind: 'device-change'; id: string }
   /** The Dool2 panel: upcoming, memory, done, approvals (ADR 0082) */
   | { kind: 'agent' }
+  /** Settings rows (ADR 0083): payment methods, adding one, report a problem, My Doori */
+  | { kind: 'pay' }
+  | { kind: 'pay-add' }
+  | { kind: 'report' }
+  | { kind: 'doori' }
   /** Settings > My info: view masked values, edit, delete */
   | { kind: 'profile' }
   /** Settings > Vault: view saved logins (after phone lock check), edit, delete (ADR 0026) */
@@ -118,6 +123,8 @@ export const st: {
     /** My payment methods (undefined on an older PC: hides registration) */
     payMethods?: PayMethod[]
   }
+  /** What the add-payment-method sheet is filling in */
+  payDraft: { kind?: PayKind; inner: string; issuer: string; nickname: string; last4: string }
   /** New phones waiting for this phone's go-ahead (ADR 0079) */
   deviceChanges: DeviceChangeView[]
   /** Cards waiting for the person's answer (ADR 0063) */
@@ -203,6 +210,7 @@ export const st: {
   approvals: new Map(),
   decided: new Map(),
   choice: new Map(),
+  payDraft: { inner: '', issuer: '', nickname: '', last4: '' },
   deviceChanges: [],
   asks: [],
   logins: new Map(),
@@ -272,6 +280,12 @@ export const PC_OPERATIONS: ReadonlySet<string> = new Set([
   'task',
   'panel',
   'memory-remove',
+  'level',
+  'pay-methods-set',
+  'pay-choice-forget',
+  'reset',
+  'rename-pc',
+  'report',
 ])
 
 /** The first message once the relay is ready (and again after every turn): the PC answers with its state */

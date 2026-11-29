@@ -14,6 +14,7 @@ import { deviceChangeSheet } from './device-change.js'
 import { connectSheet, infoSheet, loginSheet } from './login-sheets.js'
 import { reportAnswerSheet } from './review.js'
 import { profileSheet, vaultSheet } from './settings.js'
+import { isRowsOverlay, rowsSheet } from './settings-rows.js'
 import { openOverlay, reducedMotion, setTab, shell, toast, typingIn } from './shell.js'
 import { newSide, sideMenu } from './threads.js'
 import { workSheet } from './work-line.js'
@@ -68,7 +69,9 @@ export function renderOverlay() {
                               ? profileSheet()
                               : ov.kind === 'vault'
                                 ? vaultSheet()
-                                : loginSheet(ov.id)
+                                : isRowsOverlay(ov)
+                                  ? rowsSheet(ov)
+                                  : loginSheet(ov.id)
   // While open, this runs every time news arrives from the PC. If the shape is the same, leave it alone:
   // inserting anew replays the rise animation, so sheets and menus bounce two or three times and lose typed text and scroll
   const drawn = body.outerHTML

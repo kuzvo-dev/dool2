@@ -10,6 +10,7 @@ import { mSet, send, st } from './core.js'
 import { forgetPc } from './link.js'
 import { autoHyphen, choiceChips } from './login-sheets.js'
 import { appPush, syncAppPush } from './push.js'
+import { dooriRow, levelRows, payRow, renamePc, reportRow, resetRow, tRows } from './settings-rows.js'
 import { openOverlay, render, toast } from './shell.js'
 
 export function settingsView() {
@@ -59,6 +60,9 @@ export function settingsView() {
     return sw
   }
 
+  // ── My Doori: dress it up, kept on this phone (doori-maker.ts) ──
+  box.append(dooriRow())
+
   // ── Approvals (PC: final check): payments and sending are signed by keys in this phone's security chip (ADR 0043).
   // Payments also ask for the phone lock once the PC has the chip's pay key. The PC decides the rest (ADR 0047) ──
   const keys = isNative() && st.pc?.approveKeys
@@ -76,6 +80,7 @@ export function settingsView() {
             ? mSet.payLockOnSub
             : mSet.payLockPlainSub,
     ),
+    ...levelRows(row),
     capRow(row),
   )
   // ── Notifications (ADR 0042, 0080): the phone's own permission and FCM. A wake-up says only that something waits ──
@@ -134,6 +139,8 @@ export function settingsView() {
       'pc',
       st.saved?.pcName ?? mSet.myPc,
       !st.online ? mSet.pcConnecting : st.pcSilent ? mSet.pcSilent : mSet.pcRunning,
+      h('span', { class: 'meta', text: tRows.rename }),
+      () => renamePc(),
     ),
     row('close', mSet.repair, mSet.repairSub, undefined, () => {
       if (confirm(mSet.repairConfirm)) void forgetPc()
@@ -166,14 +173,19 @@ export function settingsView() {
       chev(),
       () => openOverlay({ kind: 'profile' }),
     ),
+    payRow(row),
   )
 
   // ── About Dool2 (PC: about) ──
   sec(
     mSet.secAbout,
+    reportRow(row),
     link('globe', mSet.siteLink, 'dool2.com', 'https://dool2.com'),
     link('link', mSet.sourceLink, 'github.com/kuzvo-dev/dool2', 'https://github.com/kuzvo-dev/dool2'),
   )
+
+  // ── Reset data: start over like a new user. The vault, payment methods, routines and the phone link stay ──
+  sec(tRows.secReset, resetRow(row))
 
   box.append(h('h2', { class: 'over', text: mSet.promises }))
   const promises = h('div', { class: 'set-list' })
