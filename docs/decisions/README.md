@@ -82,6 +82,7 @@ We record decisions that affect the structure of the project, together with why 
 | [0079](0079-store-app-chip-signed-changes.md) | The store app signs the spending cap and a hand-over to a new phone with its chip key (v1-compat link) | Accepted |
 | [0080](0080-store-app-wake-ups.md) | Store app notifications on v2 are generic wake-ups sealed with the phone's key | Accepted |
 | [0082](0082-side-chats-and-panel.md) | Side chats on the store app are hidden sessions with their own history and tab; the Dool2 panel shows routines, the memory ledger and recent tasks | Accepted |
+| [0084](0084-phone-inputs.md) | What the store app may put in front of Dool2: photos, the fields-only form, one-tap sign-in, SMS codes | Accepted |
 
 ## How to write a new decision
 

@@ -28,6 +28,7 @@ import {
   type BrainMetric,
   cleanAnswers,
   formatAnswers,
+  type MessageImage,
   type RunHandle,
   type TokenUsage,
   type ToolCall,
@@ -75,6 +76,11 @@ import {
 /** What the user brought into the turn: a message and (optionally) the URL of the active tab. */
 export interface TurnRequest {
   message: string
+  /**
+   * Pictures the person attached to this message (a photo from the phone, ADR 0084). They ride on the message's own
+   * user entry, are untrusted content like a page, and are dropped once sent (ADR 0050).
+   */
+  images?: MessageImage[]
   url?: string
   /**
    * The prior conversation, oldest first, so a turn in a real back-and-forth carries what was already said instead of
@@ -634,7 +640,7 @@ export async function runTurn(opts: EngineOptions, request: TurnRequest): Promis
   let messages: Message[] = [
     ...(request.fork ?? request.history ?? []),
     ...context.map((content) => ({ role: 'user' as const, content })),
-    { role: 'user', content: request.message },
+    { role: 'user', content: request.message, ...(request.images?.length ? { images: request.images } : {}) },
     ...(skillNote ? [{ role: 'user' as const, content: skillNote }] : []),
   ]
   const evidence: { call: ToolCall; result: ToolResult }[] = []

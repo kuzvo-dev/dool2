@@ -141,8 +141,10 @@ export class ResidentClaude {
     }
     handle.takeSteering?.(deliver)
     try {
+      const images = input.messages.flatMap((m) => (m.role === 'user' && m.images ? m.images : []))
       yield* this.#session.send({
         text,
+        ...(images.length ? { images } : {}),
         ...(handle.tools ? { tools: handle.tools } : {}),
         ...(handle.signal ? { signal: handle.signal } : {}),
       })

@@ -1226,3 +1226,40 @@ describe('side chats and the Dool2 panel reach the store app (ADR 0082)', () => 
     expect((await h.phone.received()).filter((m) => m.kind === 'thread')).toHaveLength(1)
   })
 })
+
+describe('a photo attached on the phone reaches the brain with the message (ADR 0084)', () => {
+  it('rides on the user turn as an image; a non-picture is dropped', async () => {
+    const seen: { content: string; images?: unknown[] }[][] = []
+    const brain: Brain = {
+      id: 'pi',
+      label: 'eyes',
+      async ready() {
+        return true
+      },
+      async *run(input) {
+        seen.push(
+          input.messages
+            .filter((m) => m.role === 'user')
+            .map((m) => ({ content: m.content, ...(m.images ? { images: m.images } : {}) })),
+        )
+        yield { kind: 'text', text: 'A cat.' }
+        yield { kind: 'turn_end', stop: 'done' }
+      },
+    }
+    const h = await setup(brain)
+    await h.phone.pair()
+    const jpeg = Buffer.from([
+      0xff, 0xd8, 0xff, 0xe0, 1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14,
+    ]).toString('base64')
+    await h.phone.raw({ kind: 'ask', text: 'what is this?', image: jpeg })
+    expect(seen[0]?.find((m) => m.content === 'what is this?')?.images).toEqual([
+      { mediaType: 'image/jpeg', data: jpeg },
+    ])
+    await h.phone.raw({
+      kind: 'ask',
+      text: 'and this?',
+      image: Buffer.from('hello world, not a picture').toString('base64'),
+    })
+    expect(seen[1]?.find((m) => m.content === 'and this?')?.images).toBeUndefined()
+  })
+})

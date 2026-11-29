@@ -34,7 +34,7 @@
 import { createHash, randomBytes, timingSafeEqual } from 'node:crypto'
 import { hostname } from 'node:os'
 import { recipientParts } from '@dool2/approvals'
-import type { ActionTier } from '@dool2/core'
+import type { ActionTier, MessageImage } from '@dool2/core'
 import type { Lang } from '@dool2/i18n'
 import type {
   ApprovalView,
@@ -76,6 +76,7 @@ import { appNote, codeHandLabel, workStatus } from '@dool2/protocol/rich'
 import type { Agentd, AgentdEvent, ApprovalCard, StopSummary } from './agentd.js'
 import { type PushKind, type PushSender, sendAppPush, validAppPush } from './app-push.js'
 import { type PhoneCopy, phoneCopy } from './locales/phone.js'
+import { phoneImage } from './phone-image.js'
 import { panelView } from './phone-panel.js'
 import { SideThreads } from './side-threads.js'
 import { type DaemonStore, type StoredPhone, WriteThroughMap, WriteThroughSet } from './store.js'
@@ -328,6 +329,8 @@ export class LegacyPhoneLink {
   #busy = false
   /** Messages the app sent while a turn was answering, waiting their turn (texts, in order). */
   #queued: string[] = []
+  /** The photo a queued message carries (ADR 0084), by its text, until its turn runs. */
+  readonly #queuedImages = new Map<string, MessageImage>()
   /** The turn answering now, if any. See {@link TurnState}. */
   #turn: TurnState | undefined
 
@@ -781,9 +784,17 @@ export class LegacyPhoneLink {
   async #receiveAsk(msg: Extract<PhoneToPc, { kind: 'ask' }>): Promise<void> {
     const text = String(msg.text ?? '').slice(0, ASK_MAX)
     if (!text) return
+    // A photo the person attached (ADR 0084), checked by its bytes; one that is not a picture is dropped.
+    const image = phoneImage(msg.image)
     if (this.#busy) {
       // A turn is answering: hand the message to it mid-turn (ADR 0049) so it changes course now. Only when no turn
-      // can take it (it is just finishing) does it wait in the queue for the next turn.
+      // can take it (it is just finishing) does it wait in the queue for the next turn. A message with a photo waits
+      // for its own turn: a mid-turn message carries text only.
+      if (image) {
+        this.#queued.push(text)
+        this.#queuedImages.set(text, image)
+        return this.#broadcastStatus()
+      }
       if (this.#agentd.steer(text)) {
         const user = this.#addMessage('user', text)
         return this.#broadcastStream({ type: 'saved', message: user })
@@ -791,7 +802,7 @@ export class LegacyPhoneLink {
       this.#queued.push(text)
       return this.#broadcastStatus()
     }
-    return this.#runTurn(text)
+    return this.#runTurn(text, image ? { image } : {})
   }
 
   /**
@@ -799,7 +810,7 @@ export class LegacyPhoneLink {
    * first (so the app's optimistic "sending" bubble resolves), then Agentd.send's events are mapped to `stream`
    * messages, then the assistant answer is saved and the turn is closed with `end`. `conversation-status` frames busy.
    */
-  async #runTurn(text: string, opts: { hidden?: boolean } = {}): Promise<void> {
+  async #runTurn(text: string, opts: { hidden?: boolean; image?: MessageImage } = {}): Promise<void> {
     const turn: TurnState = { aborted: false }
     this.#turn = turn
     this.#busy = true
@@ -826,6 +837,7 @@ export class LegacyPhoneLink {
     try {
       await this.#agentd.send(text, {
         history,
+        ...(opts.image ? { images: [opts.image] } : {}),
         onEvent: (ev) => {
           mapped = mapped
             .then(() =>
@@ -860,8 +872,10 @@ export class LegacyPhoneLink {
     if (resume !== undefined) return this.#runTurn(resume, { hidden: true })
     const next = this.#queued.shift()
     if (next !== undefined) {
+      const image = this.#queuedImages.get(next)
+      this.#queuedImages.delete(next)
       await this.#broadcastStatus()
-      await this.#runTurn(next)
+      await this.#runTurn(next, image ? { image } : {})
     }
   }
 
@@ -1013,6 +1027,7 @@ export class LegacyPhoneLink {
     }
     this.#resumes = []
     this.#queued = []
+    this.#queuedImages.clear()
     this.#turn = undefined
     this.#busy = false
     return closed
@@ -1035,6 +1050,7 @@ export class LegacyPhoneLink {
     const t = text.slice(0, ASK_MAX)
     const i = this.#queued.indexOf(t)
     if (i >= 0) this.#queued.splice(i, 1)
+    if (!this.#queued.includes(t)) this.#queuedImages.delete(t)
     return this.#broadcastStatus()
   }
 

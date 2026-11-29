@@ -19,7 +19,7 @@
 import { randomUUID } from 'node:crypto'
 import type { CliStreamProcess, SpawnCliStream } from '@dool2/brain-cli-util'
 import { DOOL2_MCP_SERVER_NAME, type McpBinding, type SessionMcp } from '@dool2/brain-cli-util'
-import type { BrainMetric, ToolHandler, TurnEvent } from '@dool2/core'
+import type { BrainMetric, MessageImage, ToolHandler, TurnEvent } from '@dool2/core'
 import { makeClaudeParser } from './parse.js'
 
 type Json = Record<string, unknown>
@@ -33,14 +33,27 @@ export const RESIDENT_IDLE_MS = 30 * 60_000
 /** After a stop, how long the turn may take to end before the program is ended. */
 export const INTERRUPT_GRACE_MS = 5_000
 
-/** A message as one stdin line. The uuid lets the CLI's echo (`--replay-user-messages`) say when it took the line. */
-export function userLine(text: string, uuid: string): string {
+/**
+ * A message as one stdin line. The uuid lets the CLI's echo (`--replay-user-messages`) say when it took the line.
+ * Pictures the person attached (ADR 0084) go in as image blocks before the text, the shape the CLI's stream-json
+ * input takes.
+ */
+export function userLine(text: string, uuid: string, images: readonly MessageImage[] = []): string {
+  const content = images.length
+    ? [
+        ...images.map((i) => ({
+          type: 'image',
+          source: { type: 'base64', media_type: i.mediaType, data: i.data },
+        })),
+        { type: 'text', text },
+      ]
+    : text
   return JSON.stringify({
     type: 'user',
     uuid,
     session_id: '',
     parent_tool_use_id: null,
-    message: { role: 'user', content: text },
+    message: { role: 'user', content },
   })
 }
 
@@ -155,6 +168,8 @@ class Program {
 /** What a turn needs from its caller. */
 export interface SessionTurn {
   text: string
+  /** Pictures attached to the message (ADR 0084). */
+  images?: readonly MessageImage[]
   /** This turn's tool handler (its sandbox + gate); the program's tool server routes calls to it while it runs. */
   tools?: ToolHandler
   /** Stops the turn (an interrupt, then the program is ended if the turn does not end in time). */
@@ -309,7 +324,7 @@ export class ClaudeSession {
     const uuid = randomUUID()
     const warm = program.readyAt !== undefined
     const sentAt = this.#now()
-    if (!program.proc.write(userLine(turn.text, uuid))) {
+    if (!program.proc.write(userLine(turn.text, uuid, turn.images))) {
       if (canRetry) return 'retry'
       yield { kind: 'turn_end', stop: 'error' }
       return 'done'
