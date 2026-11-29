@@ -2,6 +2,7 @@
 import type {
   ApprovalView,
   ConnectStep,
+  DeviceChangeView,
   InfoRequestView,
   LoginRequestView,
   PcHealth,
@@ -55,6 +56,8 @@ export type Overlay =
   | { kind: 'report-answer'; id: string }
   /** The "how it worked" sheet behind a work line (work-line.ts) */
   | { kind: 'work'; src: import('./work-line.js').SheetSrc }
+  /** A new phone asks to take over (ADR 0079) */
+  | { kind: 'device-change'; id: string }
   /** Settings > My info: view masked values, edit, delete */
   | { kind: 'profile' }
   /** Settings > Vault: view saved logins (after phone lock check), edit, delete (ADR 0026) */
@@ -107,6 +110,8 @@ export const st: {
     /** My payment methods (undefined on an older PC: hides registration) */
     payMethods?: PayMethod[]
   }
+  /** New phones waiting for this phone's go-ahead (ADR 0079) */
+  deviceChanges: DeviceChangeView[]
   /** Settings > Vault list (no passwords) */
   vault?: (VaultEntry & { name?: string })[]
   /** Password shown briefly (cleared after 30 seconds or when the sheet closes) */
@@ -164,6 +169,7 @@ export const st: {
   approvals: new Map(),
   decided: new Map(),
   choice: new Map(),
+  deviceChanges: [],
   logins: new Map(),
   infos: new Map(),
   loginDraft: { id: '', user: '', pw: '' },
@@ -220,6 +226,8 @@ export const PC_OPERATIONS: ReadonlySet<string> = new Set([
   'profile-clear',
   'screen',
   'remote',
+  'spending-cap',
+  'device-change',
 ])
 
 /** The first message once the relay is ready (and again after every turn): the PC answers with its state */

@@ -42,6 +42,20 @@ export interface PhoneCopy {
   /** On an approval card: only the page named this recipient, not the person, contacts or the vault (ADR 0060). */
   pageOnlyRecipient: (recipient: string) => string
   severalRecipients: (recipients: string) => string
+  /** A signed spending-cap change was applied (the amount is already formatted). */
+  capSet: (amount: string, period: 'day' | 'month') => string
+  /** A spending-cap change that is not a valid amount and period. */
+  capInvalid: string
+  /** A signed change (cap, device) from a phone with no secure-chip key registered. */
+  needsChipKey: string
+  /** A signed change whose signature did not check out (stale, reused or wrong). */
+  badSignature: string
+  /** The new phone now holds the payment key; this one is unpaired. */
+  deviceMoved: (name: string) => string
+  /** The person said no to the new phone. */
+  deviceKept: string
+  /** The device-change request is gone (expired or already answered). */
+  deviceExpired: string
 }
 
 const ko: PhoneCopy = {
@@ -72,6 +86,14 @@ const ko: PhoneCopy = {
     `받는 곳 ${recipient}은(는) 화면에만 적혀 있었어요. 말씀하신 적 없는 곳이니 꼭 확인해 주세요.`,
   severalRecipients: (recipients: string) =>
     `화면에 받는 곳이 여러 개(${recipients}) 적혀 있었어요. 말씀하신 적 없는 곳들이니 어디로 가는지 꼭 확인해 주세요.`,
+  capSet: (amount, period) => `결제 한도를 ${period === 'day' ? '하루' : '한 달'} ${amount}원으로 정했어요.`,
+  capInvalid: '한도 금액이 올바르지 않아요.',
+  needsChipKey:
+    '이 폰에는 아직 승인 키가 없어서 할 수 없어요. 폰에 화면 잠금을 설정하고 앱을 다시 열어 주세요.',
+  badSignature: '폰 확인이 맞지 않아서 하지 않았어요. 다시 해 주세요.',
+  deviceMoved: (name) => `이제 ${name}에서 승인해요. 이 폰의 연결은 풀렸어요.`,
+  deviceKept: '새 폰 연결을 거절했어요. 이 폰에서 계속 승인해요.',
+  deviceExpired: '새 폰 연결 요청이 지났어요. 새 폰에서 QR을 다시 찍어 주세요.',
 }
 
 const en: PhoneCopy = {
@@ -102,6 +124,15 @@ const en: PhoneCopy = {
     `Only the page named the recipient ${recipient}. You never mentioned it, so please check it's right.`,
   severalRecipients: (recipients: string) =>
     `The page named more than one recipient (${recipients}), none of them from you. Please check where this really goes.`,
+  capSet: (amount, period) =>
+    `The spending limit is now ${amount} won a ${period === 'day' ? 'day' : 'month'}.`,
+  capInvalid: "That limit isn't a valid amount.",
+  needsChipKey:
+    "This phone has no approval key yet, so this can't be done. Set a screen lock on the phone and open the app again.",
+  badSignature: "The phone check didn't match, so nothing was done. Please try again.",
+  deviceMoved: (name) => `Approvals now go to ${name}. This phone is no longer connected.`,
+  deviceKept: 'You turned down the new phone. Approvals stay on this phone.',
+  deviceExpired: 'That new-phone request has expired. Scan the QR again on the new phone.',
 }
 
 /** "Stopped: a, b, c" from the parts that were not zero; empty when nothing was running. */
