@@ -72,6 +72,11 @@ contextBridge.exposeInMainWorld('dool2', {
   onStopped: (cb: (summary: unknown) => void): void => {
     ipcRenderer.on('dool2:stopped', (_e, summary) => cb(summary))
   },
+  /** The AI choices on this computer (installed, signed in, key saved) and which one runs. Never a key. */
+  brains: (): Promise<unknown> => ipcRenderer.invoke('dool2:brains'),
+  /** Pick the AI (and, for the API path, save a new key). Applies from the next message. */
+  setBrain: (choice: string, apiKey?: string): Promise<unknown> =>
+    ipcRenderer.invoke('dool2:set-brain', choice, apiKey),
   /** Each daemon event during a turn (already safe to show; the renderer maps it to a line). */
   onEvent: (cb: (event: unknown) => void): void => {
     ipcRenderer.on('dool2:event', (_e, event) => cb(event))

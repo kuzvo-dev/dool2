@@ -35,6 +35,16 @@ export {
   DEFAULT_PI_MODEL,
   demoBrain,
 } from './brain-config.js'
+export {
+  BRAIN_ORDER,
+  type BrainOption,
+  type BrainState,
+  brainFor,
+  type DetectDeps,
+  detectBrains,
+  pickBrain,
+  SwitchableBrain,
+} from './brain-options.js'
 export { type BuildBridgesOptions, type BuiltBridges, buildHostBridges } from './bridges.js'
 export {
   type DeviceChangeEnvelope,

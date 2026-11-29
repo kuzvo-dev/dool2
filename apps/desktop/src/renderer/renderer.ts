@@ -33,6 +33,13 @@ import { type AppText, appText, type Tab } from './locales/app.js'
 import { seedDevice, seedNextUp, seedNow, seedScreen, seedThread } from './locales/seed.js'
 import { memoryGroups } from './memory.js'
 
+type BrainId = 'claude' | 'codex' | 'pi' | 'demo'
+/** The AI choices on this computer and which one runs (from the main process; never a key). */
+interface BrainScreen {
+  current: BrainId
+  options: { id: BrainId; state: keyof AppText['brain']['states']; experimental?: boolean }[]
+}
+
 /** One pending approval card from the daemon (agentd.pending()); only the public facts reach the screen. */
 interface PendingCard {
   label: string
@@ -68,6 +75,11 @@ interface Dool2Api {
   forgetMemory(id: string): Promise<boolean>
   stop(): Promise<StopSummary>
   onStopped(cb: (summary: StopSummary) => void): void
+  brains(): Promise<BrainScreen>
+  setBrain(
+    choice: BrainId,
+    apiKey?: string,
+  ): Promise<{ ok: boolean; error?: keyof AppText['brain']['errors'] }>
   onEvent(cb: (event: AgentdEvent) => void): void
   onBrowserFrame(cb: (dataUrl: string | null) => void): void
   onUserMessage(cb: (text: string) => void): void
@@ -599,6 +611,12 @@ function meView(): HTMLElement {
   level.append(el('h3', undefined, t.levelLabel), el('p', 'sub', t.levelSub))
   level.append(el('div', 'level-opts', ...LEVELS.map((l) => levelOption(l, currentLevel))))
 
+  // Which AI Dool2 uses (ADR 0067): the installed programs, the API-key path and the demo, picked with one click.
+  const brain = el('section', 'me-sec')
+  brain.id = 'brain-sec'
+  brain.append(el('h3', undefined, t.brain.title), el('p', 'sub', t.brain.intro))
+  brain.append(el('div', 'level-opts brain-opts'))
+
   // Phone pairing (ADR 0047): the pairing code the phone enters, and the live connection status. From api.pairing().
   const pair = el('section', 'me-sec')
   pair.id = 'pair-sec'
@@ -609,12 +627,13 @@ function meView(): HTMLElement {
   review.id = 'review-sec'
   review.append(el('h3', undefined, t.review.title), el('p', 'sub', t.review.intro))
   review.append(el('div', 'drafts', el('div', 'draft-status', t.review.empty)))
+
   // What Dool2 knows (ADR 0061): the ledger lines, each with a delete button.
   const memory = el('section', 'me-sec')
   memory.id = 'memory-sec'
   memory.append(el('h3', undefined, t.memory.title), el('p', 'sub', t.memory.intro))
   memory.append(el('div', 'memory-list', el('div', 'draft-status', t.memory.empty)))
-  view.append(level, pair, memory, review)
+  view.append(brain, level, pair, memory, review)
   return view
 }
 
@@ -658,11 +677,61 @@ function renderMe(level?: AutonomyLevel): void {
   const center = $('center')
   center.className = 'center-view'
   center.replaceChildren(meView())
+  void renderBrains()
   void renderPairing()
   void renderMemory().then(() => {
     if (smokeView === 'memory') document.getElementById('memory-sec')?.scrollIntoView()
   })
   void drafts.setOpen(true).then(() => renderDrafts())
+}
+
+/** Fill the AI choices: one row per option with its state; the in-use one is marked, a ready one is one click away. */
+async function renderBrains(note?: string): Promise<void> {
+  const host = document.querySelector('#brain-sec .brain-opts')
+  if (!host) return
+  const screen = await api.brains().catch(() => undefined)
+  if (!screen) return
+  const rows = screen.options.map((o) => {
+    const on = o.id === screen.current
+    const row = el('div', `level-opt brain-opt${on ? ' on' : ''}${o.state === 'ready' ? '' : ' off'}`)
+    const name = el('div', 'lo-name', t.brain.names[o.id])
+    if (o.experimental) name.append(' ', el('span', 'pill', t.brain.experimental))
+    const text = el('div', 'grow', name, el('div', 'lo-desc', t.brain.about[o.id]))
+    text.append(el('div', `lo-desc brain-state ${o.state}`, on ? t.brain.inUse : t.brain.states[o.state]))
+    row.append(text)
+    if (on) row.append(icon('check', 'i lo-mark'))
+    else if (o.state === 'ready') {
+      const use = el('button', 'btn sm', t.brain.use)
+      use.type = 'button'
+      use.addEventListener('click', () => void chooseBrain(o.id))
+      row.append(use)
+    }
+    // The API path: a key field right on the row. The key goes to the main process (OS keychain), never back.
+    if (o.id === 'pi' && !on) {
+      const form = el('form', 'brain-key')
+      const input = el('input')
+      input.type = 'password'
+      input.placeholder = t.brain.keyPlaceholder
+      input.autocomplete = 'off'
+      const save = el('button', 'btn sm', t.brain.keySave)
+      save.type = 'submit'
+      form.append(input, save)
+      form.addEventListener('submit', (e) => {
+        e.preventDefault()
+        const key = input.value
+        input.value = ''
+        if (key.trim()) void chooseBrain('pi', key)
+      })
+      text.append(form, el('div', 'lo-desc', t.brain.keyNote))
+    }
+    return row
+  })
+  host.replaceChildren(...rows, ...(note ? [el('div', 'meta brain-note', note)] : []))
+}
+
+async function chooseBrain(id: BrainId, apiKey?: string): Promise<void> {
+  const r = await api.setBrain(id, apiKey).catch(() => ({ ok: false, error: 'not-ready' as const }))
+  await renderBrains(r.ok ? t.brain.switched : t.brain.errors[r.error ?? 'not-ready'])
 }
 
 /** Fill the pairing card: the big pairing code, a status row (not connected / connected), and the privacy note. */

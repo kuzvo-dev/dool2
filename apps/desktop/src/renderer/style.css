@@ -383,6 +383,36 @@ body {
   color: var(--brand-text);
 }
 
+/* The AI choice (ADR 0061) */
+.brain-opt {
+  cursor: default;
+  align-items: center;
+}
+.brain-opt .grow {
+  flex: 1;
+}
+.brain-opt.off .lo-name {
+  color: var(--ink-muted);
+}
+.brain-opt .brain-state.ready {
+  color: var(--brand-text);
+}
+.brain-key {
+  display: flex;
+  gap: 8px;
+  margin-top: 8px;
+}
+.brain-key input {
+  flex: 1;
+  min-width: 0;
+  padding: 8px 12px;
+  border: 1px solid var(--line);
+  border-radius: var(--radius-md);
+  background: var(--surface);
+  color: var(--ink);
+  font: inherit;
+}
+
 /* Phone pairing (pair a phone to approve payments/sends) */
 .pair-card {
   display: flex;
