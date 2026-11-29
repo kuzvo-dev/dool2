@@ -660,6 +660,26 @@ export class Agentd {
     return { ok: true, level: 'full' }
   }
 
+  /**
+   * Raise to full-auto after the CALLER verified the paired phone's chip signature over exactly this change (the
+   * v1-compat phone link checks levelSignText, the way setSpendingCapVerified() follows a verified cap; ADR 0083). The
+   * rest of the full-auto rule still holds here, in code: the org must allow it, a spending cap must be set and a
+   * phone must be paired. Never call it without that check.
+   */
+  setFullAutoVerified(): SetLevelResult {
+    const refuse = (reason: Extract<SetLevelResult, { ok: false }>['reason']): SetLevelResult => ({
+      ok: false,
+      reason,
+      level: this.#level,
+    })
+    if (this.#clampToOrg('full') !== 'full') return refuse('org-forbids-full')
+    if (!this.#ledger) return refuse('no-cap')
+    if (!this.#devicePublicKeyPem) return refuse('no-device-key')
+    this.#level = 'full'
+    this.#consent = undefined
+    return { ok: true, level: 'full' }
+  }
+
   /** Turn full-auto off (a revoke or a device lock): the level drops to `ask` and the stored consent is cleared. */
   revokeFullAuto(): void {
     this.#level = 'ask'

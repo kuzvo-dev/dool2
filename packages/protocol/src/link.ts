@@ -228,3 +228,29 @@ export function deviceChangeSignText(
     ['t', 'dool2-device-change/v1'],
   ])
 }
+
+/**
+ * What the paired phone signs, with its secure-chip key (the `pay` key when it has one), to RAISE the autonomy level
+ * from the store app (ADR 0047, 0083): the exact level, so a signature fits only that change. Lowering needs no
+ * signature (it only takes power away). `at` is the signing time; the PC accepts it only within 2 minutes and once.
+ */
+export function levelSignText(level: 'ask' | 'auto' | 'full', at: number): string {
+  return JSON.stringify([
+    ['at', at],
+    ['level', level],
+    ['t', 'dool2-level/v1'],
+  ])
+}
+
+/**
+ * What the paired phone signs, with its secure-chip key, to replace its list of payment methods (ADR 0023, 0083). The
+ * list goes in as the exact JSON the phone sends, so a signature fits only that list. The methods hold no secret
+ * (names, a card company, at most the last 4 digits), but which one Dool2 pays with is the person's choice.
+ */
+export function payMethodsSignText(methods: unknown, at: number): string {
+  return JSON.stringify([
+    ['at', at],
+    ['methods', JSON.stringify(methods)],
+    ['t', 'dool2-pay-methods/v1'],
+  ])
+}

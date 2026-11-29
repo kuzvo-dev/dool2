@@ -222,6 +222,9 @@ async function startRelayIfConfigured(): Promise<void> {
         ...(session.vault ? { vault: session.vault } : {}),
         ...(uiLang() === 'ko' ? { region: 'KR' as const } : {}),
       }),
+      // "Report a problem" from the store app is kept here, for the person to send (ADR 0083).
+      reportDir: join(dataDir(), 'reports'),
+      appVersion: app.getVersion(),
       log: (l) => console.log(`[relay] ${l}`),
     })
     console.log(`[relay] joined ${RELAY_URL} room ${relayBridge.room.slice(0, 8)}…`)
@@ -346,7 +349,13 @@ function registerForgetPhone(): void {
 }
 
 function registerIpc(): void {
-  ipcMain.handle('dool2:config', () => ({ lang: uiLang(), level, smoke: SMOKE, view: SMOKE_VIEW }))
+  // The level as the daemon runs it: a paired phone may have changed it (ADR 0083).
+  ipcMain.handle('dool2:config', () => ({
+    lang: uiLang(),
+    level: session?.agentd.level ?? level,
+    smoke: SMOKE,
+    view: SMOKE_VIEW,
+  }))
 
   // The pairing screen: the QR the phone scans (relay + room + daemon key + code), the 6-digit code as a fallback, and
   // whether a phone has already paired (a device key is registered via the relay). The QR encodes the phone-app URL

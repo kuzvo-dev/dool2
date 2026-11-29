@@ -7,6 +7,9 @@
 // Ed25519-over-hash verifyApproval path still works.
 
 import { createSign, generateKeyPairSync, type KeyObject } from 'node:crypto'
+import { mkdtempSync, readdirSync, readFileSync } from 'node:fs'
+import { tmpdir } from 'node:os'
+import { join } from 'node:path'
 import { envelopeForAction, generateDeviceKeyPair, signApproval, verifyApproval } from '@dool2/approvals'
 import type { Brain } from '@dool2/brains'
 import { scriptedBrain } from '@dool2/engine'
@@ -24,8 +27,12 @@ import {
 import {
   approvalSignText,
   approveKeysSignText,
+  autoApproveSignText,
   capSignText,
   deviceChangeSignText,
+  levelSignText,
+  payMethodsSignText,
+  resetSignText,
 } from '@dool2/protocol/link'
 import { makeFakeBridges, type PageSnapshot } from '@dool2/sandbox'
 import { beforeEach, describe, expect, it } from 'vitest'
@@ -1261,5 +1268,143 @@ describe('a photo attached on the phone reaches the brain with the message (ADR 
       image: Buffer.from('hello world, not a picture').toString('base64'),
     })
     expect(seen[1]?.find((m) => m.content === 'and this?')?.images).toBeUndefined()
+  })
+})
+
+describe('store app settings rows (ADR 0083)', () => {
+  const of =
+    <K extends PcToPhone['kind']>(kind: K) =>
+    (m: PcToPhone): m is Extract<PcToPhone, { kind: K }> =>
+      m.kind === kind
+  async function paired(linkExtra: Partial<ConstructorParameters<typeof LegacyPhoneLink>[0]> = {}) {
+    const h = await setup(textBrain('ok'), {}, undefined, linkExtra)
+    await h.phone.pair()
+    await h.phone.registerApproveKeys()
+    return h
+  }
+
+  it('raises the level only with a fresh chip signature, lowers it freely, and full-auto needs a cap', async () => {
+    const h = await paired()
+    await h.phone.raw({ kind: 'level', level: 'auto' }) // unsigned raise
+    expect(h.agentd.level).toBe('ask')
+    let at = Date.now()
+    await h.phone.raw({ kind: 'level', level: 'auto', at, sig: h.phone.signChip(levelSignText('full', at)) })
+    expect(h.agentd.level).toBe('ask') // signed for another level
+    at = Date.now()
+    const sig = h.phone.signChip(levelSignText('auto', at))
+    await h.phone.raw({ kind: 'level', level: 'auto', at, sig, key: 'pay' })
+    expect(h.agentd.level).toBe('auto')
+    await h.phone.raw({ kind: 'level', level: 'ask' }) // lowering needs nothing
+    expect(h.agentd.level).toBe('ask')
+    await h.phone.raw({ kind: 'level', level: 'auto', at, sig, key: 'pay' }) // a replay
+    expect(h.agentd.level).toBe('ask')
+    at = Date.now()
+    await h.phone.raw({ kind: 'level', level: 'full', at, sig: h.phone.signChip(levelSignText('full', at)) })
+    expect(h.agentd.level).toBe('ask') // no cap yet
+    h.agentd.setSpendingCap({ amountKrw: 100_000, period: 'month' })
+    at = Date.now() + 1
+    await h.phone.raw({ kind: 'level', level: 'full', at, sig: h.phone.signChip(levelSignText('full', at)) })
+    expect(h.agentd.level).toBe('full')
+    const states = (await h.phone.received()).filter(of('state'))
+    expect(states.at(-1)?.level).toBe('full')
+  })
+
+  it("maps the older app's auto-approve switch to the auto level, chip-signed", async () => {
+    const h = await paired()
+    const at = Date.now()
+    await h.phone.raw({
+      kind: 'auto-approve',
+      on: true,
+      at,
+      sig: h.phone.signChip(autoApproveSignText(true, at)),
+    })
+    expect(h.agentd.level).toBe('auto')
+    await h.phone.raw({ kind: 'auto-approve', on: false, at: 0, sig: '' })
+    expect(h.agentd.level).toBe('ask')
+  })
+
+  it('a phone with no chip key cannot raise the level', async () => {
+    const h = await setup(textBrain('ok'))
+    await h.phone.pair()
+    const at = Date.now()
+    await h.phone.raw({ kind: 'level', level: 'auto', at, sig: 'x' })
+    expect(h.agentd.level).toBe('ask')
+    expect((await h.phone.waitFor(isSigned)).ok).toBe(false)
+  })
+
+  it('keeps payment methods only with a signature over that exact list, and never a card number', async () => {
+    const h = await paired()
+    const methods = [
+      { kind: 'naverpay' as const },
+      { kind: 'card' as const, issuer: '신한카드', last4: '1234' },
+    ]
+    let at = Date.now()
+    await h.phone.raw({
+      kind: 'pay-methods-set',
+      methods,
+      at,
+      sig: h.phone.signChip(payMethodsSignText([methods[0]], at)),
+    })
+    let profile = await h.phone.waitFor(of('profile'))
+    expect(profile.payMethods).toEqual([])
+    at = Date.now() + 1
+    await h.phone.raw({
+      kind: 'pay-methods-set',
+      methods,
+      at,
+      sig: h.phone.signChip(payMethodsSignText(methods, at)),
+    })
+    await new Promise((r) => setTimeout(r, 0))
+    profile = (await h.phone.received()).filter(of('profile')).at(-1) as typeof profile
+    expect(profile.payMethods?.map((m) => m.kind)).toEqual(['naverpay', 'card'])
+    const bad = [{ kind: 'card' as const, issuer: '4111 1111 1111 1111' }]
+    at = Date.now() + 2
+    await h.phone.raw({
+      kind: 'pay-methods-set',
+      methods: bad,
+      at,
+      sig: h.phone.signChip(payMethodsSignText(bad, at)),
+    })
+    await new Promise((r) => setTimeout(r, 0))
+    profile = (await h.phone.received()).filter(of('profile')).at(-1) as typeof profile
+    expect(profile.payMethods).toHaveLength(2)
+  })
+
+  it('starts over with a chip signature: the chat and memory go, the pairing stays', async () => {
+    const h = await paired()
+    await h.phone.ask('hello')
+    expect(h.agentd.remember({ kind: 'pref', what: 'Seat', value: 'Window seat' }).ok).toBe(true)
+    expect(h.agentd.memory()).toHaveLength(1)
+    await h.phone.raw({ kind: 'reset', at: Date.now(), services: false, sig: 'forged' })
+    expect(h.agentd.memory()).toHaveLength(1)
+    const at = Date.now()
+    await h.phone.raw({ kind: 'reset', at, services: true, sig: h.phone.signChip(resetSignText(at, true)) })
+    expect(h.agentd.memory()).toHaveLength(0)
+    const done = (await h.phone.received()).filter(of('reset-done'))
+    expect(done.map((d) => d.ok)).toEqual([false, true])
+    const conv = (await h.phone.received()).filter(of('conversation')).at(-1)
+    expect(conv?.state.messages).toEqual([])
+    expect(h.link.paired()).toBe(true)
+  })
+
+  it('renames the PC for every phone and keeps a problem report on the PC without secrets', async () => {
+    const dir = mkdtempSync(join(tmpdir(), 'reports-'))
+    const h = await paired({ reportDir: dir, appVersion: '0.9.0' })
+    await h.phone.raw({ kind: 'rename-pc', name: '  Living\u0000 room  PC  ' })
+    const state = (await h.phone.received()).filter(of('state')).at(-1)
+    expect(state?.pcName).toBe('Living room PC')
+    await h.phone.raw({
+      kind: 'report',
+      note: 'The approval did not open',
+      trail: [{ at: 1, what: 'open approval' }],
+      app: '0.3.0',
+    })
+    const r = await h.phone.waitFor(of('reported'))
+    expect(r.ok).toBe(true)
+    const files = readdirSync(dir)
+    expect(files).toHaveLength(1)
+    const saved = JSON.parse(readFileSync(join(dir, files[0] as string), 'utf8'))
+    expect(saved).toMatchObject({ note: 'The approval did not open', app: '0.3.0', pc: { version: '0.9.0' } })
+    expect(saved.trail).toEqual([{ at: 1, what: 'open approval' }])
   })
 })

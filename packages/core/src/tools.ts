@@ -86,7 +86,7 @@ export const TOOL_INPUT_SCHEMAS: Record<ToolName, ToolInputSchema> = {
       code: {
         type: 'string',
         description:
-          'JavaScript/TypeScript to run in the sandbox. The page/vault/pc/fs/routines hands are in scope; acting calls pass the autonomy gate. routines are the person\'s repeating requests (the schedule screen): routines.list(), routines.add({ rrule, prompt }) with an RRULE such as "FREQ=WEEKLY;BYDAY=MO,TU,WE,TH,FR;BYHOUR=8;BYMINUTE=30", routines.update(id, { rrule?, prompt?, enabled? }), routines.remove(id).',
+          'JavaScript/TypeScript to run in the sandbox. The page/vault/pc/fs/routines hands are in scope; acting calls pass the autonomy gate. routines are the person\'s repeating requests (the schedule screen): routines.list(), routines.add({ rrule, prompt }) with an RRULE such as "FREQ=WEEKLY;BYDAY=MO,TU,WE,TH,FR;BYHOUR=8;BYMINUTE=30", routines.update(id, { rrule?, prompt?, enabled? }), routines.remove(id). vault.payMethods() lists the person\'s payment methods by name, main one first (no card number ever).',
       },
     },
     required: ['code'],

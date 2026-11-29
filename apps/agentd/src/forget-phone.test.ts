@@ -119,7 +119,9 @@ describe('forget this phone (ADR 0065)', () => {
   })
 
   it('no relay, phone or HTTP path can call it', () => {
-    expect(Object.keys(REMOTE_OPERATIONS).some((k) => /forget|unpair|recover/i.test(k))).toBe(false)
+    // `pay-choice-forget` forgets a site's remembered payment choice (ADR 0083), not a phone.
+    const ops = Object.keys(REMOTE_OPERATIONS).filter((k) => k !== 'pay-choice-forget')
+    expect(ops.some((k) => /forget|unpair|recover/i.test(k))).toBe(false)
     for (const file of ['relay-bridge.ts', 'legacy-phone.ts', 'http.ts']) {
       const src = readFileSync(new URL(`./${file}`, import.meta.url), 'utf8')
       expect(src, file).not.toMatch(/forgetDevice\s*\(|recoveryCode\s*\(/)

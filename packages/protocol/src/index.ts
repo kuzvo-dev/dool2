@@ -1321,9 +1321,9 @@ export type PhoneToPc =
    * Start over (test PC only): erases the PC's conversations, memory, goals and library. The PC verifies the phone signature (resetSignText).
    * With services, it also erases the connected-service marks (vault passwords and phone pairing stay)
    */
-  | { kind: 'reset'; at: number; services: boolean; sig: string }
+  | { kind: 'reset'; at: number; services: boolean; sig: string; key?: ApproveKeyName }
   /** Turns auto-approve on or off from the phone. Signed with the phone key (autoApproveSignText), checked by the PC */
-  | { kind: 'auto-approve'; on: boolean; at: number; sig: string }
+  | { kind: 'auto-approve'; on: boolean; at: number; sig: string; key?: ApproveKeyName }
   /** Ask the PC for a card photo (the phone does not connect to outside servers directly) */
   | { kind: 'thumb'; url: string }
   /** Settings > my info and payment methods: view (masked values), edit (empty value = delete), delete all, forget a site's payment method */
@@ -1375,7 +1375,19 @@ export type PhoneToPc =
   | { kind: 'profile-clear' }
   | { kind: 'pay-choice-forget'; host: string }
   /** Replace the whole list of my payment methods (add, delete, reorder). The top one is the main method (ADR 0023) */
-  | { kind: 'pay-methods-set'; methods: PayMethodInput[] }
+  | {
+      kind: 'pay-methods-set'
+      methods: PayMethodInput[]
+      /** Chip signature over payMethodsSignText(methods, at) (ADR 0083). Older apps send none; a v2 PC refuses those */
+      at?: number
+      sig?: string
+      key?: ApproveKeyName
+    }
+  /**
+   * Change the autonomy level from the phone (ADR 0047, 0083). Lowering needs nothing; raising needs a fresh chip
+   * signature over levelSignText(level, at), and full-auto also a spending cap on the PC
+   */
+  | { kind: 'level'; level: 'ask' | 'auto' | 'full'; at?: number; sig?: string; key?: ApproveKeyName }
   | { kind: 'thread'; id: string }
   /** image: a photo shrunk on the phone (JPEG base64, 300KB or less) */
   | { kind: 'ask'; threadId?: string; agent?: AgentId; text: string; image?: string }
@@ -1642,6 +1654,8 @@ export type PcToPhone =
       dev?: boolean
       /** Auto-approve is on (ADR 0030): the phone shows it in settings and sends texts without a card */
       autoApprove?: boolean
+      /** The autonomy level the PC runs at (ADR 0047); a v2 PC sends it */
+      level?: 'ask' | 'auto' | 'full'
       /** How the user dressed Doori (doori-look.ts) */
       dooriLook?: DooriLook
       /** This phone's security-chip approval keys are registered (ADR 0043) */
@@ -1669,7 +1683,14 @@ export type PcToPhone =
   /** A new phone asked to pair while this one holds the payment key: this phone decides (ADR 0079) */
   | { kind: 'device-change-request'; request: DeviceChangeView }
   /** The outcome of this phone's device-change answer or of a signed spending-cap change (one line for a toast) */
-  | { kind: 'signed-result'; op: 'device-change' | 'spending-cap'; ok: boolean; message: string }
+  | {
+      kind: 'signed-result'
+      op: 'device-change' | 'spending-cap' | 'level' | 'pay-methods'
+      ok: boolean
+      message: string
+    }
+  /** A problem report was kept on the PC (ADR 0083): where, so the person can send it */
+  | { kind: 'reported'; ok: boolean; message: string }
   | { kind: 'login-done'; id: string; ok: boolean; message: string }
   /** One frame of the remote screen (JPEG base64) and its input fields, buttons and the current field. The relay server does not store this kind */
   | ({
