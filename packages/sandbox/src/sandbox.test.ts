@@ -199,3 +199,63 @@ describe('Sandbox', () => {
     expect(ids).toEqual(['call-a', 'call-b'])
   })
 })
+
+describe('Sandbox statement snippets', () => {
+  it('returns what a multi-statement snippet returns', async () => {
+    const box = sandbox()
+    const r = await box.run('const a = 2\nconst b = 3\nreturn a * b')
+    expect(r).toMatchObject({ ok: true, value: 6 })
+    const early = await box.run('const n = 5\nif (n > 1) {\n  return "big"\n}\nreturn "small"')
+    expect(early.value).toBe('big')
+  })
+
+  it('awaits a bridge and returns from the same snippet', async () => {
+    const box = sandbox()
+    const r = await box.run(
+      'const snap = await page.snapshot()\nconsole.log(snap.url)\nreturn snap.nodes.length',
+    )
+    expect(r).toMatchObject({ ok: true, value: 2, printed: ['https://example.com/login'] })
+  })
+
+  it('returns the last expression when there is no return', async () => {
+    const box = sandbox()
+    expect((await box.run('const xs = [1, 2, 3]\nxs.map((x) => x * 2)')).value).toEqual([2, 4, 6])
+    expect((await box.run('let s = 0; for (const x of [1, 2]) s += x; s;')).value).toBe(3)
+    // A chained call over several lines is one expression.
+    expect((await box.run('const ys = [3, 1, 2]\nys\n  .slice()\n  .sort()')).value).toEqual([1, 2, 3])
+    expect((await box.run('const t = await page.snapshot()\n;({ url: t.url })')).value).toEqual({
+      url: 'https://example.com/login',
+    })
+    // A last statement that is not an expression has no value; `result` still works as the explicit channel.
+    expect((await box.run('const q = 1\nif (q) { console.log("x") }')).value).toBeUndefined()
+    expect((await box.run('const w = 4\nresult = w + 1\nconsole.log("done")')).value).toBe(5)
+  })
+
+  it('keeps top-level declarations across calls, without letting a const change', async () => {
+    const box = sandbox()
+    await box.run(
+      'const base = 10\nlet hits = 1\nfunction twice(x) { return x * 2 }\nconst { a, b: [c] } = { a: 1, b: [2] }',
+    )
+    const r = await box.run('hits += 1\ntwice(base) + hits + a + c')
+    expect(r).toMatchObject({ ok: true, value: 25 })
+    // Redeclaring in a later call is fine and replaces the old value.
+    await box.run('const base = 1\nconsole.log(base)')
+    expect((await box.run('base')).value).toBe(1)
+    const frozen = await box.run('base = 2')
+    expect(frozen.ok).toBe(false)
+    // Names inside blocks stay in the block, and a declaration cannot replace a host bridge for later calls.
+    await box.run('{ let inner = 1 }\nconst page = 1\nconsole.log(page)')
+    expect((await box.run('typeof inner')).value).toBe('undefined')
+    expect((await box.run('typeof page.snapshot')).value).toBe('function')
+  })
+
+  it('reports the snippet line of an error', async () => {
+    const box = sandbox()
+    const runtime = await box.run('const a = 1\nconst b = null\nreturn b.x')
+    expect(runtime.ok).toBe(false)
+    expect(runtime.error).toMatch(/TypeError: .* \(line 3\)$/)
+    const syntax = await box.run('const a = 1\nconst b = (\nreturn a')
+    expect(syntax.ok).toBe(false)
+    expect(syntax.error).toMatch(/SyntaxError: .*\(line 3\)$/)
+  })
+})

@@ -3,7 +3,9 @@
 // process, or timers — except through the read-only host bridges (page/vault/pc/fs). Host objects are read-only
 // proxies: writing one, or reaching for `constructor`/`__proto__`/`prototype`, throws. Per call there is a time and
 // memory limit; the scope persists across calls within one session; only `console.log`/`console.error` text, a
-// completion value, and a few image references come back. (Aside's REPL design, research/aside/REPORT §3, §8.1.)
+// completion value, and a few image references come back. A snippet runs as the body of an async function, so it can
+// `await` and `return` at the top level; its top-level declarations stay visible to later calls, and with no `return`
+// its last expression is the value. (Aside's REPL design, research/aside/REPORT §3, §8.1.)
 
 import type { GatedAction } from '@dool2/core'
 import type {
@@ -19,6 +21,7 @@ import {
   type HostBridges,
   isActingCall,
 } from './bridges.js'
+import { lastExpressionCandidates, topLevelNames } from './snippet.js'
 
 /** An image produced by the run, returned as an opaque reference rather than inline bytes. */
 export interface ImageRef {
@@ -85,7 +88,10 @@ export interface SandboxResult {
   ok: boolean
   /** `console.log`/`console.error` lines, capped at `printedMax` characters. */
   printed: string[]
-  /** Completion value: the final expression when the whole snippet is one expression, else the `result` global. */
+  /**
+   * Completion value: what the snippet `return`s, else its last top-level expression, else the `result` global.
+   * A single expression is its own value.
+   */
   value?: unknown
   /** Image references passed to `display(...)`, capped at `maxImages`. */
   images: ImageRef[]
@@ -121,9 +127,26 @@ type EvalOutcome =
   | { kind: 'syntax'; error: string }
   | { kind: 'error'; error: string }
 
+/** Globals a snippet's own declaration must not replace for later calls: the host bridges and the run channels. */
+const RESERVED = new Set([
+  'page',
+  'vault',
+  'pc',
+  'fs',
+  'console',
+  'display',
+  'globalThis',
+  '__dool2_note',
+  '__dool2_bind',
+])
+
+/** The wrapper adds this many lines in front of the snippet; error line numbers are shifted back by it. */
+const WRAP_LINES = 1
+
 /**
- * One sandbox session. Keep an instance alive to run several code snippets with a shared scope (variables set with a
- * bare assignment or on `globalThis` persist across `run` calls). Call `dispose()` when the session ends.
+ * One sandbox session. Keep an instance alive to run several code snippets with a shared scope (top-level
+ * `let`/`const`/`var`/`function`/`class` names, bare assignments and `globalThis` properties persist across `run`
+ * calls). Call `dispose()` when the session ends.
  */
 export class Sandbox {
   readonly #bridges: HostBridges
@@ -171,7 +194,7 @@ export class Sandbox {
     vm.runtime.setInterruptHandler(engine.deadline(started + this.#limits.timeMs))
 
     // Clear the reserved `result` output channel so a prior call's value does not leak in.
-    const clear = vm.evalCode('globalThis.result = undefined', 'reset.js')
+    const clear = vm.evalCode('delete globalThis.result; globalThis.result = undefined', 'reset.js')
     if (clear.error) clear.error.dispose()
     else clear.value.dispose()
 
@@ -179,13 +202,14 @@ export class Sandbox {
     let errorMsg: string | undefined
     try {
       // Expression form first: it captures a bare final expression (including top-level `await`). If the snippet is
-      // not a single expression it fails to compile, and we fall back to statement form.
+      // not a single expression it fails to compile, and we fall back to statement form: the snippet as the body of an
+      // async function, so `await` and `return` work at its top level.
       const expr = await this.#evalAsync(vm, `(async () => (\n${code}\n))()`, started)
       if (expr.kind === 'ok') {
         value = expr.value
       } else if (expr.kind === 'syntax') {
-        const stmt = await this.#evalAsync(vm, `(async () => {\n${code}\n})()`, started)
-        if (stmt.kind === 'ok') value = this.#readResult(vm)
+        const stmt = await this.#evalAsync(vm, `${this.#statementBody(vm, code)}()`, started)
+        if (stmt.kind === 'ok') value = stmt.value !== undefined ? stmt.value : this.#readResult(vm)
         else errorMsg = stmt.error
       } else {
         errorMsg = expr.error
@@ -350,6 +374,16 @@ export class Sandbox {
     globalThis[name] = readonly(globalThis['__raw_' + name])
     delete globalThis['__raw_' + name]
   }
+  // Keeps a snippet's top-level name visible to later calls: a live accessor into that run's scope. A name the
+  // global object will not let go of (a built-in such as \`undefined\`) is left alone.
+  const define = Object.defineProperty
+  define(globalThis, '__dool2_bind', {
+    value: (name, get, set) => {
+      try {
+        define(globalThis, name, { get, set, configurable: true, enumerable: true })
+      } catch {}
+    },
+  })
 })()`
     const r = vm.evalCode(boot, 'bootstrap.js')
     if (r.error) {
@@ -427,6 +461,35 @@ export class Sandbox {
     return { kind: 'ok', value }
   }
 
+  /**
+   * The snippet as an uncalled async function expression. Its top-level names are bound onto `globalThis` as live
+   * accessors into the function's scope (so later calls see and can reassign them, and a `const` stays constant),
+   * and, when its last top-level statement is an expression, that expression is returned. Every prefix sits
+   * on the wrapper's first line, so the snippet's own lines keep their numbers.
+   */
+  #statementBody(vm: QuickJSContext, code: string): string {
+    const binds = topLevelNames(code)
+      .filter((n) => !RESERVED.has(n))
+      .map((n) => `__dool2_bind(${JSON.stringify(n)}, () => ${n}, (v) => { ${n} = v });`)
+      .join(' ')
+    const wrap = (body: string): string => `(async () => { ${binds}\n${body}\n})`
+    for (const candidate of lastExpressionCandidates(code)) {
+      if (this.#compiles(vm, wrap(candidate))) return wrap(candidate)
+    }
+    return wrap(code)
+  }
+
+  /** Whether `source` (an uncalled function expression, so nothing in it runs) compiles. */
+  #compiles(vm: QuickJSContext, source: string): boolean {
+    const r = vm.evalCode(source, 'check.js')
+    if (r.error) {
+      r.error.dispose()
+      return false
+    }
+    r.value.dispose()
+    return true
+  }
+
   #readResult(vm: QuickJSContext): unknown {
     const r = vm.evalCode('globalThis.result', 'result.js')
     if (r.error) {
@@ -450,8 +513,13 @@ export class Sandbox {
     return vm.unwrapResult(r)
   }
 
-  #errMsg(dumped: { name?: string; message?: string } | string, started: number): string {
-    const base = typeof dumped === 'string' ? dumped : `${dumped.name ?? 'Error'}: ${dumped.message ?? ''}`
+  #errMsg(
+    dumped: { name?: string; message?: string; stack?: string; lineNumber?: number } | string,
+    started: number,
+  ): string {
+    let base = typeof dumped === 'string' ? dumped : `${dumped.name ?? 'Error'}: ${dumped.message ?? ''}`
+    const line = typeof dumped === 'object' ? snippetLine(dumped) : undefined
+    if (line !== undefined) base += ` (line ${line})`
     const late = Date.now() - started >= this.#limits.timeMs || /interrupt/i.test(base)
     return late ? `Stopped after ${this.#limits.timeMs / 1000} s (${base})` : base
   }
@@ -460,6 +528,15 @@ export class Sandbox {
 interface RunState {
   readonly id: string
   cancelled: boolean
+}
+
+/** The snippet line an error points at: its first frame in the snippet (`code.js`), less the wrapper's lines. */
+function snippetLine(err: { stack?: string; lineNumber?: number }): number | undefined {
+  const m = typeof err.stack === 'string' ? /code\.js:(\d+)/.exec(err.stack) : null
+  const raw = m ? Number(m[1]) : err.lineNumber
+  if (raw === undefined || !Number.isFinite(raw)) return undefined
+  const line = raw - WRAP_LINES
+  return line >= 1 ? line : undefined
 }
 
 function cancelledMessage(name: string, method: string): string {
