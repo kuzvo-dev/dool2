@@ -100,6 +100,13 @@ describe('SessionRecorder: capturing the internal API off CDP Network events', (
     expect(orders?.contentType).toBe('application/json')
   })
 
+  it('keeps the query parameter NAMES (never values), secret-looking names left out', () => {
+    const orders = recorded()
+      .toRecording()
+      .apiCalls?.find((c) => c.url.endsWith('/api/v1/orders'))
+    expect(orders?.queryNames).toEqual(['page'])
+  })
+
   it('records header NAMES only and NEVER a cookie/authorization/token value', () => {
     const r = recorded().toRecording()
     const serialized = JSON.stringify(r)

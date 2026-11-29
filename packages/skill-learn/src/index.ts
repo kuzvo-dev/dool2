@@ -28,6 +28,7 @@ export {
   sameRecordingSite,
   serializeFrontmatter,
 } from './draft.js'
+export { draftSkillFiles, MAX_DRAFT_FUNCTIONS } from './extras-draft.js'
 export { installablePack, REVIEW_NOTE, toPackFiles } from './pack.js'
 export {
   type CapturedRecipe,
@@ -48,4 +49,11 @@ export type {
   SessionRecording,
   UiStep,
 } from './recording.js'
-export { defaultRedactor, isSessionHeaderName, type Redactor, safeHeaderNames } from './redact.js'
+export {
+  defaultRedactor,
+  isSecretQueryName,
+  isSessionHeaderName,
+  type Redactor,
+  safeHeaderNames,
+  safeQueryNames,
+} from './redact.js'

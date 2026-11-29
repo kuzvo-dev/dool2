@@ -16,12 +16,14 @@ import type { DraftedSkill } from './draft.js'
 export const REVIEW_NOTE =
   'Drafted skills are usable locally by the author immediately; sharing to an org or the public requires the maintainer to review and sign them into a pack.'
 
-/** Turn drafted skills into the `path -> bytes` map a pack is built from (`<id>/SKILL.md`). */
+/** Turn drafted skills into the `path -> bytes` map a pack is built from (`<id>/SKILL.md` and its sibling files). */
 export function toPackFiles(drafted: DraftedSkill[]): PackInput {
   const files: PackInput = {}
   const encoder = new TextEncoder()
   for (const skill of drafted) {
     files[`${skill.id}/SKILL.md`] = encoder.encode(skill.markdown)
+    for (const [rel, text] of Object.entries(skill.files ?? {}))
+      files[`${skill.id}/${rel}`] = encoder.encode(text)
   }
   return files
 }

@@ -35,6 +35,29 @@ const SESSION_HEADER_NAMES = new Set([
 const SECRET_QUERY_KEYS =
   /\b(token|access[_-]?token|refresh[_-]?token|id[_-]?token|auth|authkey|apikey|api[_-]?key|key|secret|sig|signature|session|session[_-]?id|sid|password|passwd|pwd|pw|otp|code|bearer|credential)\b/i
 
+/** True when a query parameter name looks like it carries a secret (a token, key, session, code). */
+export function isSecretQueryName(name: string): boolean {
+  return SECRET_QUERY_KEYS.test(name)
+}
+
+/**
+ * The query parameter names of a URL worth keeping as inputs: safe-looking identifiers only, secret-looking names
+ * dropped, values never returned. Sorted and de-duplicated.
+ */
+export function safeQueryNames(url: string): string[] {
+  let params: URLSearchParams
+  try {
+    params = new URL(url).searchParams
+  } catch {
+    return []
+  }
+  const names = new Set<string>()
+  for (const name of params.keys()) {
+    if (/^[A-Za-z_][A-Za-z0-9_.-]{0,40}$/.test(name) && !isSecretQueryName(name)) names.add(name)
+  }
+  return [...names].sort((a, b) => a.localeCompare(b))
+}
+
 /** True when a header name carries the session and should be dropped. */
 export function isSessionHeaderName(name: string): boolean {
   return SESSION_HEADER_NAMES.has(name.trim().toLowerCase())

@@ -10,10 +10,12 @@
 import type { SessionRecorder } from '@dool2/browser'
 import {
   baseDomain,
+  type CapturedApiCall,
   type CoverageStats,
   coverageStats,
   type DraftedSkill,
   draftSkill,
+  draftSkillFiles,
   mergeIntoSkill,
   type RecordedLoginFields,
   type SessionRecording,
@@ -43,7 +45,12 @@ export interface LocalDraft {
   updatedAt: number
   /** How many recordings have been folded into this draft. */
   turns: number
+  /** The internal API calls seen on the site across those recordings (names only), for the sibling files. */
+  calls?: CapturedApiCall[]
 }
+
+/** Most API calls kept per draft. */
+const MAX_DRAFT_CALLS = 60
 
 /** The learn snapshot the desktop/dashboard reads: the drafts and the coverage KPIs. */
 export interface LearnSnapshot {
@@ -79,12 +86,16 @@ export class LocalDraftStore {
     this.#visited.add(host)
     const existing = this.#byHost.get(host)
     const drafted = existing ? mergeIntoSkill(existing.skill.markdown, recording) : draftSkill(recording)
+    // The functions/data.json/risk.json grow from every call seen on the site, not only this turn's.
+    const calls = [...(existing?.calls ?? []), ...(recording.apiCalls ?? [])].slice(-MAX_DRAFT_CALLS)
+    const files = draftSkillFiles(host, calls)
     const draft: LocalDraft = {
       id: drafted.id,
       host,
-      skill: drafted,
+      skill: Object.keys(files).length > 0 ? { ...drafted, files } : drafted,
       updatedAt: this.#now(),
       turns: (existing?.turns ?? 0) + 1,
+      calls,
     }
     this.#byHost.set(host, draft)
     return { draft, merged: Boolean(existing) }

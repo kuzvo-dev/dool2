@@ -1,7 +1,9 @@
 import type { RecordingBrowserCaller } from '@dool2/browser'
 import type { TurnEvent } from '@dool2/engine'
-import { scriptedBrain } from '@dool2/engine'
+import { runTurn, scriptedBrain } from '@dool2/engine'
+import { makeFakeBridges } from '@dool2/sandbox'
 import type { SessionRecording } from '@dool2/skill-learn'
+import { parseSkillFunction } from '@dool2/skill-sdk'
 import { describe, expect, it } from 'vitest'
 import { Agentd, type AgentdEvent } from './agentd.js'
 import { buildHostBridges } from './bridges.js'
@@ -210,5 +212,49 @@ describe('LocalDraftStore', () => {
     expect(cov.total).toBe(2)
     expect(cov.covered).toBe(1)
     expect(cov.clickFreeRatio).toBe(1)
+  })
+})
+
+describe('learned drafts carry runnable functions (ADR 0055)', () => {
+  it('grows functions/data.json from every call on the site, and a drafted function reads the data in one code call', async () => {
+    const store = new LocalDraftStore(() => 1000)
+    const json = { method: 'GET', status: 200, contentType: 'application/json' }
+    store.learn({
+      url: 'https://shop.test/',
+      host: 'shop.test',
+      apiCalls: [{ ...json, url: 'https://shop.test/api/orders' }],
+    })
+    const { draft } = store.learn({
+      url: 'https://shop.test/cart',
+      host: 'shop.test',
+      apiCalls: [{ ...json, url: 'https://shop.test/api/cart', queryNames: ['page'] }],
+    })
+    const files = draft.skill.files ?? {}
+    expect(Object.keys(files).sort()).toEqual(['data.json', 'functions/cart.js', 'functions/orders.js'])
+
+    const fn = parseSkillFunction('cart.js', files['functions/cart.js'] ?? '').fn
+    const bridges = makeFakeBridges()
+    const brain = scriptedBrain([
+      [
+        {
+          kind: 'tool_call',
+          call: { id: 'c1', name: 'code', args: { code: 'await skills.shop.cart({ page: 2 })' } },
+        },
+        { kind: 'turn_end', stop: 'tool' },
+      ],
+      [{ kind: 'turn_end', stop: 'done' }],
+    ])
+    const skill = {
+      meta: { id: 'shop', autoInject: { url: ['shop.test/*'] } },
+      body: '',
+      functions: fn ? [fn] : [],
+    }
+    const r = await runTurn(
+      { brain, bridges, skills: [skill] },
+      { message: 'cart', url: 'https://shop.test/' },
+    )
+    expect(bridges.calls).toContain('page.fetch:https://shop.test/api/cart?page=2')
+    const out = r.transcript.find((t) => t.kind === 'tool_result')
+    expect(out && 'result' in out ? out.result.content : '').toContain('"ok":true')
   })
 })

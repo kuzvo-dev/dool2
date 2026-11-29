@@ -19,6 +19,7 @@ import {
   parseSkillMarkdown,
   type SkillFrontmatter,
 } from '@dool2/skill-sdk'
+import { draftSkillFiles } from './extras-draft.js'
 import * as ko from './locales/ko.js'
 import type { CapturedApiCall, RecordedLoginFields, SessionRecording, UiStep } from './recording.js'
 import { defaultRedactor, type Redactor, safeHeaderNames } from './redact.js'
@@ -51,6 +52,11 @@ export interface DraftedSkill {
   markdown: string
   /** Always true: a draft is usable locally but reviewed before it is shared. */
   needsReview: true
+  /**
+   * The sibling files next to SKILL.md (ADR 0048): `functions/*.js` and `data.json` for the JSON GETs the page made,
+   * `risk.json` for the endpoints it wrote to. See draftSkillFiles.
+   */
+  files?: Record<string, string>
 }
 
 /** An API endpoint distilled from a captured call: method + path only. */
@@ -319,7 +325,15 @@ export function draftSkill(recording: SessionRecording, opts: DraftOptions = {})
   // and keywords; the frontmatter structure and the Korean template copy are
   // trusted, so no blanket pass runs over them (it would mangle Korean labels).
   const markdown = `${serializeFrontmatter(frontmatter)}\n${body}`
-  return { id, frontmatter, body, markdown, needsReview: true }
+  const files = draftSkillFiles(recording.host, recording.apiCalls ?? [])
+  return {
+    id,
+    frontmatter,
+    body,
+    markdown,
+    needsReview: true,
+    ...(Object.keys(files).length > 0 ? { files } : {}),
+  }
 }
 
 /** Union the safe custom-header names across every captured call. */
