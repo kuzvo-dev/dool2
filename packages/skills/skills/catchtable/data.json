@@ -1,0 +1,11 @@
+{
+  "paths": [
+    {
+      "name": "search_found",
+      "url": "https://catchtable.co.kr/api/v*/search/list",
+      "method": "GET",
+      "pick": "data.shopResults.shops",
+      "notes": "the page loads this itself (response URL regex //api/v\\d+/search/list$/); try page.fetch on it with the page's own query"
+    }
+  ]
+}

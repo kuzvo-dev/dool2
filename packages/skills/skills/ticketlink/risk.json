@@ -1,0 +1,16 @@
+{
+  "points": [
+    {
+      "effect": "pay",
+      "text": "^\\s*예매하기\\s*$",
+      "on": "*.ticketlink.co.kr/*",
+      "note": "v1 tool prepare_booking (pay): button named in the v1 hand-off"
+    },
+    {
+      "effect": "pay",
+      "text": "^\\s*(?:[\\d,]+\\s*원\\s*)?(?:결제|구매|주문|예약|예매)하기\\s*$",
+      "on": "*.ticketlink.co.kr/*",
+      "note": "v1 tool prepare_booking (pay): common final buttons"
+    }
+  ]
+}
