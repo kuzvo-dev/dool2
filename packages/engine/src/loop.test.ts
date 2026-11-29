@@ -36,14 +36,17 @@ function recordingBrain(
 describe('runBatch', () => {
   it('runs independent calls in parallel and keeps code/approve on one ordered lane', async () => {
     const log: string[] = []
+    let inFlight = 0
+    let maxInFlight = 0
     const exec = async (c: ToolCall): Promise<ToolResult> => {
       log.push(`start ${c.id}`)
+      maxInFlight = Math.max(maxInFlight, ++inFlight)
       await sleep(c.id === 'c1' ? 30 : 5)
+      inFlight--
       log.push(`end ${c.id}`)
       return { id: c.id, content: c.id }
     }
     const isSeq = (c: ToolCall) => c.name === 'code' || c.name === 'approve'
-    const t0 = Date.now()
     const results = await runBatch(
       [call('m1', 'memory'), call('c1', 'code'), call('m2', 'memory'), call('c2', 'code')],
       exec,
@@ -54,8 +57,8 @@ describe('runBatch', () => {
     // c2 starts only after c1 ended (one lane), memory calls do not wait for code
     expect(log.indexOf('start c2')).toBeGreaterThan(log.indexOf('end c1'))
     expect(log.indexOf('end m2')).toBeLessThan(log.indexOf('end c1'))
-    // parallel: well under the 30+5+5+5 serial sum
-    expect(Date.now() - t0).toBeLessThan(80)
+    // parallel: more than one call was in flight at once
+    expect(maxInFlight).toBeGreaterThan(1)
   })
 })
 
