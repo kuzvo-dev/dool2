@@ -18,8 +18,10 @@ import { DEFAULT_TTL_MS } from './pending.js'
 export interface ActionBinding {
   /** The merchant/payee the money goes to, for `pay`. */
   merchant?: string
-  /** The recipient of a `contact` action. */
+  /** The recipient of a `contact` action (or the payee account of a transfer). */
   recipient?: string
+  /** Where the recipient came from: `page` when only the page named it (ADR 0060). */
+  recipientFrom?: Provenance
   /** The site the action happens on (origin/host), when it helps bind the action. */
   site?: string
   /** The origin of the tab the action runs in. */
@@ -41,6 +43,7 @@ const BOUND = [
   'origin',
   'provenance',
   'recipient',
+  'recipientFrom',
   'site',
   'target',
   'tier',
@@ -116,6 +119,7 @@ export function envelopeForAction(action: ActionForEnvelope, opts: IssueOptions 
     ...(action.amountKrw !== undefined ? { amountKrw: action.amountKrw } : {}),
     ...(action.merchant !== undefined ? { merchant: action.merchant } : {}),
     ...(action.recipient !== undefined ? { recipient: action.recipient } : {}),
+    ...(action.recipientFrom !== undefined ? { recipientFrom: action.recipientFrom } : {}),
     ...(action.site !== undefined ? { site: action.site } : {}),
     ...(action.origin !== undefined ? { origin: action.origin } : {}),
     ...(action.target !== undefined ? { target: action.target } : {}),
@@ -133,7 +137,16 @@ export type ApprovalResolution =
   | { ok: true; envelope: ActionEnvelope }
   | { ok: false; reason: string; envelope: ActionEnvelope }
 
-const DIFF_FIELDS = ['amountKrw', 'merchant', 'recipient', 'origin', 'target', 'site', 'provenance'] as const
+const DIFF_FIELDS = [
+  'amountKrw',
+  'merchant',
+  'recipient',
+  'recipientFrom',
+  'origin',
+  'target',
+  'site',
+  'provenance',
+] as const
 
 function show(v: unknown): string {
   return v === undefined ? '(none)' : String(v)

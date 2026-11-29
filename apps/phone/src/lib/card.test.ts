@@ -39,4 +39,21 @@ describe('cardView', () => {
     expect(view.label).toBe('Train ticket')
     expect(view.rows).toEqual([])
   })
+
+  it('names the recipient and warns when only the page named it (ADR 0060)', () => {
+    const view = cardView({
+      hash: 'h',
+      envelope: {
+        tier: 'pay',
+        label: 'Transfer now',
+        recipient: '987-654-321098',
+        recipientFrom: 'page',
+        nonce: 'n',
+        createdAt: 0,
+      },
+    })
+    expect(view.recipient).toBe('987-654-321098')
+    expect(view.pageOnlyRecipient).toBe(true)
+    expect(cardView({ hash: 'h', envelope }).pageOnlyRecipient).toBeUndefined()
+  })
 })

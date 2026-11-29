@@ -22,7 +22,8 @@ export interface PageSnapshot {
 
 /**
  * What the live page says about an element, for the autonomy gate: its role, accessible name, the short text around
- * it, and the form it would submit. Never a field value. Produced by {@link PageBridge.describe}.
+ * it, and the form it would submit (with its non-secret field values, never a password, one-time code or card
+ * number). Produced by {@link PageBridge.describe}.
  */
 export interface TargetDescription {
   found: boolean
@@ -34,8 +35,16 @@ export interface TargetDescription {
   near?: string
   /** The page origin the element lives on. */
   origin?: string
-  /** The element's form: where it posts and what its submit button says. */
-  form?: { action?: string; method?: string; submit?: string }
+  /**
+   * The element's form: where it posts, what its submit button says, and its non-secret fields (prefilled or typed;
+   * never a password), so the gate can show who a submit goes to.
+   */
+  form?: {
+    action?: string
+    method?: string
+    submit?: string
+    fields?: { name?: string; label?: string; value?: string }[]
+  }
 }
 
 export interface FetchOptions {

@@ -22,7 +22,7 @@ export type UiLine =
   | { role: 'dool2'; text: string }
   | { role: 'work'; key: WorkKey }
   | { role: 'note'; text: string }
-  | { role: 'approval'; label: string; amountKrw?: number }
+  | { role: 'approval'; label: string; amountKrw?: number; recipient?: string; pageOnlyRecipient?: boolean }
   | { role: 'blocked'; label: string }
 
 /** Classify a `code` tool call into a friendly step. Looks only at method names in the code, never echoes the code. */
@@ -66,6 +66,8 @@ export function lineFor(event: AgentdEvent): UiLine | null {
         role: 'approval',
         label: event.card.label,
         ...(event.card.amountKrw !== undefined ? { amountKrw: event.card.amountKrw } : {}),
+        ...(event.card.envelope.recipient !== undefined ? { recipient: event.card.envelope.recipient } : {}),
+        ...(event.card.envelope.recipientFrom === 'page' ? { pageOnlyRecipient: true } : {}),
       }
     case 'blocked':
       return { role: 'blocked', label: event.label }

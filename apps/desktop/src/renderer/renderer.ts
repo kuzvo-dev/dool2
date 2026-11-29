@@ -102,6 +102,7 @@ const ICONS: Record<string, string> = {
   cart: '<path d="M3 4h2l2.4 11h10.2L20 7H6.2"/><circle cx="9" cy="19.5" r="1.3"/><circle cx="17" cy="19.5" r="1.3"/>',
   box: '<path d="M3 7.5L12 3l9 4.5v9L12 21l-9-4.5z"/><path d="M3 7.5l9 4.5 9-4.5M12 12v9"/>',
   shield: '<path d="M12 3l7 3v6c0 4.5-3 7.5-7 9-4-1.5-7-4.5-7-9V6z"/>',
+  alert: '<path d="M12 3l9.5 17h-19z"/><path d="M12 10v4.5M12 17.5v.5"/>',
 }
 
 function icon(name: keyof typeof ICONS | string, cls = 'i'): SVGSVGElement {
@@ -339,15 +340,18 @@ function addLine(line: UiLine): void {
   if (line.role === 'dool2') threadEl.append(bubble(line.text))
   else if (line.role === 'note') threadEl.append(el('div', 'sep', line.text))
   else if (line.role === 'blocked') threadEl.append(el('div', 'sep', t.blocked(line.label)))
-  else if (line.role === 'approval') threadEl.append(approvalCard(line.label, line.amountKrw))
+  else if (line.role === 'approval') threadEl.append(approvalCard(line))
   scrollDown()
 }
 
-function approvalCard(label: string, amountKrw?: number): HTMLElement {
+function approvalCard(line: Extract<UiLine, { role: 'approval' }>): HTMLElement {
   const card = el('article', 'card ask')
   card.append(el('div', 'card-label', icon('lock'), t.approvalTitle))
-  card.append(el('div', 'row-t', label))
-  if (amountKrw !== undefined) card.append(el('div', 'kv-money mono', t.amount(amountKrw)))
+  card.append(el('div', 'row-t', line.label))
+  if (line.amountKrw !== undefined) card.append(el('div', 'kv-money mono', t.amount(line.amountKrw)))
+  if (line.recipient !== undefined) card.append(el('div', 'meta mono', t.approvalTo(line.recipient)))
+  // A recipient only the page named: the one line a page-hidden instruction cannot hide (ADR 0060).
+  if (line.pageOnlyRecipient) card.append(el('div', 'warn', icon('alert'), t.pageOnlyRecipient))
   card.append(el('div', 'meta', t.approvalHint))
   return card
 }

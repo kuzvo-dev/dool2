@@ -809,3 +809,23 @@ svg.i {
 .forget-result:empty {
   display: none;
 }
+
+/* A recipient only the page named, on an approval card (ADR 0060) */
+.card .warn {
+  display: flex;
+  gap: 6px;
+  align-items: flex-start;
+  margin: 6px 0;
+  padding: 8px 10px;
+  border-radius: 10px;
+  background: var(--warn-bg);
+  color: var(--warn);
+  font-size: 13px;
+  line-height: 1.4;
+}
+.card .warn svg.i {
+  flex: none;
+  width: 16px;
+  height: 16px;
+  margin-top: 1px;
+}

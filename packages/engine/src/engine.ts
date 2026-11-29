@@ -568,6 +568,9 @@ export async function runTurn(opts: EngineOptions, request: TurnRequest): Promis
 
   const runtime = createToolRuntime({
     bridges: opts.bridges,
+    // The person's own words (and messages sent meanwhile): a pay/contact recipient not in them came from the page
+    // (ADR 0060). Site notes put back into the history are not the person's words.
+    userText: () => personWords.filter((w) => !w.startsWith('[Site notes')).join('\n'),
     ...(opts.subAgent ? {} : { task: runTask, ask: runAsk }),
     ...(opts.subAgent?.kind === 'explore' ? { restrict: exploreRestriction } : {}),
     ...(opts.memory

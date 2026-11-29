@@ -37,12 +37,14 @@ const COPY: Record<Lang, { service: string; label: string; rows: { key: string; 
 /** A seeded, signable pay card for offline/demo mode. `source` is just the service; the app appends the "pays from
  *  your Mac" tail from the locale. The envelope's hash is computed the real way (WebCrypto), so signing it produces a
  *  real signature. */
-export async function demoCard(lang: Lang): Promise<PendingCard> {
+export async function demoCard(lang: Lang, opts: { pageOnlyRecipient?: boolean } = {}): Promise<PendingCard> {
   const copy = COPY[lang]
   const envelope = {
     tier: 'pay' as const,
     label: copy.label,
     amountKrw: 59_800,
+    // The smoke's `recipient` screen: a transfer whose account only the page named (ADR 0060). Sample number.
+    ...(opts.pageOnlyRecipient ? { recipient: '123-456-789012', recipientFrom: 'page' as const } : {}),
     nonce: 'demo-0000-0000-0000',
     createdAt: 0,
   }

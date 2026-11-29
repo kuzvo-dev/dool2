@@ -79,6 +79,31 @@ describe('lineFor', () => {
     expect(lineFor(event)).toEqual({ role: 'approval', label: 'Pay 12,000 won', amountKrw: 12000 })
   })
 
+  it('carries the recipient and the page-only warning onto the card (ADR 0060)', () => {
+    const event: AgentdEvent = {
+      type: 'approvalNeeded',
+      card: {
+        hash: 'abc',
+        envelope: {
+          tier: 'contact',
+          label: 'Send',
+          recipient: '010-9876-5432',
+          recipientFrom: 'page',
+        } as never,
+        label: 'Send',
+        tier: 'contact',
+        reason: 'contact needs a signature',
+        expiresAt: 0,
+      },
+    }
+    expect(lineFor(event)).toEqual({
+      role: 'approval',
+      label: 'Send',
+      recipient: '010-9876-5432',
+      pageOnlyRecipient: true,
+    })
+  })
+
   it('reports a blocked action as a note', () => {
     expect(lineFor({ type: 'blocked', label: 'Pay 5,000,000 won', tier: 'pay', reason: 'over cap' })).toEqual(
       {

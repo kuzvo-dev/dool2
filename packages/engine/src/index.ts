@@ -95,6 +95,13 @@ export {
   RECIPE_MIN_LIKE,
   recipeLikeness,
 } from './prompt.js'
+export {
+  type RecipientInput,
+  type RecipientReading,
+  readRecipient,
+  recipientIdentifiers,
+  type TypedValue,
+} from './recipient.js'
 export { RunController } from './run-controller.js'
 export { scriptedBrain } from './scripted-brain.js'
 export type { SideJobOptions, SideJobRequest, SideJobs } from './side-jobs.js'

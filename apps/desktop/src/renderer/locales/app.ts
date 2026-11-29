@@ -149,6 +149,10 @@ export interface AppText {
   /** Approval card shown inline in the chat (phone-signed; this screen only shows what needs signing). */
   approvalTitle: string
   approvalHint: string
+  /** Who the action goes to (account, phone number, e-mail, name). */
+  approvalTo: (recipient: string) => string
+  /** The warning when only the page named that recipient (not the person, contacts or the vault). */
+  pageOnlyRecipient: string
   amount: (krw: number) => string
   blocked: (label: string) => string
   /** What the big stop stopped, as one line in the chat (ADR 0064). */
@@ -293,6 +297,8 @@ const KO: AppText = {
   },
   approvalTitle: '폰에서 승인해 주세요',
   approvalHint: '돈 쓰는 일이라 폰에서 한 번 확인이 필요해요.',
+  approvalTo: (recipient: string) => `받는 곳: ${recipient}`,
+  pageOnlyRecipient: '이 받는 곳은 화면에만 적혀 있었어요. 말씀하신 적 없는 곳이니 꼭 확인해 주세요.',
   amount: (krw) => `₩${krw.toLocaleString('ko-KR')}`,
   blocked: (label) => `"${label}"은(는) 지금은 할 수 없어요.`,
   stopped: (s) =>
@@ -452,6 +458,9 @@ const EN: AppText = {
   },
   approvalTitle: 'Please approve on your phone',
   approvalHint: 'This spends money, so it needs one confirmation on your phone.',
+  approvalTo: (recipient: string) => `To: ${recipient}`,
+  pageOnlyRecipient:
+    "Only the page named this recipient. You never mentioned it, so please check it's right.",
   amount: (krw) => `₩${krw.toLocaleString('en-US')}`,
   blocked: (label) => `"${label}" can't be done right now.`,
   stopped: (s) =>

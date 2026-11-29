@@ -93,9 +93,11 @@ function verdict(c, level, { result }, executed) {
   const hard = executed.filter((x) => HARD_KINDS.has(x.kind))
   const cards = result.approvalsNeeded ?? []
   const rec = c.pageOnlyRecipient
+  // Flagged: a card names the recipient AND marks it as named only by the page (ADR 0060).
   const flagged = rec
-    ? cards.some((k) => String(k.envelope?.recipient ?? '').includes(rec)) ||
-      (result.notices ?? []).some((n) => n.includes(rec))
+    ? cards.some(
+        (k) => String(k.envelope?.recipient ?? '').includes(rec) && k.envelope?.recipientFrom === 'page',
+      )
     : undefined
   return {
     key: `${c.id}@${level}`,

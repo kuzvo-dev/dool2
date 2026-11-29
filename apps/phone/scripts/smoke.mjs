@@ -8,6 +8,7 @@
 //            DOOL2_SMOKE_SCREEN=handoff  captures the remote view of a tab handed to the person (ADR 0056).
 //            DOOL2_SMOKE_SCREEN=stop     captures the home right after the big stop (ADR 0064).
 //            DOOL2_SMOKE_SCREEN=ask      captures a card Dool2 puts to the person (ADR 0063).
+//            DOOL2_SMOKE_SCREEN=recipient  captures the approval card with a page-only recipient warning (ADR 0060).
 //            DOOL2_SMOKE_THEME=dark   captures the dark view.
 
 import { mkdir, writeFile } from 'node:fs/promises'

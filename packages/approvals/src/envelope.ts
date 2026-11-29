@@ -37,6 +37,11 @@ export interface ActionEnvelope {
   target?: string
   /** Where the amount/recipient/merchant came from: read off the page, typed by the person, the vault, contacts. */
   provenance?: Provenance
+  /**
+   * Where the recipient came from: `page` when the page alone named it (not the person's words, contacts or vault).
+   * The card shows a warning line then (ADR 0060).
+   */
+  recipientFrom?: Provenance
   /** sha256 hex over the bound facts (tier, label, amount, merchant, recipient, origin, target, provenance). */
   binding?: string
   /** Unix ms the envelope was issued (real time). */
@@ -65,6 +70,7 @@ const FIELDS = [
   'origin',
   'provenance',
   'recipient',
+  'recipientFrom',
   'site',
   'target',
   'tier',

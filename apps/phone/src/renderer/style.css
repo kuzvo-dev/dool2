@@ -316,3 +316,14 @@
   top: 72px;
   max-height: none;
 }
+
+/* A recipient only the page named (ADR 0060) */
+.sheet-warn {
+  margin: 4px 0 12px;
+  padding: 10px 12px;
+  border-radius: 12px;
+  background: var(--warn-bg);
+  color: var(--warn);
+  font-size: 14px;
+  line-height: 1.45;
+}
