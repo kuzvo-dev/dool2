@@ -1,0 +1,25 @@
+{
+  "paths": [
+    {
+      "name": "transit_s",
+      "url": "https://map.kakao.com/api/v1/mapsearch/mapq=",
+      "method": "GET",
+      "pick": "place.0",
+      "notes": "the page loads this itself (response URL regex //api/v1/mapsearch/map\\?q=/); try page.fetch on it with the page's own query"
+    },
+    {
+      "name": "transit_e",
+      "url": "https://map.kakao.com/api/v1/mapsearch/mapq=",
+      "method": "GET",
+      "pick": "place.0",
+      "notes": "the page loads this itself (response URL regex //api/v1/mapsearch/map\\?q=/); try page.fetch on it with the page's own query"
+    },
+    {
+      "name": "transit_found",
+      "url": "https://map.kakao.com/route/pubtrans.json",
+      "method": "GET",
+      "pick": "in_local.routes",
+      "notes": "the page loads this itself (response URL regex //route/pubtrans\\.json/); try page.fetch on it with the page's own query"
+    }
+  ]
+}

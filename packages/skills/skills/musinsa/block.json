@@ -1,0 +1,6 @@
+{
+  "loginMarkers": [
+    "아이디|비밀번호|간편 로그인|로그인/회원가입"
+  ],
+  "minIntervalSec": 1800
+}

@@ -1,0 +1,10 @@
+{
+  "paths": [
+    {
+      "name": "trains_raw",
+      "url": "https://korail.com/korail.com/web_s/",
+      "method": "GET",
+      "notes": "the page loads this itself (response URL regex /korail\\.com/web_s//); try page.fetch on it with the page's own query"
+    }
+  ]
+}
