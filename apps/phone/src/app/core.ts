@@ -272,6 +272,8 @@ export const PC_OPERATIONS: ReadonlySet<string> = new Set([
   'profile-clear',
   'screen',
   'remote',
+  'form',
+  'form-fill',
   'spending-cap',
   'device-change',
   'app-push',

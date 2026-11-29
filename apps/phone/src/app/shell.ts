@@ -663,6 +663,10 @@ function remoteView(v: Extract<Screen, { name: 'remote' }>) {
         back()
       },
       hostOf,
+      // Fields only (ADR 0084): the tab's text fields and buttons as a short phone form
+      form: () => void send({ kind: 'form', tabId: v.tabId }),
+      fill: (values, press) =>
+        void send({ kind: 'form-fill', tabId: v.tabId, values, ...(press ? { press } : {}) }),
     })
   }
   remoteUi.update(st.screenShot, fps())
