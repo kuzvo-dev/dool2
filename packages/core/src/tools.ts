@@ -125,10 +125,38 @@ export const TOOL_INPUT_SCHEMAS: Record<ToolName, ToolInputSchema> = {
   memory: {
     type: 'object',
     properties: {
-      op: { type: 'string', description: 'search or write.' },
-      text: { type: 'string', description: 'The query to search, or the note to write.' },
+      op: {
+        type: 'string',
+        enum: ['find', 'save', 'end'],
+        description:
+          'find: look up what Dool2 knows. save: keep one line. end: mark a done line as ended (canceled, completed).',
+      },
+      query: { type: 'string', description: 'find: the words to look for.' },
+      kind: {
+        type: 'string',
+        enum: ['fact', 'done', 'pref'],
+        description:
+          'fact: seen on a screen after logging in. done: an application, payment, booking, delivery or sign-up Dool2 made or confirmed. pref: the person’s own words about how they want things.',
+      },
+      what: {
+        type: 'string',
+        description: 'The name of the line, e.g. "2025 income". The same name replaces it.',
+      },
+      value: { type: 'string', description: 'The value. Never an ID number, card, account or password.' },
+      source: { type: 'string', description: 'fact: the site or service it was seen on.' },
+      asOf: {
+        type: 'string',
+        description: 'The date the value is true as of (YYYY-MM-DD), when the source says.',
+      },
+      nextCheckAt: {
+        type: 'string',
+        description:
+          'done: when to look after it next (delivery date, announcement date, cancellation deadline).',
+      },
+      id: { type: 'string', description: 'end: the line id from find.' },
     },
-    additionalProperties: true,
+    required: ['op'],
+    additionalProperties: false,
   },
 }
 
@@ -156,5 +184,9 @@ export const TOOLS: ToolSpec[] = [
   },
   { name: 'approve', description: 'Request a phone signature for a pay/contact/delete action.' },
   { name: 'task', description: 'Start or hand off a background task, or spawn a subagent.' },
-  { name: 'memory', description: 'Search or write the user memory.' },
+  {
+    name: 'memory',
+    description:
+      'What Dool2 knows: facts seen after logging in, what Dool2 did (applications, payments, bookings, deliveries) and the person’s own words about how they want things. Lines relevant to the request already ride in front of it; find looks further. Save a fact with its source and as-of date, and a done line with when to look after it next. Freshness is a judgment: yearly figures go stale when the next year’s come out, lists in a few days, this month’s in a day.',
+  },
 ]

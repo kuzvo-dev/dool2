@@ -35,6 +35,7 @@ import {
 import { maskSecretsInText } from '@dool2/vault'
 import { type ActionClassifier, defaultClassify, type SafeWritePolicy } from './classify.js'
 import { isSubmitKey } from './effects.js'
+import { type MemoryToolContext, runMemoryTool } from './memory.js'
 
 /** One decision the gate made while a tool ran, for the activity log / dashboard. */
 export interface GateDecisionLog {
@@ -96,6 +97,11 @@ export interface ToolRuntimeOptions {
   prelude?: string
   /** Data code passed to `__dool2_note` (recipe hits and misses, ADR 0055), with the code call id. */
   onNote?: (note: unknown, callId: string) => void
+  /**
+   * What Dool2 knows (ADR 0061): the ledger the `memory` tool reads and writes, and who said what (the provenance
+   * check for prefs). Omitted → the `memory` tool says no ledger is attached.
+   */
+  memory?: Omit<MemoryToolContext, 'now'>
 }
 
 /** The page node an acting call targeted, as the latest snapshot named it, and the page it was on. */
@@ -363,8 +369,18 @@ export function createToolRuntime(opts: ToolRuntimeOptions): ToolRuntime {
         }
       case 'task':
         return { id: call.id, content: `Noted task: ${fieldOf(call.args, 'title') ?? stringify(call.args)}` }
-      case 'memory':
-        return { id: call.id, content: `Memory op recorded: ${stringify(call.args)}` }
+      case 'memory': {
+        if (!opts.memory) {
+          return {
+            id: call.id,
+            content:
+              'No memory ledger is attached in this session, so nothing was found or saved. The answer may be on the person’s accounts, mail, connected services or files.',
+            isError: true,
+          }
+        }
+        const r = runMemoryTool(call.args, { ...opts.memory, now })
+        return { id: call.id, content: maskSecretsInText(r.content), ...(r.isError ? { isError: true } : {}) }
+      }
       default:
         return { id: call.id, content: `Unknown tool: ${String(call.name)}`, isError: true }
     }

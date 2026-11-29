@@ -50,6 +50,10 @@ contextBridge.exposeInMainWorld('dool2', {
   onHandoff: (cb: (change: unknown) => void): void => {
     ipcRenderer.on('dool2:handoff', (_e, change) => cb(change))
   },
+  /** What Dool2 knows (ADR 0061): every ledger line (the daemon's GET /memory). */
+  memory: (): Promise<unknown> => ipcRenderer.invoke('dool2:memory'),
+  /** Delete one line (the daemon's DELETE /memory/<id>). */
+  forgetMemory: (id: string): Promise<boolean> => ipcRenderer.invoke('dool2:forget-memory', id),
   /** Each daemon event during a turn (already safe to show; the renderer maps it to a line). */
   onEvent: (cb: (event: unknown) => void): void => {
     ipcRenderer.on('dool2:event', (_e, event) => cb(event))

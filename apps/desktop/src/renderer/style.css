@@ -503,6 +503,28 @@ body {
   color: var(--brand-text);
 }
 
+/* what Dool2 knows (folded under My Dool2) */
+.memory-list,
+.memory-group {
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+}
+.memory-list {
+  gap: 16px;
+}
+.memory-kind {
+  font: var(--text-caption);
+  font-weight: 650;
+  color: var(--ink-muted);
+}
+.memory-row .draft-learned {
+  color: var(--ink);
+}
+.memory-row .draft-host {
+  font-family: inherit;
+}
+
 /* ── Right pane: Dool2's screen ─────────────────────────── */
 .panel {
   display: flex;

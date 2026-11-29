@@ -53,6 +53,31 @@ export type {
   RoundSettings,
 } from './hooks.js'
 export { composeHooks } from './hooks.js'
+export type {
+  MemoryEntry,
+  MemoryKind,
+  MemoryRetriever,
+  MemoryStore,
+  MemoryToolContext,
+  MemoryWrite,
+  WriteCheck,
+} from './memory.js'
+export {
+  checkMemoryWrite,
+  InMemoryMemoryStore,
+  isoDay,
+  keywordRetriever,
+  MEMORY_KINDS,
+  memoryBlock,
+  memoryLine,
+  memoryTokens,
+  mergeEntry,
+  parseWhen,
+  relevantMemory,
+  runMemoryTool,
+  saidByPerson,
+  sameName,
+} from './memory.js'
 export type { ModelProfile, ModelRole } from './models.js'
 export { DEFAULT_PROFILE, MODEL_PROFILES, modelForRole, profileFor, SIDE_ROLES } from './models.js'
 export type { AssembledPrompt, AssembleOptions, EngineSkill, InjectedSkill, PromptContext } from './prompt.js'

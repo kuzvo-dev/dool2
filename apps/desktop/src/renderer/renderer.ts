@@ -16,6 +16,7 @@
 
 import type { AgentdEvent, HandoffChange } from '@dool2/agentd'
 import type { AutonomyLevel } from '@dool2/core'
+import type { MemoryEntry } from '@dool2/engine'
 import type { Lang } from '@dool2/i18n'
 import {
   coverageText,
@@ -29,6 +30,7 @@ import { LEVELS } from './levels.js'
 import { lineFor, type UiLine } from './lines.js'
 import { type AppText, appText, type Tab } from './locales/app.js'
 import { seedDevice, seedNextUp, seedNow, seedScreen, seedThread } from './locales/seed.js'
+import { memoryGroups } from './memory.js'
 
 /** One pending approval card from the daemon (agentd.pending()); only the public facts reach the screen. */
 interface PendingCard {
@@ -56,6 +58,8 @@ interface Dool2Api {
   handoffInput(tabId: number, input: unknown): Promise<unknown>
   handoffDone(tabId: number): Promise<boolean>
   onHandoff(cb: (change: HandoffChange) => void): void
+  memory(): Promise<MemoryEntry[]>
+  forgetMemory(id: string): Promise<boolean>
   onEvent(cb: (event: AgentdEvent) => void): void
   onBrowserFrame(cb: (dataUrl: string | null) => void): void
   onUserMessage(cb: (text: string) => void): void
@@ -473,6 +477,8 @@ function levelOption(lvl: AutonomyLevel, current: AutonomyLevel): HTMLButtonElem
 }
 
 let currentLevel: AutonomyLevel = 'ask'
+/** The tab/section the smoke run screenshots (DOOL2_SMOKE_VIEW). */
+let smokeView = ''
 
 function meView(): HTMLElement {
   const view = el('div', 'me-view')
@@ -490,8 +496,48 @@ function meView(): HTMLElement {
   review.id = 'review-sec'
   review.append(el('h3', undefined, t.review.title), el('p', 'sub', t.review.intro))
   review.append(el('div', 'drafts', el('div', 'draft-status', t.review.empty)))
-  view.append(level, pair, review)
+  // What Dool2 knows (ADR 0061): the ledger lines, each with a delete button.
+  const memory = el('section', 'me-sec')
+  memory.id = 'memory-sec'
+  memory.append(el('h3', undefined, t.memory.title), el('p', 'sub', t.memory.intro))
+  memory.append(el('div', 'memory-list', el('div', 'draft-status', t.memory.empty)))
+  view.append(level, pair, memory, review)
   return view
+}
+
+async function renderMemory(): Promise<void> {
+  const host = document.querySelector('#memory-sec .memory-list')
+  if (!host) return
+  const entries = await api.memory().catch(() => [] as MemoryEntry[])
+  const groups = memoryGroups(entries, t)
+  if (groups.length === 0) {
+    host.replaceChildren(el('div', 'draft-status', t.memory.empty))
+    return
+  }
+  host.replaceChildren(
+    ...groups.map((g) => {
+      const box = el('div', 'memory-group')
+      box.append(el('div', 'memory-kind', g.title))
+      for (const row of g.rows) {
+        const card = el('div', 'draft memory-row')
+        const head = el('div', 'draft-head', el('div', 'draft-name', row.what))
+        if (row.badge) head.append(el('span', 'draft-marker', row.badge))
+        const remove = el('button', 'btn-ghost sm', t.memory.remove)
+        remove.type = 'button'
+        remove.addEventListener('click', () => {
+          void api.forgetMemory(row.id).then(() => renderMemory())
+        })
+        card.append(
+          head,
+          el('div', 'draft-learned', row.value),
+          el('div', 'draft-host', row.meta),
+          el('div', 'draft-actions', remove),
+        )
+        box.append(card)
+      }
+      return box
+    }),
+  )
 }
 
 function renderMe(level?: AutonomyLevel): void {
@@ -500,6 +546,9 @@ function renderMe(level?: AutonomyLevel): void {
   center.className = 'center-view'
   center.replaceChildren(meView())
   void renderPairing()
+  void renderMemory().then(() => {
+    if (smokeView === 'memory') document.getElementById('memory-sec')?.scrollIntoView()
+  })
   void drafts.setOpen(true).then(() => renderDrafts())
 }
 
@@ -745,7 +794,8 @@ async function main(): Promise<void> {
   smokeRun = config.smoke && config.view === 'handoff'
   renderCenter()
   // The smoke run can open a specific tab to screenshot it (DOOL2_SMOKE_VIEW=me opens the pairing screen).
-  if (config.view === 'me') setTab('me')
+  smokeView = config.view
+  if (config.view === 'me' || config.view === 'memory') setTab('me')
 
   api.onEvent((event) => {
     if (drafts.noteEvent(event)) {

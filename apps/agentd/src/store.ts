@@ -4,6 +4,8 @@
 //   - the paired phone device key (Agentd) and the v1 paired phones (LegacyPhoneLink): public keys only;
 //   - the daemon's own relay identity, so phones paired before a restart still reach it (private keys, sealed);
 //   - the services the person marked connected;
+//   - what Dool2 knows (ADR 0061): the memory ledger — facts, done items, prefs. Never secrets: writes that look like
+//     one are refused before they reach here (engine memory.ts);
 //   - the vault items. Every secret (password, TOTP seed, PIN, card) is sealed with AES-256-GCM before it is written;
 //     only non-secret fields (id, kind, site, username, label, policy, times) are stored in the clear.
 //
@@ -14,6 +16,7 @@
 import { createCipheriv, createDecipheriv, randomBytes } from 'node:crypto'
 import { chmodSync, existsSync, mkdirSync, readFileSync, writeFileSync } from 'node:fs'
 import { join } from 'node:path'
+import { type MemoryEntry, type MemoryStore, type MemoryWrite, mergeEntry, sameName } from '@dool2/engine'
 import type { VaultItem } from '@dool2/vault'
 
 /** Where the vault key comes from. The seam for an OS-keychain provider. */
@@ -95,6 +98,13 @@ const SCHEMA = `
     secret BLOB NOT NULL,
     created_at INTEGER NOT NULL,
     last_used_at INTEGER
+  );
+  CREATE TABLE IF NOT EXISTS memory (
+    id TEXT PRIMARY KEY,
+    kind TEXT NOT NULL,
+    what TEXT NOT NULL,
+    data TEXT NOT NULL,
+    updated_at INTEGER NOT NULL
   );
 `
 
@@ -187,6 +197,35 @@ export class DaemonStore {
   setConnected(serviceId: string, on: boolean): void {
     if (on) this.#db.prepare('INSERT OR IGNORE INTO connected (service_id) VALUES (?)').run(serviceId)
     else this.#db.prepare('DELETE FROM connected WHERE service_id = ?').run(serviceId)
+  }
+
+  // --- what Dool2 knows (ADR 0061) ----------------------------------------------------------------------------------
+
+  /** The memory ledger over this store, as the engine's MemoryStore port. */
+  memoryStore(): MemoryStore {
+    const db = this.#db
+    const list = (): MemoryEntry[] =>
+      (db.prepare('SELECT data FROM memory ORDER BY updated_at DESC').all() as { data: string }[]).map(
+        (r) => JSON.parse(r.data) as MemoryEntry,
+      )
+    return {
+      list,
+      upsert(write: MemoryWrite, now: number): MemoryEntry {
+        const prev = list().find((e) => e.kind === write.kind && sameName(e.what, write.what))
+        const entry = mergeEntry(prev, write, now, () => `m${randomBytes(6).toString('hex')}`)
+        db.prepare(
+          `INSERT INTO memory (id, kind, what, data, updated_at) VALUES (?, ?, ?, ?, ?)
+           ON CONFLICT(id) DO UPDATE SET kind = excluded.kind, what = excluded.what, data = excluded.data,
+           updated_at = excluded.updated_at`,
+        ).run(entry.id, entry.kind, entry.what, JSON.stringify(entry), entry.updatedAt)
+        return entry
+      },
+      remove(id: string): boolean {
+        const had = db.prepare('SELECT 1 AS x FROM memory WHERE id = ?').get(id) !== undefined
+        db.prepare('DELETE FROM memory WHERE id = ?').run(id)
+        return had
+      },
+    }
   }
 
   // --- vault items (secrets sealed at rest) ------------------------------------------------------------------------

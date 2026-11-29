@@ -41,6 +41,7 @@ import {
 } from './context.js'
 import { type FinishVerdict, finishCheckHooks, type TaskContract } from './finish-check.js'
 import { composeHooks, type LoopContext, type LoopHooks, type Message } from './hooks.js'
+import { type MemoryRetriever, type MemoryStore, memoryBlock, relevantMemory } from './memory.js'
 import { profileFor } from './models.js'
 import { assembleSystemPrompt, type EngineSkill, type InjectedSkill } from './prompt.js'
 import { RunController } from './run-controller.js'
@@ -131,6 +132,11 @@ export interface EngineOptions {
   finishCheck?: boolean | { maxContinues?: number }
   /** Prompt-cache accounting across turns. The daemon keeps one per session; omitted → one per turn. */
   cache?: CacheTracker
+  /**
+   * What Dool2 knows (ADR 0061). At turn start the lines relevant to the request are put before it, wrapped as
+   * retrieved data; the `memory` tool reads and writes the same ledger.
+   */
+  memory?: { store: MemoryStore; retriever?: MemoryRetriever; limit?: number }
 }
 
 /** One entry in the turn transcript: the brain's events, the tool results, and gate notices, in order. */
@@ -154,6 +160,8 @@ export type TranscriptItem =
   | { kind: 'metric'; metric: BrainMetric }
   /** A recipe (ADR 0055) was offered on this message, or its replay reached the end (hit) or stopped (miss). */
   | ({ kind: 'recipe' } & RecipeEvent)
+  /** The ledger lines injected at turn start (ADR 0061), by id. */
+  | { kind: 'memory'; ids: string[] }
   | { kind: 'turn_end'; stop: 'done' | 'tool' | 'error' | 'aborted' }
 
 /**
@@ -365,9 +373,24 @@ export async function runTurn(opts: EngineOptions, request: TurnRequest): Promis
       })
     }
   }
+  // Everything the person said in this conversation: the provenance check for a pref (ADR 0061). Steering adds to it.
+  const personWords: string[] = [
+    ...(request.history ?? []).filter((m) => m.role === 'user').map((m) => m.content),
+    request.message,
+  ]
+  const now = opts.now ?? Date.now
 
   const runtime = createToolRuntime({
     bridges: opts.bridges,
+    ...(opts.memory
+      ? {
+          memory: {
+            store: opts.memory.store,
+            personWords: () => personWords,
+            ...(opts.memory.retriever ? { retriever: opts.memory.retriever } : {}),
+          },
+        }
+      : {}),
     ...(opts.level !== undefined ? { level: opts.level } : {}),
     ...(classify !== undefined ? { classify } : {}),
     ...(prelude !== undefined ? { prelude } : {}),
@@ -380,7 +403,24 @@ export async function runTurn(opts: EngineOptions, request: TurnRequest): Promis
 
   // History first (the back-and-forth so far), then the new user message last. Empty/absent history => a single-message
   // turn. The brain never sees tool JSON or secrets here — history is only the visible chat text.
-  let messages: Message[] = [...(request.history ?? []), { role: 'user', content: request.message }]
+  // What Dool2 knows that bears on this request rides in front of it, wrapped as retrieved data (ADR 0061). It sits in
+  // the last user message, after the cached prefix, so the prompt cache is untouched.
+  let firstUser = request.message
+  if (opts.memory) {
+    try {
+      const lines = relevantMemory(opts.memory.store, `${request.message} ${request.url ?? ''}`, now(), {
+        ...(opts.memory.retriever ? { retriever: opts.memory.retriever } : {}),
+        ...(opts.memory.limit !== undefined ? { limit: opts.memory.limit } : {}),
+      })
+      if (lines.length > 0) {
+        firstUser = `${memoryBlock(lines, now())}\n\n${request.message}`
+        emit({ kind: 'memory', ids: lines.map((l) => l.id) })
+      }
+    } catch {
+      // A ledger that fails to read never breaks the turn; the `memory` tool reports its own errors.
+    }
+  }
+  let messages: Message[] = [...(request.history ?? []), { role: 'user', content: firstUser }]
   const evidence: { call: ToolCall; result: ToolResult }[] = []
   const ctx = (): LoopContext => ({ round, messages, request: request.message, signal: controller.signal })
 
@@ -400,6 +440,7 @@ export async function runTurn(opts: EngineOptions, request: TurnRequest): Promis
 
   const injectSteering = (texts: string[]): void => {
     for (const text of texts) {
+      personWords.push(text)
       emit({ kind: 'steer', text })
       messages.push({ role: 'user', content: text })
     }
@@ -456,6 +497,7 @@ export async function runTurn(opts: EngineOptions, request: TurnRequest): Promis
             deliver
               ? (text) => {
                   if (!deliver(text)) return false
+                  personWords.push(text)
                   emit({ kind: 'steer', text })
                   messages.push({ role: 'user', content: text })
                   return true

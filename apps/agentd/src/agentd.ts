@@ -34,10 +34,16 @@ import {
   type ActionClassifier,
   type ApprovalOutcome,
   CacheTracker,
+  checkMemoryWrite,
   createSideJobs,
   defaultClassify,
   type EngineSkill,
   type GateDecisionLog,
+  InMemoryMemoryStore,
+  type MemoryEntry,
+  type MemoryRetriever,
+  type MemoryStore,
+  type MemoryWrite,
   type ProgressPhase,
   type RecipeEvent,
   type RefinedAction,
@@ -149,6 +155,8 @@ export type AgentdEvent =
       why: HandoffWhy
       outcome?: HandoffEnd['outcome']
     }
+  /** Lines of what Dool2 knows that were put in front of the request (ADR 0061), by id. */
+  | { type: 'memory'; ids: string[] }
   | { type: 'turn_end'; stop: TurnResult['stop'] }
 
 /** What the phone needs to sign an action: the exact envelope and its hash, plus the facts to show the user. */
@@ -267,6 +275,14 @@ export interface AgentdOptions {
    * person's input; omitted -> one without a browser (the tab is still gated, there is just nothing to show).
    */
   handoff?: HandoffController
+  /**
+   * What Dool2 knows (ADR 0061): the ledger (the daemon store's SQLite table in the app; in memory by default). The
+   * relevant lines ride in front of each request and the `memory` tool reads/writes it; memory()/forget()/remember()
+   * are the same ledger for the memory screen.
+   */
+  memory?: MemoryStore
+  /** Replaces the local keyword ranking (an embedding engine). */
+  memoryRetriever?: MemoryRetriever
 }
 
 /** The phone-signed one-time consent that unlocks full-auto: the exact envelope the phone signed plus its signature. */
@@ -377,9 +393,13 @@ export class Agentd {
   readonly #model: string | undefined
   readonly #recipes: RecipeBook | undefined
   readonly #handoff: HandoffController
+  readonly #memory: MemoryStore
+  readonly #memoryRetriever: MemoryRetriever | undefined
 
   constructor(opts: AgentdOptions) {
     this.#recipes = opts.recipes
+    this.#memory = opts.memory ?? new InMemoryMemoryStore()
+    this.#memoryRetriever = opts.memoryRetriever
     this.#brain = opts.brain
     this.#sideJobs = createSideJobs(opts.brain, opts.model !== undefined ? { model: opts.model } : {})
     this.#finishCheck = opts.finishCheck === true
@@ -616,6 +636,47 @@ export class Agentd {
     return this.#learn?.store.coverage()
   }
 
+  // --- what Dool2 knows (ADR 0061): the memory screen's API, the same ledger the `memory` tool uses ---------------
+
+  /** Every ledger line, newest first. */
+  memory(): MemoryEntry[] {
+    return this.#memory.list().sort((a, b) => b.updatedAt - a.updatedAt)
+  }
+
+  /** Delete one line (the person's choice on the memory screen). */
+  forget(id: string): boolean {
+    return this.#memory.remove(id)
+  }
+
+  /**
+   * Add or replace a line from the memory screen. Written by the person, so a pref needs no provenance check; the
+   * secret check still applies (the vault keeps those).
+   */
+  remember(write: Omit<MemoryWrite, 'by'>): { ok: true; entry: MemoryEntry } | { ok: false; reason: string } {
+    const w: MemoryWrite = { ...write, by: 'person' }
+    const check = checkMemoryWrite(w, [])
+    if (!check.ok) return check
+    return { ok: true, entry: this.#memory.upsert(w, this.#now()) }
+  }
+
+  /** Change whether the proactive check looks after a done line (ADR 0061). */
+  setWatch(id: string, watch: boolean): boolean {
+    const line = this.#memory.list().find((e) => e.id === id)
+    if (!line || line.kind !== 'done') return false
+    this.#memory.upsert(
+      {
+        kind: line.kind,
+        what: line.what,
+        value: line.value,
+        ...(line.source ? { source: line.source } : {}),
+        watch,
+        by: line.by,
+      },
+      this.#now(),
+    )
+    return true
+  }
+
   /**
    * Run one turn. The engine drives the brain, the code hand, and the gate; Agentd then turns each `approvalNeeded`
    * into a signable ActionEnvelope + PendingApproval and streams every event through `onEvent`.
@@ -666,6 +727,10 @@ export class Agentd {
           cache: this.#cache,
           sideJobs: this.#sideJobs,
           finishCheck: this.#finishCheck,
+          memory: {
+            store: this.#memory,
+            ...(this.#memoryRetriever ? { retriever: this.#memoryRetriever } : {}),
+          },
           ...(this.#model !== undefined ? { model: this.#model } : {}),
           ...(approvedForTurn.length > 0 ? { approved: approvedForTurn } : {}),
           ...(this.#approvalTtlMs !== undefined ? { approvalTtlMs: this.#approvalTtlMs } : {}),
@@ -1008,6 +1073,8 @@ function toTranscriptEvent(item: TranscriptItem | StatusItem): AgentdEvent {
       const { kind: _kind, ...event } = item
       return { type: 'recipe', ...event }
     }
+    case 'memory':
+      return { type: 'memory', ids: item.ids }
     case 'turn_end':
       return { type: 'turn_end', stop: item.stop === 'tool' ? 'done' : item.stop }
   }

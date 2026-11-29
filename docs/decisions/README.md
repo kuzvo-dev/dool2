@@ -60,6 +60,7 @@ We record decisions that affect the structure of the project, together with why 
 | [0054](0054-resident-claude-brain.md) | The Claude brain keeps one program per conversation segment and takes messages mid-turn | Accepted |
 | [0055](0055-recipes-v2-replay.md) | Recipes v2: keep the code that got a request done, and run it whole on the next one | Accepted |
 | [0056](0056-tab-handoff.md) | Hand one tab to the person for a CAPTCHA or an identity check | Accepted |
+| [0061](0061-memory-ledger-v2.md) | What Dool2 knows: one ledger of facts, done items and the person's words; only relevant lines are injected, as data | Accepted |
 
 ## How to write a new decision
 

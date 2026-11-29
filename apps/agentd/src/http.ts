@@ -17,6 +17,10 @@
 //   POST /approve { hash, signature } -> the ApproveResult (phone signature verified + consumed)
 //   GET  /pending                     -> the approval cards still awaiting a signature
 //   GET  /drafts                      -> the review-pending learned site-skill drafts + the library coverage KPIs
+//   GET  /memory                      -> what Dool2 knows (ADR 0061): every ledger line, newest first
+//   POST /memory { kind, what, value, source?, nextCheckAt? } -> add/replace a line the person wrote
+//   POST /memory/watch { id, watch }  -> whether the proactive check looks after a done line
+//   DELETE /memory/<id>               -> delete a line
 //
 // Streaming uses Server-Sent Events: each AgentdEvent is written as it is emitted, so a client (the desktop app, or a
 // phone watching) sees text and tool calls live. Secrets never appear in any event or response.
@@ -120,6 +124,42 @@ async function handle(
   // The learn-by-watching review surface: the review-pending site-skill drafts + the library KPIs for the dashboard.
   if (req.method === 'GET' && path === '/drafts') {
     return void sendJson(res, 200, { drafts: opts.agentd.drafts(), coverage: opts.agentd.coverage() })
+  }
+
+  // What Dool2 knows (ADR 0061): the memory screen and the `memory` tool share this ledger.
+  if (req.method === 'GET' && path === '/memory') {
+    return void sendJson(res, 200, { entries: opts.agentd.memory() })
+  }
+  if (req.method === 'POST' && path === '/memory/watch') {
+    const body = await readJson(req)
+    if (typeof body.id !== 'string' || typeof body.watch !== 'boolean') {
+      return void sendJson(res, 400, { error: 'id and watch are required' })
+    }
+    const ok = opts.agentd.setWatch(body.id, body.watch)
+    return void sendJson(res, ok ? 200 : 404, { ok })
+  }
+  if (req.method === 'POST' && path === '/memory') {
+    const body = await readJson(req)
+    const kind = body.kind
+    if (kind !== 'fact' && kind !== 'done' && kind !== 'pref') {
+      return void sendJson(res, 400, { error: 'kind must be fact, done or pref' })
+    }
+    if (typeof body.what !== 'string' || typeof body.value !== 'string') {
+      return void sendJson(res, 400, { error: 'what and value are required' })
+    }
+    const nextCheckAt = typeof body.nextCheckAt === 'number' ? body.nextCheckAt : undefined
+    const result = opts.agentd.remember({
+      kind,
+      what: body.what,
+      value: body.value,
+      ...(typeof body.source === 'string' ? { source: body.source } : {}),
+      ...(nextCheckAt !== undefined ? { nextCheckAt } : {}),
+    })
+    return void sendJson(res, result.ok ? 200 : 400, result)
+  }
+  if (req.method === 'DELETE' && path.startsWith('/memory/')) {
+    const ok = opts.agentd.forget(decodeURIComponent(path.slice('/memory/'.length)))
+    return void sendJson(res, ok ? 200 : 404, { ok })
   }
 
   // Autonomy level change (ADR 0047). Raising to full-auto requires a phone-signed consent in the body; ask/auto do
