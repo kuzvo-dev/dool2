@@ -26,7 +26,7 @@ export function mcpAllowedToolNames(): string[] {
 export interface McpBinding {
   /** The executable the CLI launches as its stdio MCP server (the byte-pump bridge). */
   command: string
-  /** The arguments to that command (the bridge script + the daemon socket endpoint). */
+  /** The arguments to that command (the bridge script, the daemon socket endpoint, and the path of the 0600 per-turn token file). */
   args: string[]
   /** Stop the server and release the socket. Called when the turn ends. */
   close(): Promise<void> | void
@@ -43,7 +43,7 @@ export const defaultMcpConnector: McpConnector = async (handler) => {
   const server = await createMcpSocketServer(handler)
   return {
     command: process.execPath,
-    args: [stdioBridgePath(), server.endpoint],
+    args: [stdioBridgePath(), server.endpoint, server.tokenFile],
     close: () => server.close(),
   }
 }
@@ -78,7 +78,10 @@ export function claudeMcpArgs(binding: McpBinding): string[] {
 
 /**
  * Codex flags to attach the MCP server via its `-c key=value` config overrides (TOML paths under `mcp_servers.<name>`).
- * Kept here as the single source so a Codex change is a one-line edit; verified against the pinned Codex build.
+ * Kept here as the single source so a Codex change is a one-line edit. `required=true` makes Codex fail to start when
+ * Dool2's tools cannot (never a run with no Dool2 tools). `default_tools_approval_mode="approve"` lets Dool2's tools run
+ * without Codex's own approval step: Dool2 asks the person itself (approval cards, the phone signature), and under
+ * `approval_policy="never"` Codex otherwise fails every call it would have asked about (checked on Codex 0.169.0).
  */
 export function codexMcpArgs(binding: McpBinding): string[] {
   const base = `mcp_servers.${DOOL2_MCP_SERVER_NAME}`
@@ -87,5 +90,9 @@ export function codexMcpArgs(binding: McpBinding): string[] {
     `${base}.command=${JSON.stringify(binding.command)}`,
     '-c',
     `${base}.args=${JSON.stringify(binding.args)}`,
+    '-c',
+    `${base}.required=true`,
+    '-c',
+    `${base}.default_tools_approval_mode="approve"`,
   ]
 }

@@ -6,6 +6,8 @@
 //
 //   - 'claude' / 'codex' : the official subscription CLI the user already installed and signed in to. We never touch
 //                          its auth; ready() runs the CLI's own cheap status command (offline-safe) to gate it.
+//                          'codex' is experimental (its built-in exec tool cannot be fully switched off) and is only
+//                          built with an explicit opt-in: DOOL2_BRAIN_EXPERIMENTAL=1.
 //   - 'pi'               : the API-key path (@dool2/brain-pi), which needs the user's own key.
 //   - 'demo' (default)   : the scripted, offline demo brain — nothing configured keeps the offline smoke working.
 //
@@ -14,7 +16,7 @@
 
 import { createClaudeBrain } from '@dool2/brain-claude'
 import type { SpawnCli, WhichFn } from '@dool2/brain-cli-util'
-import { createCodexBrain } from '@dool2/brain-codex'
+import { CODEX_BRAIN_EXPERIMENTAL, createCodexBrain } from '@dool2/brain-codex'
 import { createPiBrain } from '@dool2/brain-pi'
 import type { Brain } from '@dool2/brains'
 import type { TurnEvent } from '@dool2/core'
@@ -38,6 +40,8 @@ export interface BrainConfig {
   baseUrl?: string
   /** The pi wire shape. Defaults to 'anthropic'. */
   provider?: BrainProvider
+  /** Opt in to experimental brains (today: 'codex'). Never on by default. */
+  experimental?: boolean
 }
 
 /** The model the pi brain requests when none is configured. The user overrides it with DOOL2_MODEL. */
@@ -67,6 +71,7 @@ export function brainConfigFromEnv(env: NodeJS.ProcessEnv = process.env): BrainC
     ...(normalizeProvider(env.DOOL2_BRAIN_PROVIDER)
       ? { provider: normalizeProvider(env.DOOL2_BRAIN_PROVIDER) }
       : {}),
+    ...(isOn(env.DOOL2_BRAIN_EXPERIMENTAL) ? { experimental: true } : {}),
   }
 }
 
@@ -83,6 +88,11 @@ export function chooseBrain(config: BrainConfig = {}, deps: ChooseBrainDeps = {}
     case 'claude':
       return createClaudeBrain(cliOptions(config, deps))
     case 'codex':
+      if (CODEX_BRAIN_EXPERIMENTAL && !config.experimental) {
+        throw new Error(
+          'DOOL2_BRAIN=codex is experimental: Codex keeps a built-in command tool that cannot be fully switched off, so Dool2 aborts any turn that uses it. Set DOOL2_BRAIN_EXPERIMENTAL=1 to try it anyway, or use DOOL2_BRAIN=claude or =pi.',
+        )
+      }
       return createCodexBrain(cliOptions(config, deps))
     case 'pi': {
       const apiKey = config.apiKey?.trim()
@@ -151,6 +161,10 @@ function normalizeChoice(v: string | undefined): BrainChoice {
     default:
       return 'demo'
   }
+}
+
+function isOn(v: string | undefined): boolean {
+  return /^(1|true|yes|on)$/i.test((v ?? '').trim())
 }
 
 function normalizeProvider(v: string | undefined): BrainProvider | undefined {

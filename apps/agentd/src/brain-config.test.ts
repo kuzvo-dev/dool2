@@ -47,10 +47,23 @@ describe('chooseBrain: config -> Brain', () => {
     expect(brain.label).toBe('Claude Code')
   })
 
-  it("'codex' builds the Codex adapter", () => {
-    const brain = chooseBrain({ brain: 'codex' }, { which: async () => undefined })
+  it("'codex' builds the Codex adapter only with the experimental opt-in", () => {
+    const brain = chooseBrain({ brain: 'codex', experimental: true }, { which: async () => undefined })
     expect(brain.id).toBe('codex')
     expect(brain.label).toBe('Codex')
+  })
+
+  it("'codex' without the opt-in is refused with an actionable error", () => {
+    expect(() => chooseBrain({ brain: 'codex' }, { which: async () => undefined })).toThrow(
+      /experimental.*DOOL2_BRAIN_EXPERIMENTAL=1/s,
+    )
+  })
+
+  it('reads the experimental opt-in from the env', () => {
+    expect(
+      brainConfigFromEnv({ DOOL2_BRAIN: 'codex', DOOL2_BRAIN_EXPERIMENTAL: '1' } as NodeJS.ProcessEnv),
+    ).toEqual({ brain: 'codex', experimental: true })
+    expect(brainConfigFromEnv({ DOOL2_BRAIN: 'codex' } as NodeJS.ProcessEnv)).toEqual({ brain: 'codex' })
   })
 
   it("'pi' with an API key builds the API-key adapter", () => {
@@ -122,7 +135,7 @@ describe('chooseBrain: claude/codex availability is gated by ready()', () => {
   })
 
   it('reports NOT installed (ready false) when the binary is not found, without crashing', async () => {
-    const brain = chooseBrain({ brain: 'codex' }, { which: async () => undefined })
+    const brain = chooseBrain({ brain: 'codex', experimental: true }, { which: async () => undefined })
     expect(await brain.ready()).toBe(false)
     // run() surfaces a clean error turn rather than throwing
     const events = await collect(brain.run({ system: '', messages: [{ role: 'user', content: 'hi' }] }, noop))

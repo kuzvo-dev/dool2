@@ -1,0 +1,8 @@
+{"id":"0","msg":{"type":"task_started"}}
+{"id":"0","msg":{"type":"agent_reasoning_delta","delta":"Read the page."}}
+{"id":"0","msg":{"type":"agent_message_delta","delta":"Let me look. "}}
+{"id":"0","msg":{"type":"mcp_tool_call_begin","call_id":"call_1","invocation":{"server":"dool2","tool":"code","arguments":{"code":"1+1"}}}}
+{"id":"0","msg":{"type":"mcp_tool_call_end","call_id":"call_1","invocation":{"server":"dool2","tool":"code","arguments":{"code":"1+1"}},"result":{"Ok":{"content":[{"type":"text","text":"2"}]}}}}
+{"id":"0","msg":{"type":"agent_message_delta","delta":"It is 2."}}
+{"id":"0","msg":{"type":"agent_message","message":"Let me look. It is 2."}}
+{"id":"0","msg":{"type":"task_complete","last_agent_message":"It is 2."}}

@@ -27,7 +27,9 @@ export {
 } from './server.js'
 export {
   createMcpSocketServer,
+  MCP_AUTH_PREFIX,
   type McpSocketServer,
+  readMcpToken,
   runStdioBridge,
   stdioBridgePath,
 } from './socket.js'

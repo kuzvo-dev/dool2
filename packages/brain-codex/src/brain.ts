@@ -16,6 +16,13 @@ export function codexLoggedIn(out: string, code: number | null): boolean {
   return !/not logged in|logged out|please run .*login/i.test(out)
 }
 
+/**
+ * The Codex brain is experimental: Codex's built-in exec and patch tools cannot be fully switched off by a user, so
+ * Dool2 relies on the read-only sandbox plus aborting the turn on any built-in tool event (parse.ts). The daemon only
+ * builds it on an explicit opt-in; it is never offered by default.
+ */
+export const CODEX_BRAIN_EXPERIMENTAL = true
+
 export function createCodexBrain(opts: CodexBrainOptions = {}): Brain {
   return createCliBrain(
     {
@@ -24,7 +31,11 @@ export function createCodexBrain(opts: CodexBrainOptions = {}): Brain {
       binaryName: CODEX_BINARY,
       buildArgs: buildCodexArgs,
       buildStdin: buildCodexStdin,
-      makeParser: makeCodexParser,
+      makeParser: (parserOpts) =>
+        makeCodexParser({
+          ...parserOpts,
+          ...(opts.onPolicyViolation ? { onPolicyViolation: opts.onPolicyViolation } : {}),
+        }),
       mcpArgs: codexMcpArgs,
       statusArgs: ['login', 'status'],
       parseStatus: codexLoggedIn,
