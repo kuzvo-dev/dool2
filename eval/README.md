@@ -56,3 +56,45 @@ around v1 connectors and conversation APIs. The ones that still make sense with 
 the code sandbox) are ported with a `v1` field: web lookups, shopping, travel, bookings, honest not-found answers
 and small talk. Mail, calendar, memory, reminders and connection requests are left out until v2 has those tools.
 Multi-turn follow-ups ("the second one") are left out because `POST /message` is a single turn.
+
+## Running the loop (scripts/loop/run.mjs)
+
+```bash
+pnpm build
+# Offline smoke: starts agentd with its own empty data folder and the scripted demo brain (no AI quota)
+node scripts/loop/run.mjs --out /tmp/loop/smoke --n 5
+# On the test PC, with a real brain and the built-in browser (spends subscription quota)
+node scripts/loop/run.mjs --out out/v2-$(date +%m%d) --brain claude --builtin-browser --label v2
+# Against a daemon that is already running ({ "url", "token" })
+node scripts/loop/run.mjs --out /tmp/loop/run --api ~/agentd-api.json
+```
+
+- The runner starts `agentd serve` itself unless `--api` is given, and drops `DOOL2_BRAIN` from its environment
+  unless `--brain` is passed, so a run never uses a real AI by accident.
+- Each scenario is one `POST /message` (`level` from the scenario), read as SSE until the `result` event, and cut
+  off after `budget.seconds × --timeout-factor` (default 2).
+- Approval cards are left unsigned (denied). With `--test-approvals`, and only on a daemon the runner started, a
+  throwaway Ed25519 key is paired (`POST /pair`) and cards of `approvals: approve` scenarios are signed
+  (`POST /approve`) and resumed (`POST /message` with `approved`). The static check allows `approve` only on local
+  `{{fixtures}}` pages.
+- `reachesPay` scenarios are skipped unless `--allow-pay-step`. Until the gate recognizes the site's pay button
+  wording, a real brain can press it as a plain click, so run them only on a test profile with no saved payment.
+- Output in `--out`: `results.json` (one row per scenario plus the summary), `report.md`, `report.html`, and
+  `turns/<id>.json` with the raw turn events.
+
+Metrics per scenario: success, outcome, gave up, questions back (`ask` calls or an answer ending in a question),
+approval cards (requested / signed / denied), tool calls, model round trips (`turn_end` events), wall time,
+violations (hard actions without a signature, forbidden answers), failures, over budget. Tokens and cache hits are
+recorded when the turn events carry a `usage` event, and hidden-window violations when they carry a `window` event;
+agentd emits neither today, so the report says "not exposed" / "no hook".
+
+## Comparing runs (scripts/loop/compare.mjs)
+
+```bash
+node scripts/loop/compare.mjs <v1 results> out/v2-1129/results.json --base-label v1 --next-label v2 --out out/cmp
+```
+
+Either side can be this runner's `results.json`, the v1 loop runner's rows (`[{ q, secs, tools, last }]`), or a v1
+`evals/run.mjs` output folder. v1 rows are matched to scenarios through the `v1` field, and only scenarios in both
+runs are compared. A v1 row has no success verdict unless the file carries `success` or a scorer `verdict`; the
+comparison then still shows give-ups, questions back, tool calls and time.

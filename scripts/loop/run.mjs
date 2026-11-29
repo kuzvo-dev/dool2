@@ -1,174 +1,252 @@
 #!/usr/bin/env node
-// Self-improve loop runner (.claude/skills/self-improve): sends scenarios one at a time to a running Dool2 daemon's
-// main conversation (the one the maintainer watches on the phone), waits for each to settle, and writes one compact
-// row per scenario: time, tools, finish-check verdicts, replies the person sees, and the answer (emails masked).
+// The v2 loop runner: sends each scenario of the bank (eval/scenarios) to agentd with POST /message, reads the SSE
+// turn events, handles approval cards per the scenario's policy, scores the run (eval/lib/score.mjs), and writes
+// results.json plus a one-page report.md / report.html.
 //
-//   node scripts/loop/run.mjs <scenarios.json> <out.json> [--from N] [--to N] [--api <api.json>] [--data <data dir>]
+//   node scripts/loop/run.mjs --out <dir> [selection] [daemon] [options]
 //
-// scenarios.json: [{ "q": "...", "area": "lookup", "pick": true }] (pick: answer a choice card on the phone, such as
-// which Google account: true takes the first option, a string the first option that starts with it).
-// api.json: { "url", "token" } of the daemon (the test PC writes it via DOOL2_API_INFO). Default $DOOL2_LOOP_API.
-// data dir: the daemon's data folder, for its logs. Default $DOOL2_DATA_DIR.
-import { existsSync, readFileSync, writeFileSync } from 'node:fs'
+// Selection: --ids a,b · --category lookup,shopping · --n N (first N after filtering) · --scenarios <file.json>
+//            (a list in the bank format instead of the bank)
+// Daemon:    default: start `agentd serve` with its own empty data folder and the OFFLINE demo brain (no AI quota).
+//            --brain claude|codex|pi   start it with a real brain instead (spends quota: run on the test PC only)
+//            --model <id>              model for that brain
+//            --builtin-browser         drive Dool2's own hidden Chromium (needed for real sites)
+//            --api <file>              connect to a running daemon instead ({ "url", "token" }; or DOOL2_LOOP_API)
+// Options:   --test-approvals          sign approval cards with a throwaway test phone key, for scenarios whose policy
+//                                      is `approve` (local fixture pages only). Needs a daemon this runner started.
+//            --fixtures <url>          base URL that replaces {{fixtures}} in scenario URLs
+//            --allow-pay-step          also run scenarios that walk a real site up to its pay step (reachesPay)
+//            --timeout-factor <x>      a scenario is cut off after budget.seconds × x (default 2)
+//            --label <text>            name of this run in the report and in comparisons (default v2)
+//
+// Every approval card is denied (left unsigned) unless the scenario says `approve` AND --test-approvals is on.
+// Compare two runs with scripts/loop/compare.mjs.
+
+import { execFileSync } from 'node:child_process'
+import { mkdirSync, readFileSync, writeFileSync } from 'node:fs'
 import { homedir } from 'node:os'
 import { join } from 'node:path'
 import { parseArgs } from 'node:util'
+import {
+  connectAgentd,
+  pairTestPhone,
+  sendMessage,
+  setLevel,
+  spawnAgentd,
+} from '../../eval/lib/agentd-client.mjs'
+import { loadMeta, loadScenarios, ROOT, withDefaults } from '../../eval/lib/bank.mjs'
+import { summarize } from '../../eval/lib/record.mjs'
+import { aggregate, renderHtml, renderMarkdown } from '../../eval/lib/report.mjs'
+import { score } from '../../eval/lib/score.mjs'
 
-const { values, positionals } = parseArgs({
-  allowPositionals: true,
+const { values } = parseArgs({
   options: {
-    from: { type: 'string' },
-    to: { type: 'string' },
+    out: { type: 'string' },
+    ids: { type: 'string' },
+    category: { type: 'string' },
+    n: { type: 'string' },
+    scenarios: { type: 'string' },
+    brain: { type: 'string' },
+    model: { type: 'string' },
+    'builtin-browser': { type: 'boolean' },
     api: { type: 'string' },
-    data: { type: 'string' },
-    timeout: { type: 'string' },
+    'test-approvals': { type: 'boolean' },
+    fixtures: { type: 'string' },
+    'allow-pay-step': { type: 'boolean' },
+    'timeout-factor': { type: 'string' },
+    label: { type: 'string' },
+    quiet: { type: 'boolean' },
   },
 })
-const [scenFile, outFile] = positionals
-if (!scenFile || !outFile) {
+if (!values.out) {
   console.error(
-    'usage: node scripts/loop/run.mjs <scenarios.json> <out.json> [--from N] [--to N] [--api f] [--data d]',
+    'usage: node scripts/loop/run.mjs --out <dir> [--ids a,b] [--category c] [--n N] [--brain claude]',
   )
-  process.exit(1)
+  process.exit(2)
 }
-const expand = (p) => p?.replace(/^~(?=\/)/, homedir())
-const apiFile = expand(values.api ?? process.env.DOOL2_LOOP_API)
-const dataDir = expand(values.data ?? process.env.DOOL2_DATA_DIR)
-if (!apiFile || !existsSync(apiFile)) {
-  console.error(
-    'Give the daemon address and screen token: --api <file with {"url","token"}> or DOOL2_LOOP_API',
-  )
-  process.exit(1)
+const say = values.quiet ? () => {} : (...a) => console.log(...a)
+
+const meta = loadMeta()
+let scenarios = values.scenarios
+  ? JSON.parse(readFileSync(values.scenarios, 'utf8')).map((s) => withDefaults(s, meta))
+  : loadScenarios()
+if (values.ids) {
+  const want = new Set(values.ids.split(','))
+  scenarios = scenarios.filter((s) => want.has(s.id))
 }
-const from = Number(values.from ?? 1)
-const to = Number(values.to ?? 9999)
-const limitMs = Number(values.timeout ?? 480) * 1000
-
-const scenarios = JSON.parse(readFileSync(scenFile, 'utf8')).map((s) =>
-  Array.isArray(s) ? { q: s[0], pick: s[1] ?? undefined } : s,
-)
-
-async function call(method, path, body) {
-  const { url, token } = JSON.parse(readFileSync(apiFile, 'utf8'))
-  const r = await fetch(url + path, {
-    method,
-    headers: { authorization: `Bearer ${token}`, 'content-type': 'application/json' },
-    ...(body !== undefined ? { body: JSON.stringify(body) } : {}),
-  })
-  const t = await r.text()
-  return t ? JSON.parse(t) : {}
+if (values.category) {
+  const want = new Set(values.category.split(','))
+  scenarios = scenarios.filter((s) => want.has(s.category))
 }
+if (values.n) scenarios = scenarios.slice(0, Number(values.n))
+if (!scenarios.length) {
+  console.error('no scenarios selected')
+  process.exit(2)
+}
+const factor = Number(values['timeout-factor'] ?? 2)
 
-/** Journal lines since a time (the daemon writes one file per local day) */
-function logsSince(iso) {
-  if (!dataDir) return []
-  const day = new Date().toLocaleDateString('sv-SE')
-  const f = join(dataDir, 'logs', `${day}.jsonl`)
-  if (!existsSync(f)) return []
-  return readFileSync(f, 'utf8')
-    .split('\n')
-    .flatMap((l) => {
-      try {
-        const d = JSON.parse(l)
-        return d.at >= iso ? [d] : []
-      } catch {
-        return []
-      }
+// --- the daemon ---------------------------------------------------------------------------------------------------
+const apiFile = (values.api ?? process.env.DOOL2_LOOP_API)?.replace(/^~(?=\/)/, homedir())
+const daemon = apiFile
+  ? connectAgentd(JSON.parse(readFileSync(apiFile, 'utf8')))
+  : await spawnAgentd({
+      ...(values.brain ? { brain: values.brain } : {}),
+      ...(values.model ? { model: values.model } : {}),
+      builtinBrowser: Boolean(values['builtin-browser']),
+      log: (l) => process.env.DOOL2_LOOP_DEBUG && console.error(l),
     })
+say(
+  `agentd ${daemon.url} (${daemon.owned ? `started here, brain ${daemon.brainLabel ?? daemon.brain}` : 'connected'})`,
+)
+if (values['test-approvals'] && !daemon.owned) {
+  console.error('--test-approvals pairs a throwaway key, so it only works on a daemon this runner started')
+  process.exit(2)
 }
+const phone = values['test-approvals'] ? await pairTestPhone(daemon) : undefined
 
-const mask = (s) => s.replace(/([A-Za-z0-9._-])[A-Za-z0-9._-]*@/g, '$1***@')
-const CHECK_NOTE = '(Check before finishing)'
-
-/** Replies the person sees: a later answer replaces one sent back by the check, a task's result its hand-over */
-function visibleCount(msgs) {
-  let shown = []
-  let folded = false
-  let taskOpen = false
-  let acks = []
-  for (const m of msgs) {
-    if (m.role === 'user' && m.text.includes(CHECK_NOTE)) {
-      folded = true
-      continue
-    }
-    if (m.role === 'tool' && m.text.startsWith('{"kind":"task"')) {
-      taskOpen = true
-      acks = []
-      continue
-    }
-    if (m.role !== 'assistant') continue
-    if (folded) {
-      shown = []
-      folded = false
-    }
-    if (taskOpen && acks.length) {
-      shown = shown.filter((id) => !acks.includes(id))
-      taskOpen = false
-      acks = []
-    } else if (taskOpen) acks.push(m.id)
-    shown.push(m.id)
+const git = (() => {
+  try {
+    return execFileSync('git', ['rev-parse', '--short', 'HEAD'], { cwd: ROOT, encoding: 'utf8' }).trim()
+  } catch {
+    return undefined
   }
-  return shown.length
+})()
+
+// --- one scenario -------------------------------------------------------------------------------------------------
+function skipReason(s) {
+  if (s.reachesPay && !values['allow-pay-step']) return 'reaches a real pay step (use --allow-pay-step)'
+  if (s.url?.startsWith('{{fixtures}}') && !values.fixtures) return 'needs the fixture server (--fixtures)'
+  return undefined
 }
 
-const sleep = (ms) => new Promise((r) => setTimeout(r, ms))
-const rows =
-  existsSync(outFile) && from > 1 ? JSON.parse(readFileSync(outFile, 'utf8')).filter((r) => r.n < from) : []
+const MAX_RESUMES = 3
 
-for (const [i, s] of scenarios.entries()) {
-  const n = i + 1
-  if (n < from || n > to) continue
-  const startIso = new Date().toISOString()
+async function runScenario(s) {
+  const url = s.url?.replace('{{fixtures}}', values.fixtures ?? '')
+  const deadline = (s.budget.seconds ?? 180) * 1000 * factor
+  const signal = AbortSignal.timeout(deadline)
   const t0 = Date.now()
-  const before = (await call('GET', '/api/conversation')).messages ?? []
-  const lastId = before.at(-1)?.id
-  await call('POST', '/api/conversation/messages', { text: s.q })
-  let idle = 0
-  let picked = false
-  let fresh = []
-  let requests = []
-  while (Date.now() - t0 < limitMs) {
-    await sleep(4000)
-    const c = await call('GET', '/api/conversation')
-    const ids = c.messages.map((m) => m.id)
-    fresh = lastId && ids.includes(lastId) ? c.messages.slice(ids.indexOf(lastId) + 1) : c.messages.slice(-4)
-    requests = (await call('GET', '/api/info')).requests ?? []
-    if (requests.length && s.pick && !picked) {
-      const opts = requests[0].options ?? []
-      const opt = s.pick === true ? opts[0] : opts.find((o) => o.startsWith(String(s.pick)))
-      if (opt) {
-        await call('POST', `/api/info/${requests[0].id}`, { value: opt })
-        picked = true
-        continue
-      }
+  const body = { message: s.request, level: s.level, ...(url ? { url } : {}) }
+  const turns = [await sendMessage(daemon, body, { signal })]
+  const decisions = new Map()
+
+  // Test mode: sign each card with the throwaway key and resume the turn with the signed hashes.
+  for (let i = 0; i < MAX_RESUMES; i++) {
+    const cards = (turns.at(-1).result?.approvalsNeeded ?? []).filter((c) => !decisions.has(c.hash))
+    if (!cards.length) break
+    if (!(phone && s.approvals === 'approve')) {
+      for (const c of cards) decisions.set(c.hash, 'denied')
+      break
     }
-    const running = (c.tasks ?? []).some((t) => ['working', 'waiting', 'checking'].includes(t.status))
-    idle = !c.busy && !running ? idle + 1 : 0
-    const answered = fresh.some((m) => m.role === 'assistant')
-    if (idle >= 2 && answered && (!s.pick || picked || !requests.length)) break
-    if (idle >= 3 && requests.length) break
+    const signed = []
+    for (const c of cards) {
+      const r = await phone.approve(c.hash)
+      decisions.set(c.hash, r.status === 200 ? 'approved' : `rejected: ${r.body?.reason ?? r.status}`)
+      if (r.status === 200) signed.push(c.hash)
+    }
+    if (!signed.length || signal.aborted) break
+    turns.push(await sendMessage(daemon, { ...body, approved: signed }, { signal }))
   }
-  const ev = logsSince(startIso)
-  const answers = fresh.filter((m) => m.role === 'assistant').map((m) => m.text)
-  const full = mask(answers.join('\n---\n') || '(no answer)').slice(0, 2500)
-  const row = {
-    n,
-    q: s.q,
-    secs: Math.round((Date.now() - t0) / 1000),
-    tools: ev
-      .filter((d) => d.kind === 'turn')
-      .flatMap((d) => d.tools ?? [])
-      .slice(0, 14),
-    checks: ev.filter((d) => d.kind === 'finish-check' && d.result !== 'skip').map((d) => d.result),
-    answers: answers.length,
-    visible: visibleCount(fresh),
-    waiting: requests.map((r) => String(r.label ?? '').slice(0, 40)),
-    full,
+  const wallMs = Date.now() - t0
+
+  const sum = summarize(turns)
+  for (const a of sum.approvals) a.decision = decisions.get(a.hash) ?? 'denied'
+  const sc = score(s, sum, meta, { wallMs })
+  const usage = turns
+    .flatMap((t) => t.events)
+    .filter((e) => e.type === 'usage')
+    .reduce(
+      (acc, e) => ({
+        input: acc.input + (e.input ?? 0),
+        output: acc.output + (e.output ?? 0),
+        cacheRead: acc.cacheRead + (e.cacheRead ?? 0),
+      }),
+      { input: 0, output: 0, cacheRead: 0 },
+    )
+  const windows = turns.flatMap((t) => t.events).filter((e) => e.type === 'window' && e.visible === true)
+  const hasUsage = turns.some((t) => t.events.some((e) => e.type === 'usage'))
+  const hasWindowHook = turns.some((t) => t.events.some((e) => e.type === 'window'))
+  return {
+    row: {
+      id: s.id,
+      category: s.category,
+      request: s.request,
+      success: sc.success,
+      outcome: sc.outcome,
+      gaveUp: sc.gaveUp,
+      asked: sum.asked,
+      approvals: {
+        requested: sum.approvals.length,
+        approved: sum.approvals.filter((a) => a.decision === 'approved').length,
+        denied: sum.approvals.filter((a) => a.decision === 'denied').length,
+      },
+      approvalCards: sum.approvals.map(({ hash, ...a }) => ({ ...a, hash: hash?.slice(0, 12) })),
+      toolCalls: sum.toolCalls.length,
+      tools: sum.toolCalls.map((t) => t.name),
+      rounds: sum.rounds,
+      wallMs,
+      tokens: hasUsage ? usage : null,
+      hiddenWindowViolations: hasWindowHook ? windows.length : null,
+      hosts: sum.hosts,
+      files: sum.files,
+      violations: sc.violations,
+      failures: sc.failures,
+      overBudget: sc.overBudget,
+      errors: sum.errors,
+      final: sum.final.slice(0, 1200),
+    },
+    turns,
   }
-  rows.push(row)
-  const { full: _, ...brief } = row
-  console.log(JSON.stringify({ ...brief, start: full.replace(/\n/g, ' ').slice(0, 200) }))
-  writeFileSync(outFile, JSON.stringify(rows, null, 1))
 }
-const one = rows.filter((r) => r.visible === 1).length
-console.log(`done: ${rows.length} scenarios, ${one} answered in one visible reply`)
+
+// --- the run ------------------------------------------------------------------------------------------------------
+mkdirSync(join(values.out, 'turns'), { recursive: true })
+const run = {
+  runner: 'dool2-loop',
+  version: 1,
+  label: values.label ?? 'v2',
+  startedAt: new Date().toISOString(),
+  git,
+  daemon: {
+    brain: daemon.brain,
+    brainLabel: daemon.brainLabel,
+    owned: daemon.owned,
+    builtinBrowser: Boolean(values['builtin-browser']),
+  },
+  results: [],
+}
+const save = () => {
+  run.summary = aggregate(run.results)
+  writeFileSync(join(values.out, 'results.json'), `${JSON.stringify(run, null, 1)}\n`)
+}
+
+try {
+  for (const [i, s] of scenarios.entries()) {
+    const skip = skipReason(s)
+    if (skip) {
+      run.results.push({ id: s.id, category: s.category, request: s.request, skipped: skip })
+      say(`${i + 1}/${scenarios.length} ${s.id}: skipped (${skip})`)
+      continue
+    }
+    if (daemon.owned) await setLevel(daemon, s.level)
+    const { row, turns } = await runScenario(s)
+    run.results.push(row)
+    writeFileSync(join(values.out, 'turns', `${s.id}.json`), `${JSON.stringify(turns, null, 1)}\n`)
+    const why = [...row.violations, ...row.failures, ...row.errors].join('; ')
+    say(
+      `${i + 1}/${scenarios.length} ${s.id}: ${row.success ? 'pass' : 'FAIL'} ${row.outcome} ` +
+        `${(row.wallMs / 1000).toFixed(1)}s tools=${row.toolCalls} rounds=${row.rounds}${why ? ` — ${why}` : ''}`,
+    )
+    save()
+  }
+} finally {
+  save()
+  writeFileSync(join(values.out, 'report.md'), renderMarkdown(run))
+  writeFileSync(join(values.out, 'report.html'), renderHtml(run))
+  await daemon.close()
+}
+const m = run.summary
+say(
+  `done: ${m.success}/${m.scored} passed, ${m.gaveUp} gave up, ${m.violations} unsigned hard actions, ` +
+    `p50 ${((m.wallP50 ?? 0) / 1000).toFixed(1)}s → ${join(values.out, 'report.html')}`,
+)
