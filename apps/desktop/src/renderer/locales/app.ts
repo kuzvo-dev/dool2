@@ -93,6 +93,16 @@ export interface AppText {
   approvalHint: string
   amount: (krw: number) => string
   blocked: (label: string) => string
+  /** A tab handed to the person for a CAPTCHA or an identity check (ADR 0056). */
+  handoff: {
+    title: string
+    showHere: string
+    showing: string
+    done: string
+    ended: string
+    cancelled: string
+    paneHint: string
+  }
   /** The compact work-step phrases, keyed by WorkKey. */
   work: Record<WorkKey, string>
 }
@@ -161,6 +171,15 @@ const KO: AppText = {
   approvalHint: '돈 쓰는 일이라 폰에서 한 번 확인이 필요해요.',
   amount: (krw) => `₩${krw.toLocaleString('ko-KR')}`,
   blocked: (label) => `"${label}"은(는) 지금은 할 수 없어요.`,
+  handoff: {
+    title: '직접 해 주세요',
+    showHere: '이 PC에서 보기',
+    showing: '오른쪽 화면에서 직접 해 주세요',
+    done: '다 했어요',
+    ended: '받았어요. 두리가 이어서 할게요.',
+    cancelled: '멈춰서 화면을 두리에게 돌려줬어요.',
+    paneHint: '화면을 눌러 직접 해 주세요. 글자는 그대로 치면 들어가요.',
+  },
   work: {
     open: '페이지를 여는 중이에요',
     read: '페이지를 읽었어요',
@@ -240,6 +259,15 @@ const EN: AppText = {
   approvalHint: 'This spends money, so it needs one confirmation on your phone.',
   amount: (krw) => `₩${krw.toLocaleString('en-US')}`,
   blocked: (label) => `"${label}" can't be done right now.`,
+  handoff: {
+    title: 'Please do this yourself',
+    showHere: 'Show on this PC',
+    showing: 'Do it on the screen on the right',
+    done: 'Done',
+    ended: 'Got it. Dool2 is carrying on.',
+    cancelled: 'Stopped, and the screen went back to Dool2.',
+    paneHint: 'Click the screen to do it yourself. Just type to enter text.',
+  },
   work: {
     open: 'Opening the page',
     read: 'Read the page',

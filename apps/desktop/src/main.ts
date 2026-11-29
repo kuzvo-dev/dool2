@@ -9,7 +9,13 @@ import { mkdir, writeFile } from 'node:fs/promises'
 import { homedir } from 'node:os'
 import { dirname, join } from 'node:path'
 import { fileURLToPath } from 'node:url'
-import { type DaemonStore, openDaemonStore, type RelayBridge, startRelayBridge } from '@dool2/agentd'
+import {
+  type DaemonStore,
+  type HandoffChange,
+  openDaemonStore,
+  type RelayBridge,
+  startRelayBridge,
+} from '@dool2/agentd'
 import type { AutonomyLevel } from '@dool2/core'
 import type { Lang } from '@dool2/i18n'
 import { exportDevice, generateDevice, importDevice, type StoredDevice } from '@dool2/protocol/e2e'
@@ -19,6 +25,7 @@ import { app, BrowserWindow, ipcMain, nativeTheme, shell } from 'electron'
 import * as QRCode from 'qrcode'
 import { demoBrain } from './demo.js'
 import { demoDraftsSnapshot } from './locales/drafts-demo.js'
+import { demoHandoff } from './locales/handoff-demo.js'
 import { mainText } from './locales/main.js'
 import { createSession, type Session } from './session.js'
 
@@ -193,6 +200,53 @@ async function startRelayIfConfigured(): Promise<void> {
   }
 }
 
+/** The handed-over tab shown in the pane ("show on this PC"), and how to stop showing it. */
+let handoffShown: { tabId: number; stop: () => void } | undefined
+
+/**
+ * Tab hand-offs (ADR 0056): tell the window when one starts or ends (whichever turn asked: this chat or the phone), and
+ * let the person show the tab live in the pane, act on it and press Done. Frames reuse the mirror's channel; they are
+ * forwarded to the window only, never logged or written.
+ */
+function registerHandoffIpc(): void {
+  const handoff = session?.agentd.handoff
+  if (!handoff) return
+  handoff.onChange((change: HandoffChange) => {
+    if (change.type === 'end' && handoffShown?.tabId === change.view.tabId) {
+      handoffShown.stop()
+      handoffShown = undefined
+    }
+    if (win && !win.isDestroyed()) win.webContents.send('dool2:handoff', change)
+  })
+  ipcMain.handle('dool2:handoff-show', async (_e, tabId: number, on: boolean) => {
+    handoffShown?.stop()
+    handoffShown = undefined
+    if (!on || !win) return false
+    const w = win
+    // The pane shows the handed-over tab instead of the general mirror while it is on.
+    await stopMirror()
+    const stop = await handoff.watch(Number(tabId), (frame) => {
+      if (!w.isDestroyed())
+        w.webContents.send('dool2:browser-frame', frame ? `data:image/jpeg;base64,${frame.data}` : null)
+    })
+    if (!stop) return false
+    handoff.claim(Number(tabId))
+    handoffShown = { tabId: Number(tabId), stop }
+    return true
+  })
+  ipcMain.handle('dool2:handoff-input', (_e, tabId: number, input: unknown) =>
+    handoff.input(Number(tabId), input),
+  )
+  ipcMain.handle('dool2:handoff-done', (_e, tabId: number) => handoff.done(Number(tabId), 'pc'))
+}
+
+/** Smoke (DOOL2_SMOKE_VIEW=handoff): a demo hand-off card and its still, so the screenshot shows the hand-off view. */
+function smokeHandoff(w: BrowserWindow): void {
+  const demo = demoHandoff(uiLang())
+  w.webContents.send('dool2:handoff', demo.change)
+  w.webContents.send('dool2:browser-frame', demo.frame)
+}
+
 function registerIpc(): void {
   ipcMain.handle('dool2:config', () => ({ lang: uiLang(), level, smoke: SMOKE, view: SMOKE_VIEW }))
 
@@ -279,12 +333,14 @@ async function smoke(w: BrowserWindow): Promise<void> {
     ipcMain.once('dool2:ready', (_e, summary: string) => resolve(String(summary)))
     setTimeout(() => resolve('timeout'), 20_000)
   })
+  if (SMOKE_VIEW === 'handoff') smokeHandoff(w)
   // Let the fonts, character images and seeded DOM settle before capturing.
   await new Promise((r) => setTimeout(r, 800))
   const out = process.env.DOOL2_SMOKE_OUT ?? join(here, '..', 'out')
   await mkdir(out, { recursive: true })
   const img = await w.webContents.capturePage()
-  const name = SMOKE_VIEW === 'me' ? 'smoke-pair.png' : 'smoke.png'
+  const name =
+    SMOKE_VIEW === 'me' ? 'smoke-pair.png' : SMOKE_VIEW === 'handoff' ? 'smoke-handoff.png' : 'smoke.png'
   await writeFile(join(out, name), img.toPNG())
   console.log(`DOOL2_SMOKE ${ready}`)
   await session?.close()
@@ -317,8 +373,10 @@ app.whenReady().then(async () => {
     ...(store ? { store } : {}),
   })
   registerIpc()
+  registerHandoffIpc()
   await startRelayIfConfigured()
   win = await createWindow()
+
   if (SMOKE) await smoke(win)
 })
 

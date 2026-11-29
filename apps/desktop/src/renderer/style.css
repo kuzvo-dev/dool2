@@ -669,3 +669,23 @@ svg.i {
   flex: none;
   display: block;
 }
+
+/* ── A tab handed to the person (ADR 0056) ─────────────── */
+.handoff-actions {
+  display: flex;
+  gap: var(--space-2);
+  margin-top: var(--space-2);
+}
+.handoff-bar {
+  display: flex;
+  align-items: center;
+  gap: var(--space-2);
+  margin-bottom: var(--space-2);
+}
+.workcard.handoff-on .screen {
+  outline: 2px solid var(--butter);
+  outline-offset: 2px;
+}
+.workcard.handoff-on .screen-frame {
+  cursor: pointer;
+}

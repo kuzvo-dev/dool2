@@ -30,7 +30,8 @@ serve.
 5. **The person's input is real input on that tab only**: tap (ratio of the picture), text, a named key or a scroll,
    checked and sent as CDP `Input.*` events through the browser caller's `remote` command. Nothing else (no script, no
    navigation by URL, no other tab).
-6. **Who can reach it**: the desktop window and the phone links. Over the relay, `screen` and `remote` are added to the
+6. **Who can reach it**: the desktop window ("show on this PC": the pane shows the tab live, clicks, typing and
+   scrolls go into it, with the same Done) and the phone links. Over the relay, `screen` and `remote` are added to the
    fixed `REMOTE_OPERATIONS` list and accepted only from a paired device. On the v2 relay path the scoped phone token
    gains a `handoff` capability (list, watch, input, done); frames are pushed in `screen` envelopes, which the relay
    never queues, and are dropped when one would exceed the relay's message cap.
