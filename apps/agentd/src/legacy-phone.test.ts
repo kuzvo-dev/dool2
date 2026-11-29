@@ -1483,3 +1483,21 @@ describe('one-tap sign-in hands the provider screen to the person (ADR 0084)', (
     expect(calls).toEqual([])
   })
 })
+
+describe('approval cards on the store app read like the action', () => {
+  it('shows the action label, never the gate code, and a formatted amount', async () => {
+    const h = await setup()
+    await h.phone.pair()
+    await h.phone.registerApproveKeys()
+    const res = await h.agentd.send('pay for the order')
+    const card = res.approvalsNeeded[0]
+    if (!card) throw new Error('expected a card')
+    await h.link.announceApproval({ ...card, reason: 'ask:pay', amountKrw: 29_900 })
+    const view = (await h.phone.received()).find(
+      (m): m is Extract<PcToPhone, { kind: 'approval' }> => m.kind === 'approval',
+    )?.approval
+    expect(view?.what).toBe(card.label)
+    expect(view?.what).not.toContain('ask:')
+    expect(view?.amount).toBe('29,900원')
+  })
+})

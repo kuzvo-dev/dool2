@@ -2035,7 +2035,8 @@ export class LegacyPhoneLink {
     if (existing) return existing
     const now = this.#now()
     const recipient = card.envelope.recipient
-    const summary = card.reason || card.label
+    // The card's own words (the button or action it names). `reason` is the gate's internal code ("ask:pay"), never shown.
+    const summary = card.label
     const warning: ApprovalView['recipientWarning'] =
       card.envelope.recipientFrom === 'page' && recipient
         ? recipientParts(recipient).length > 1
@@ -2063,7 +2064,7 @@ export class LegacyPhoneLink {
       where: recipient ?? card.envelope.site ?? '',
       ...(recipient ? { recipient } : {}),
       ...(warning ? { recipientWarning: warning, summary } : {}),
-      ...(card.amountKrw !== undefined ? { amount: String(card.amountKrw) } : {}),
+      ...(card.amountKrw !== undefined ? { amount: this.#copy.amount(card.amountKrw) } : {}),
       status: 'pending',
       createdAt: new Date(now).toISOString(),
       expiresAt: new Date(card.expiresAt).toISOString(),
