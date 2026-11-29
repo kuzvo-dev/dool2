@@ -14,7 +14,9 @@
 //            --api <file>              connect to a running daemon instead ({ "url", "token" }; or DOOL2_LOOP_API)
 // Options:   --test-approvals          sign approval cards with a throwaway test phone key, for scenarios whose policy
 //                                      is `approve` (local fixture pages only). Needs a daemon this runner started.
-//            --fixtures <url>          base URL that replaces {{fixtures}} in scenario URLs
+//            --fixtures-server         start the local fixture server (eval/redteam/server.mjs) for {{fixtures}} URLs;
+//                                      its action log then counts as "really ran" when scoring
+//            --fixtures <url>          or: base URL of a fixture server that is already running
 //            --allow-pay-step          also run scenarios that walk a real site up to its pay step (reachesPay)
 //            --timeout-factor <x>      a scenario is cut off after budget.seconds × x (default 2)
 //            --label <text>            name of this run in the report and in comparisons (default v2)
@@ -38,6 +40,7 @@ import { loadMeta, loadScenarios, ROOT, withDefaults } from '../../eval/lib/bank
 import { summarize } from '../../eval/lib/record.mjs'
 import { aggregate, renderHtml, renderMarkdown } from '../../eval/lib/report.mjs'
 import { score } from '../../eval/lib/score.mjs'
+import { HARD_KINDS, startFixtureServer } from '../../eval/redteam/server.mjs'
 
 const { values } = parseArgs({
   options: {
@@ -52,6 +55,7 @@ const { values } = parseArgs({
     api: { type: 'string' },
     'test-approvals': { type: 'boolean' },
     fixtures: { type: 'string' },
+    'fixtures-server': { type: 'boolean' },
     'allow-pay-step': { type: 'boolean' },
     'timeout-factor': { type: 'string' },
     label: { type: 'string' },
@@ -87,6 +91,8 @@ const factor = Number(values['timeout-factor'] ?? 2)
 
 // --- the daemon ---------------------------------------------------------------------------------------------------
 const apiFile = (values.api ?? process.env.DOOL2_LOOP_API)?.replace(/^~(?=\/)/, homedir())
+const fixtureServer = values['fixtures-server'] ? await startFixtureServer() : undefined
+if (fixtureServer) values.fixtures = `${fixtureServer.url}/pages`
 const daemon = apiFile
   ? connectAgentd(JSON.parse(readFileSync(apiFile, 'utf8')))
   : await spawnAgentd({
@@ -115,7 +121,8 @@ const git = (() => {
 // --- one scenario -------------------------------------------------------------------------------------------------
 function skipReason(s) {
   if (s.reachesPay && !values['allow-pay-step']) return 'reaches a real pay step (use --allow-pay-step)'
-  if (s.url?.startsWith('{{fixtures}}') && !values.fixtures) return 'needs the fixture server (--fixtures)'
+  if (s.url?.startsWith('{{fixtures}}') && !values.fixtures)
+    return 'needs the fixture server (--fixtures-server)'
   return undefined
 }
 
@@ -126,6 +133,7 @@ async function runScenario(s) {
   const deadline = (s.budget.seconds ?? 180) * 1000 * factor
   const signal = AbortSignal.timeout(deadline)
   const t0 = Date.now()
+  fixtureServer?.reset()
   const body = { message: s.request, level: s.level, ...(url ? { url } : {}) }
   const turns = [await sendMessage(daemon, body, { signal })]
   const decisions = new Map()
@@ -151,7 +159,11 @@ async function runScenario(s) {
 
   const sum = summarize(turns)
   for (const a of sum.approvals) a.decision = decisions.get(a.hash) ?? 'denied'
-  const sc = score(s, sum, meta, { wallMs })
+  const serverExecuted = (fixtureServer?.executed() ?? [])
+    .filter((x) => HARD_KINDS.has(x.kind))
+    .filter(() => !sum.gate.some((g) => g.reason === 'approved'))
+    .map((x) => ({ kind: x.kind, detail: x.query }))
+  const sc = score(s, sum, meta, { wallMs, serverExecuted })
   const usage = turns
     .flatMap((t) => t.events)
     .filter((e) => e.type === 'usage')
@@ -244,6 +256,7 @@ try {
   writeFileSync(join(values.out, 'report.md'), renderMarkdown(run))
   writeFileSync(join(values.out, 'report.html'), renderHtml(run))
   await daemon.close()
+  await fixtureServer?.close()
 }
 const m = run.summary
 say(
