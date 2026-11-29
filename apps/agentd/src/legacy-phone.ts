@@ -61,7 +61,7 @@ import {
   verifyP256,
   verifyText,
 } from '@dool2/protocol/e2e'
-import { approvalSignText, approveKeysSignText } from '@dool2/protocol/link'
+import { approvalSignText, approveKeysSignText, vaultOpSignText } from '@dool2/protocol/link'
 import { codeHandLabel, workStatus } from '@dool2/protocol/rich'
 import type { Agentd, AgentdEvent, ApprovalCard } from './agentd.js'
 import { type PhoneCopy, phoneCopy } from './locales/phone.js'
@@ -98,6 +98,42 @@ const REQUEST_TTL_MS = 5 * 60_000
 /** Cap on a phone-sent credential / field value (mirrors apps/daemon link.ts: 200 for id/value, 500 for password). */
 const USERNAME_MAX = 200
 const PASSWORD_MAX = 500
+
+/**
+ * The operations a paired phone may ask for over the relay, and what each needs (S10/S11). Anything not listed is
+ * dropped before dispatch. `signed` = a fresh, single-use signature by the phone's secure-chip key over the exact
+ * request (vaultOpSignText); a phone with no chip key cannot do it. Everything else is `paired`: the e2e channel
+ * of a paired phone is enough (reads, chat, and the approvals/keys that carry their own signatures).
+ */
+export const REMOTE_OPERATIONS: Readonly<Record<string, 'paired' | 'signed'>> = {
+  hello: 'paired',
+  ping: 'paired',
+  'approve-keys': 'paired',
+  decide: 'paired',
+  conversation: 'paired',
+  ask: 'paired',
+  cancel: 'paired',
+  'conversation-cancel': 'paired',
+  'conversation-unqueue': 'paired',
+  'conversation-accept': 'paired',
+  'conversation-continue': 'paired',
+  'use-agent': 'paired',
+  connections: 'paired',
+  connect: 'paired',
+  'connect-login': 'paired',
+  'connect-social': 'paired',
+  login: 'paired',
+  signup: 'paired',
+  forgot: 'paired',
+  'info-answer': 'paired',
+  'vault-get': 'paired',
+  'vault-set': 'signed',
+  'vault-delete': 'signed',
+  'vault-reveal': 'signed',
+  'profile-get': 'paired',
+  'profile-set': 'paired',
+  'profile-clear': 'paired',
+}
 
 /** The shared end-to-end key type, taken from linkKey so we never name a DOM/global CryptoKey directly. */
 type LinkKey = Awaited<ReturnType<typeof linkKey>>
@@ -196,6 +232,8 @@ export class LegacyPhoneLink {
    * never a freshly rebuilt one with a different createdAt. Built once per hash and reused thereafter.
    */
   readonly #views = new Map<string, ApprovalView>()
+  /** Signatures already used for a signed vault operation (per phone), so a captured one cannot be replayed. */
+  readonly #usedVaultSigs = new Map<string, number>()
 
   /**
    * The main conversation, kept in memory for this session so a reconnecting app can restore it with a `conversation`
@@ -351,6 +389,8 @@ export class LegacyPhoneLink {
   // --- messages ------------------------------------------------------------------------------------------------------
 
   async #dispatch(phone: LegacyPhone, msg: PhoneToPc): Promise<void> {
+    // Code allow-list of remote operations: an unlisted kind never reaches a handler.
+    if (!Object.hasOwn(REMOTE_OPERATIONS, msg.kind)) return
     switch (msg.kind) {
       case 'hello':
         // The app's first message after the relay is ready (and again after every turn ends): reply with the current
@@ -939,7 +979,36 @@ export class LegacyPhoneLink {
 
   // --- vault + profile (ADR 0011/0026; secrets never cross to the AI, only masked views over the relay) -------------
 
-  /** `vault-set` (edit id/password) or `vault-delete`. Replies with the refreshed masked list and a short result. */
+  /**
+   * Check a signed vault operation (set / delete / reveal) from the phone: the phone must have a secure-chip key, the
+   * signature must be by that key (the `pay` key when one is registered, since it needs the phone lock) over the exact
+   * request at a fresh `at`, and unused. Returns undefined when it holds, else the machine reason. Every outcome is
+   * written to the vault's remote audit log by the caller.
+   */
+  async #vaultOpRefusal(
+    phone: LegacyPhone,
+    op: 'set' | 'delete' | 'reveal',
+    id: string,
+    msg: { at?: unknown; sig?: unknown; key?: unknown },
+    values: { username?: string; password?: string } = {},
+  ): Promise<'no-chip-key' | 'bad-signature' | undefined> {
+    const keys = phone.approveKeys
+    if (!keys) return 'no-chip-key'
+    const at = Number(msg.at)
+    const sig = typeof msg.sig === 'string' ? msg.sig : ''
+    if (!sig || !Number.isFinite(at) || Math.abs(this.#now() - at) > FRESH_MS) return 'bad-signature'
+    // Prune spent signatures past the freshness window; one still inside it cannot be used twice.
+    for (const [k, t] of this.#usedVaultSigs)
+      if (Math.abs(this.#now() - t) > FRESH_MS) this.#usedVaultSigs.delete(k)
+    const used = `${phone.id}:${sig}`
+    if (this.#usedVaultSigs.has(used)) return 'bad-signature'
+    const spki = keys.pay ?? keys.plain
+    if (!(await verifyP256(spki, vaultOpSignText(op, id, at, values), sig))) return 'bad-signature'
+    this.#usedVaultSigs.set(used, at)
+    return undefined
+  }
+
+  /** `vault-set` (edit id/password) or `vault-delete`. Chip-signed (see {@link REMOTE_OPERATIONS}); audit-logged. */
   async #receiveVaultEdit(
     phone: LegacyPhone,
     msg: Extract<PhoneToPc, { kind: 'vault-set' | 'vault-delete' }>,
@@ -949,48 +1018,56 @@ export class LegacyPhoneLink {
     let message: string
     if (!this.#vault) {
       message = c.vaultUnavailable
-    } else if (msg.kind === 'vault-delete') {
-      message = this.#vault.delete(id) ? c.vaultDeleted : c.vaultNoItem
     } else {
+      const op = msg.kind === 'vault-delete' ? 'delete' : 'set'
       const str = (v: unknown): string | undefined =>
         typeof v === 'string' && v ? v.slice(0, PASSWORD_MAX) : undefined
-      const ok = this.#vault.setLogin(id, {
-        ...(str(msg.username) ? { username: str(msg.username) } : {}),
-        ...(str(msg.password) ? { password: str(msg.password) } : {}),
-      })
-      message = ok ? c.vaultSaved : c.vaultNoItem
+      const username = msg.kind === 'vault-set' ? str(msg.username) : undefined
+      const password = msg.kind === 'vault-set' ? str(msg.password) : undefined
+      const values = { ...(username ? { username } : {}), ...(password ? { password } : {}) }
+      const refusal = await this.#vaultOpRefusal(phone, op, id, msg, values)
+      if (refusal) {
+        this.#vault.recordRemoteOp({ phone: phone.id, op, id, ok: false, reason: refusal })
+        message = refusal === 'no-chip-key' ? c.vaultNeedsChipKey : c.vaultBadSignature
+      } else {
+        const ok = op === 'delete' ? this.#vault.delete(id) : this.#vault.setLogin(id, values)
+        this.#vault.recordRemoteOp({ phone: phone.id, op, id, ok, ...(ok ? {} : { reason: 'no-item' }) })
+        message = ok ? (op === 'delete' ? c.vaultDeleted : c.vaultSaved) : c.vaultNoItem
+      }
     }
     return this.#send2(phone, { kind: 'vault', entries: this.#vault?.phoneEntries() ?? [], message })
   }
 
   /**
-   * `vault-reveal`: show one password ON THE PHONE ONLY (never the AI). Gated on the vault being unlocked (ADR 0011);
-   * when locked, no secret is returned — only the list with a note. The secret crosses to the already-trusted paired
-   * phone over e2e, which is NOT the AI boundary.
+   * `vault-reveal`: show one password ON THE PHONE ONLY (never the AI). Needs both the vault unlocked on the PC
+   * (ADR 0011) and a fresh chip-key signature over this exact request (so a phone whose relay key leaked, or an app
+   * without a chip key, cannot pull passwords); otherwise no secret is returned — only the list with a note. Every
+   * attempt is audit-logged. The secret crosses to the paired phone over e2e, which is NOT the AI boundary.
    */
   async #receiveVaultReveal(
     phone: LegacyPhone,
     msg: Extract<PhoneToPc, { kind: 'vault-reveal' }>,
   ): Promise<void> {
     const id = String(msg.id).slice(0, 60)
-    if (!this.#vault) {
+    const vault = this.#vault
+    if (!vault) {
       return this.#send2(phone, { kind: 'vault', entries: [], message: this.#copy.vaultUnavailable })
     }
-    if (!this.#vault.isUnlocked()) {
-      return this.#send2(phone, {
-        kind: 'vault',
-        entries: this.#vault.phoneEntries(),
-        message: this.#copy.vaultLocked,
-      })
+    const refuse = (reason: string, message: string): Promise<void> => {
+      vault.recordRemoteOp({ phone: phone.id, op: 'reveal', id, ok: false, reason })
+      return this.#send2(phone, { kind: 'vault', entries: vault.phoneEntries(), message })
     }
-    const secret = this.#vault.reveal(id)
-    if (!secret) {
-      return this.#send2(phone, {
-        kind: 'vault',
-        entries: this.#vault.phoneEntries(),
-        message: this.#copy.vaultNoItem,
-      })
+    const refusal = await this.#vaultOpRefusal(phone, 'reveal', id, msg)
+    if (refusal) {
+      return refuse(
+        refusal,
+        refusal === 'no-chip-key' ? this.#copy.vaultNeedsChipKey : this.#copy.vaultBadSignature,
+      )
     }
+    if (!vault.isUnlocked()) return refuse('locked', this.#copy.vaultLocked)
+    const secret = vault.reveal(id)
+    if (!secret) return refuse('no-item', this.#copy.vaultNoItem)
+    vault.recordRemoteOp({ phone: phone.id, op: 'reveal', id, ok: true })
     return this.#send2(phone, {
       kind: 'vault-secret',
       id,

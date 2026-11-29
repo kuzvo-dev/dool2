@@ -28,6 +28,10 @@ export interface PhoneCopy {
   vaultSaved: string
   /** A reveal was asked while the vault is locked. */
   vaultLocked: string
+  /** A vault change or reveal came from a phone with no secure-chip key registered (an older app). */
+  vaultNeedsChipKey: string
+  /** A vault change or reveal whose phone signature did not check out (stale, reused or wrong). */
+  vaultBadSignature: string
 }
 
 const ko: PhoneCopy = {
@@ -42,6 +46,8 @@ const ko: PhoneCopy = {
   vaultNoItem: '해당 항목이 없어요.',
   vaultSaved: '저장했어요.',
   vaultLocked: '금고를 먼저 잠금 해제해 주세요.',
+  vaultNeedsChipKey: '이 폰에서는 금고를 바꾸거나 비밀번호를 볼 수 없어요. 앱을 업데이트해 주세요.',
+  vaultBadSignature: '폰 확인이 맞지 않아서 하지 않았어요. 다시 해 주세요.',
 }
 
 const en: PhoneCopy = {
@@ -56,6 +62,8 @@ const en: PhoneCopy = {
   vaultNoItem: 'No such item.',
   vaultSaved: 'Saved.',
   vaultLocked: 'Please unlock the vault first.',
+  vaultNeedsChipKey: "Vault changes and passwords aren't available from this phone. Please update the app.",
+  vaultBadSignature: "The phone check didn't match, so nothing was done. Please try again.",
 }
 
 /** The phone-link copy for a language (default Korean, the reference copy). */

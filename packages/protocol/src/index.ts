@@ -1319,9 +1319,21 @@ export type PhoneToPc =
   /** Settings > my info and payment methods: view (masked values), edit (empty value = delete), delete all, forget a site's payment method */
   /** Settings > vault: list, view one password (after the phone lock check), edit ID and password, delete (ADR 0026) */
   | { kind: 'vault-get' }
-  | { kind: 'vault-reveal'; id: string }
-  | { kind: 'vault-set'; id: string; username?: string; password?: string }
-  | { kind: 'vault-delete'; id: string }
+  /**
+   * reveal / set / delete are signed by the phone's secure-chip key over vaultOpSignText (link.ts) at `at`; `key` says
+   * which chip key signed. The PC refuses them without a valid fresh signature, or when the phone has no chip key.
+   */
+  | { kind: 'vault-reveal'; id: string; at?: number; sig?: string; key?: 'pay' | 'plain' }
+  | {
+      kind: 'vault-set'
+      id: string
+      username?: string
+      password?: string
+      at?: number
+      sig?: string
+      key?: 'pay' | 'plain'
+    }
+  | { kind: 'vault-delete'; id: string; at?: number; sig?: string; key?: 'pay' | 'plain' }
   | { kind: 'profile-get' }
   | { kind: 'profile-set'; values: Record<string, string> }
   | { kind: 'profile-clear' }
