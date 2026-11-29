@@ -39,9 +39,9 @@ describe('the daemon skill library', () => {
 
     const agentd = new Agentd({ brain: scriptedBrain(done()), bridges: makeFakeBridges(), skills: library })
     const result = await agentd.send('주문 내역 보여줘', { url: 'https://www.coupang.com/np/mypage' })
-    expect(result.system).toContain('## Skill: coupang')
+    expect(result.skillNote).toContain('## Skill: coupang')
     // coupang carries functions/: they are offered as skills.coupang.<fn> in the sandbox.
-    expect(result.system).toMatch(/skills\.coupang\./)
+    expect(result.skillNote).toMatch(/skills\.coupang\./)
   })
 
   it('reads a pack and a local skill; a lower-trust copy never replaces a built-in one', () => {
@@ -69,14 +69,14 @@ describe('the daemon skill library', () => {
       new Agentd({ brain: scriptedBrain(done()), bridges: makeFakeBridges(), skills: library }).send('hi', {
         url: 'https://shop.example.net/a',
       })
-    expect((await turn()).system).not.toContain('## Skill: example-net')
+    expect((await turn()).skillNote ?? '').not.toContain('## Skill: example-net')
     writeSkill(
       dirs.pack,
       'example-net',
       '---\nname: example-net\ndescription: test\nautoInject:\n  url: ["*.example.net/*"]\n---\nNew tips.',
     )
     library.reload()
-    expect((await turn()).system).toContain('## Skill: example-net')
+    expect((await turn()).skillNote).toContain('## Skill: example-net')
   })
 
   it('feeds a matched skill risk.json into the gate (raise only)', async () => {
@@ -134,7 +134,7 @@ describe('approving a learn-by-watching draft', () => {
 
     const next = new Agentd({ brain: scriptedBrain(done()), bridges: makeFakeBridges(), skills: library })
     const turn = await next.send('show', { url: 'https://shop.example.io/list' })
-    expect(turn.system).toContain(`## Skill: ${skill?.meta.name ?? result.skillId}`)
+    expect(turn.skillNote).toContain(`## Skill: ${skill?.meta.name ?? result.skillId}`)
   })
 
   it('writes the draft sibling files too, and only at skill-folder paths', () => {

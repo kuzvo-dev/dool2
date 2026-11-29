@@ -25,7 +25,8 @@ see its hit rate at all.
      when it fails, the older part is dropped with a note, so a turn never fails on length.
    - Clearing waits for the threshold: rewriting old messages every round would break the cached prefix.
 2. **A stable, cacheable prefix.** The system prompt is assembled as parts: base rules (and, later, the persona) plus
-   pinned instructions first, marked cacheable; the skills matched for this tab and message after it. The API brain
+   pinned instructions first, marked cacheable; the skills matched for this tab and message after it (since
+   [ADR 0059](0059-skill-notes-ride-with-the-message.md) they ride with the message instead). The API brain
    puts `cache_control` at the end of that prefix (tools + system are cached together) and on the last message, so the
    next round of a turn reads the conversation so far from the cache.
 3. **Measure it.** Brains report usage (`usage` event: input, output, cache read, cache write) — the API brain from

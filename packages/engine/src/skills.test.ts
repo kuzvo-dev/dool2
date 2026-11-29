@@ -33,7 +33,7 @@ const skills: EngineSkill[] = [
 
 describe('skill auto-injection by tab URL', () => {
   it('injects the gov24 SKILL.md body when the tab is on gov.kr', () => {
-    const { system, injected } = assembleSystemPrompt(
+    const { skillNote: system = '', injected } = assembleSystemPrompt(
       { url: 'https://www.gov.kr/portal/main', message: 'help' },
       skills,
     )
@@ -43,7 +43,7 @@ describe('skill auto-injection by tab URL', () => {
   })
 
   it('does not inject gov24 on an unrelated tab', () => {
-    const { system, injected } = assembleSystemPrompt(
+    const { skillNote: system = '', injected } = assembleSystemPrompt(
       { url: 'https://example.com/', message: 'help' },
       skills,
     )
@@ -52,12 +52,13 @@ describe('skill auto-injection by tab URL', () => {
     expect(injected).toHaveLength(0)
   })
 
-  it('flows the matched skill body into the turn system prompt', async () => {
+  it('flows the matched skill body into a note before the message, keeping the system prompt stable', async () => {
     const result = await runTurn(
       { brain: scriptedBrain([[{ kind: 'turn_end', stop: 'done' }]]), bridges: makeFakeBridges(), skills },
       { message: 'apply for a document', url: 'https://www.gov.kr/portal/service' },
     )
-    expect(result.system).toContain(GOV_BODY)
+    expect(result.skillNote).toContain(GOV_BODY)
+    expect(result.system).not.toContain(GOV_BODY)
     expect(result.injectedSkills.map((s) => s.id)).toEqual(['gov24'])
   })
 })

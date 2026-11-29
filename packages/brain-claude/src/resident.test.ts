@@ -68,6 +68,29 @@ describe('createClaudeBrain resident mode', () => {
     expect(procs[0]?.ended).toBe(true)
   })
 
+  it('keeps one program when site notes ride after the messages (ADR 0059)', async () => {
+    const [t1, t2] = turns(withDool2Tools(fixture('stream-multi-turn.jsonl')))
+    const { spawn, procs } = fakeSpawn(() => inOrder([t1 as string[], t2 as string[]]))
+    const brain = createClaudeBrain({ spawnStream: spawn, which: foundWhich, mcpConnector: connector })
+    await collect(brain.run(input('sys', ['user', 'Say OK'], ['user', '[Site notes] A']), handle()))
+    await collect(
+      brain.run(
+        input(
+          'sys',
+          ['user', 'Say OK'],
+          ['user', '[Site notes] A'],
+          ['assistant', 'OK'],
+          ['user', 'Say PELICAN'],
+          ['user', '[Site notes] B'],
+        ),
+        handle(),
+      ),
+    )
+    expect(procs).toHaveLength(1)
+    expect(procs[0]?.userTexts.at(-1)).toBe('Say PELICAN\n\n[Site notes] B')
+    await brain.close?.()
+  })
+
   it('starts again with --resume when the system prompt changes within the conversation', async () => {
     const [t1, t2] = turns(withDool2Tools(fixture('stream-multi-turn.jsonl')))
     const { spawn, procs } = fakeSpawn((i) => inOrder([i === 0 ? (t1 as string[]) : (t2 as string[])]))

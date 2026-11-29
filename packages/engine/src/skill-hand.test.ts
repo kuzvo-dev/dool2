@@ -49,9 +49,9 @@ describe('skill functions in the code hand', () => {
       { brain, bridges, skills: [skill()] },
       { message: 'hi', url: 'https://example.com/login' },
     )
-    expect(result.system).toContain('skills.example.pageTitle(args)')
-    expect(result.system).toContain('[draft: untested')
-    expect(result.system).toContain('leave 60s between lookups')
+    expect(result.skillNote).toContain('skills.example.pageTitle(args)')
+    expect(result.skillNote).toContain('[draft: untested')
+    expect(result.skillNote).toContain('leave 60s between lookups')
     expect(bridges.calls).toContain('page.goto:https://example.com/login')
     const out = result.transcript.find((t) => t.kind === 'tool_result')
     expect(out && 'result' in out ? out.result.content : '').toContain('"vaultVisible":false')

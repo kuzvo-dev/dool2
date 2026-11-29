@@ -196,6 +196,8 @@ export interface ApprovalCard {
 /** The result of one turn: the clean transcript, the gate log, notices, and any approval cards the phone must sign. */
 export interface SendResult {
   system: string
+  /** The matched skills' note that rode with the message (ADR 0059), if any skill matched. */
+  skillNote?: string
   transcript: TranscriptItem[]
   gateDecisions: GateDecisionLog[]
   notices: string[]
@@ -463,6 +465,12 @@ export class Agentd {
   /** Reports of finished background tasks, put in front of the next request. */
   readonly #reports: string[] = []
   #taskSeq = 0
+  /**
+   * The skill note each message carried (message text -> note), so the history of a later turn puts every note back
+   * after the message it rode with (ADR 0059). The brain then sees the same request start every turn, and the same
+   * note is not sent twice in a row.
+   */
+  readonly #skillNotes = new Map<string, string>()
 
   constructor(opts: AgentdOptions) {
     this.#recipes = opts.recipes
@@ -912,6 +920,15 @@ export class Agentd {
     // CDP, while the acting page/vault bridges report the UI steps + login fields through the LearnController sink.
     const recorder = this.#learn ? await this.#learn.begin(message, opts.url) : undefined
 
+    // Earlier skill notes go back into the history right after the message each rode with (ADR 0059).
+    let noteGiven: string | undefined
+    const history = opts.history?.flatMap((m) => {
+      const note = m.role === 'user' ? this.#skillNotes.get(m.content) : undefined
+      if (note === undefined) return [m]
+      noteGiven = note
+      return [m, { role: 'user' as const, content: note }]
+    })
+
     const controller = new RunController()
     this.#run = controller
     // Reports of background tasks that finished since the last turn (ADR 0062), tagged as from another agent.
@@ -949,7 +966,8 @@ export class Agentd {
         {
           message,
           ...(opts.url !== undefined ? { url: opts.url } : {}),
-          ...(opts.history !== undefined ? { history: opts.history } : {}),
+          ...(history !== undefined ? { history } : {}),
+          ...(noteGiven !== undefined ? { skillNoteGiven: noteGiven } : {}),
           ...(reports.length > 0 ? { agentReports: reports } : {}),
           controller,
           // Stream each item as it happens, so a client shows live progress instead of a dump at turn end.
@@ -962,6 +980,17 @@ export class Agentd {
       throw err
     } finally {
       if (this.#run === controller) this.#run = undefined
+    }
+
+    if (result.skillNote !== undefined) {
+      this.#skillNotes.delete(message)
+      this.#skillNotes.set(message, result.skillNote)
+      // Keep the memory small: only notes the capped history can still reach matter.
+      while (this.#skillNotes.size > 200) {
+        const oldest = this.#skillNotes.keys().next().value
+        if (oldest === undefined) break
+        this.#skillNotes.delete(oldest)
+      }
     }
 
     // Single-use across the session: an approved action that actually ran this turn is spent.
@@ -1049,6 +1078,7 @@ export class Agentd {
 
     return {
       system: result.system,
+      ...(result.skillNote ? { skillNote: result.skillNote } : {}),
       transcript: result.transcript,
       gateDecisions: result.gateDecisions,
       notices,
