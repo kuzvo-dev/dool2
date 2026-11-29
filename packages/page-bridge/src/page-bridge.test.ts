@@ -1,5 +1,5 @@
 import type { GatedAction } from '@dool2/core'
-import { describe, expect, it } from 'vitest'
+import { afterAll, beforeAll, describe, expect, it } from 'vitest'
 import { type BrowserCallerLike, createPageBridge, parseNodes } from './index.js'
 
 interface Recorded {
@@ -210,26 +210,54 @@ describe('parseNodes', () => {
   })
 })
 
-// Opt-in integration against a real CdpBrowserCaller (real hidden Chromium). Skipped in CI; set DOOL2_BRIDGE_IT=1
-// to run. Downloads Chromium on first use, so it can be slow.
+// Opt-in integration against a real CdpBrowserCaller (real hidden Chromium). Set DOOL2_BRIDGE_IT=1 to run (CI runs it
+// on Linux). The Chromium build is shared with @dool2/browser's integration tests (DOOL2_IT_DATA_DIR, default
+// <tmp>/dool2-builtin-it) and downloaded once in beforeAll; each test gets a fresh profile. Pages come from a local server.
 describe.skipIf(process.env.DOOL2_BRIDGE_IT !== '1')('integration: real hidden Chromium', () => {
-  it('goto example.com and snapshot contains the page', async () => {
-    const [{ CdpBrowserCaller }, os, path, fs] = await Promise.all([
+  let origin = ''
+  let close: () => Promise<void> = async () => {}
+  let install: unknown
+  beforeAll(async () => {
+    const [{ ChromiumInstall }, os, path, http] = await Promise.all([
+      import('@dool2/browser'),
+      import('node:os'),
+      import('node:path'),
+      import('node:http'),
+    ])
+    const shared = process.env.DOOL2_IT_DATA_DIR || path.join(os.tmpdir(), 'dool2-builtin-it')
+    const inst = new ChromiumInstall({ dataDir: shared })
+    await inst.ensure('en')
+    install = inst
+    const server = http.createServer((_req, res) => {
+      res
+        .writeHead(200, { 'content-type': 'text/html; charset=utf-8' })
+        .end('<title>Bridge test</title><h1>Bridge page</h1><button>Go</button>')
+    })
+    await new Promise<void>((r) => server.listen(0, '127.0.0.1', () => r()))
+    origin = `http://127.0.0.1:${(server.address() as { port: number }).port}`
+    close = () => new Promise<void>((r) => server.close(() => r()))
+  }, 15 * 60_000)
+  afterAll(() => close())
+
+  it('goto a page and snapshot contains the page', async () => {
+    const [{ CdpBrowserCaller, ChromiumInstall }, os, path, fs] = await Promise.all([
       import('@dool2/browser'),
       import('node:os'),
       import('node:path'),
       import('node:fs'),
     ])
     const dataDir = fs.mkdtempSync(path.join(os.tmpdir(), 'dool2-bridge-it-'))
-    const caller = new CdpBrowserCaller({ dataDir })
+    const caller = new CdpBrowserCaller({ dataDir, install: install as InstanceType<typeof ChromiumInstall> })
     const page = createPageBridge(caller)
     try {
-      await page.goto('https://example.com')
+      await page.goto(`${origin}/`)
       const snap = await page.snapshot()
-      expect(snap.url).toContain('example.com')
-      expect(snap.title.length).toBeGreaterThan(0)
+      expect(snap.url).toContain('127.0.0.1')
+      expect(snap.title).toBe('Bridge test')
+      expect(snap.nodes.some((n) => n.name === 'Go')).toBe(true)
     } finally {
       await caller.closeBrowser()
+      fs.rmSync(dataDir, { recursive: true, force: true })
     }
-  }, 180_000)
+  }, 60_000)
 })

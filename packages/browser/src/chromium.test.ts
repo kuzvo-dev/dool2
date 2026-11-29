@@ -102,6 +102,36 @@ describe('Chromium manifest', () => {
 })
 
 describe('installChromium', () => {
+  it('two installs of the same build at once share one download instead of clobbering the zip', async () => {
+    const dataDir = await tmp()
+    let downloads = 0
+    let release!: () => void
+    const gate = new Promise<void>((r) => {
+      release = r
+    })
+    const opts = {
+      dataDir,
+      manifest: manifest(),
+      platform: 'darwin' as const,
+      arch: 'arm64',
+      fetch: (async () => {
+        downloads++
+        await gate
+        return new Response(ZIP)
+      }) as typeof fetch,
+      extract: fakeExtract,
+      exec: async () => 0,
+    }
+    const a = installChromium(opts)
+    const b = installChromium(opts)
+    await new Promise((r) => setTimeout(r, 20))
+    release()
+    const [binA, binB] = await Promise.all([a, b])
+    expect(binA).toBe(binB)
+    expect(existsSync(binA)).toBe(true)
+    expect(downloads).toBe(1)
+  })
+
   it('downloads, checks, unpacks and clears quarantine only on its own folder', async () => {
     const dataDir = await tmp()
     const calls: string[][] = []
