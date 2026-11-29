@@ -1,11 +1,16 @@
-import { mkdtemp, readFile } from 'node:fs/promises'
+import { mkdtemp, readFile, rm } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { CHROME_STORE_UPDATE_URL } from '@dool2/protocol'
-import { describe, expect, it } from 'vitest'
+import { afterEach, describe, expect, it } from 'vitest'
 import { externalTargets, registerExternalExtension, unregisterExternalExtension } from './external.js'
 
 const ID = 'abcdefghijklmnopabcdefghijklmnop'
+
+const homes: string[] = []
+afterEach(async () => {
+  for (const home of homes.splice(0)) await rm(home, { recursive: true, force: true })
+})
 
 describe('외부 확장 등록', () => {
   it('맥은 사용자 폴더의 External Extensions에 웹 스토어 주소를 적는다 (Chrome·Edge)', () => {
@@ -44,6 +49,7 @@ describe('외부 확장 등록', () => {
 
   it('맥: 파일을 쓰고 지운다. 몇 번 불러도 같다', async () => {
     const home = await mkdtemp(join(tmpdir(), 'dool2-ext-'))
+    homes.push(home)
     expect(await registerExternalExtension({ id: ID, platform: 'darwin', home })).toEqual(['Chrome', 'Edge'])
     expect(await registerExternalExtension({ id: ID, platform: 'darwin', home })).toEqual(['Chrome', 'Edge'])
     const f = join(home, 'Library/Application Support/Google/Chrome/External Extensions', `${ID}.json`)

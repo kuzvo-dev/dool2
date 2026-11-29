@@ -2,7 +2,7 @@
 // The last test starts the real agentd (offline demo brain, no AI) when it is built.
 import assert from 'node:assert/strict'
 import { execFileSync } from 'node:child_process'
-import { existsSync, mkdtempSync, readFileSync, writeFileSync } from 'node:fs'
+import { existsSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
 import { createServer } from 'node:http'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
@@ -35,10 +35,11 @@ test('sendMessage reads SSE turn events and the final result', async () => {
   assert.equal(turn.result.stop, 'done')
 })
 
-test('a v1 loop results file maps onto v2 scenarios through the v1 field', () => {
+test('a v1 loop results file maps onto v2 scenarios through the v1 field', (t) => {
   const scenarios = loadScenarios()
   const meta = loadMeta()
   const dir = mkdtempSync(join(tmpdir(), 'eval-v1-'))
+  t.after(() => rmSync(dir, { recursive: true, force: true }))
   const v1 = join(dir, 'v1.json')
   writeFileSync(
     v1,
@@ -89,8 +90,9 @@ test('a v1 loop results file maps onto v2 scenarios through the v1 field', () =>
 })
 
 const CLI = join(ROOT, 'apps', 'agentd', 'dist', 'cli.js')
-test('run.mjs runs scenarios against a real agentd with the demo brain', { skip: !existsSync(CLI) }, () => {
+test('run.mjs runs scenarios against a real agentd with the demo brain', { skip: !existsSync(CLI) }, (t) => {
   const out = mkdtempSync(join(tmpdir(), 'eval-loop-'))
+  t.after(() => rmSync(out, { recursive: true, force: true }))
   execFileSync(
     process.execPath,
     [

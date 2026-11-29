@@ -1,14 +1,21 @@
-import { mkdirSync, mkdtempSync, symlinkSync, writeFileSync } from 'node:fs'
+import { mkdirSync, mkdtempSync, rmSync, symlinkSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
-import { describe, expect, it } from 'vitest'
+import { afterEach, describe, expect, it } from 'vitest'
 import { assertMacArch, lipoArch, machOFiles, wrongArchFiles } from './mac-arch-check.mjs'
 
 const THIN_64 = Buffer.from([0xcf, 0xfa, 0xed, 0xfe, 0, 0, 0, 0])
 const FAT = Buffer.from([0xca, 0xfe, 0xba, 0xbe, 0, 0, 0, 2])
 
+const dirs = []
+afterEach(() => {
+  for (const dir of dirs.splice(0)) rmSync(dir, { recursive: true, force: true })
+})
+
 function fakeApp() {
-  const app = join(mkdtempSync(join(tmpdir(), 'arch-')), 'Dool2.app')
+  const dir = mkdtempSync(join(tmpdir(), 'arch-'))
+  dirs.push(dir)
+  const app = join(dir, 'Dool2.app')
   mkdirSync(join(app, 'Contents', 'MacOS'), { recursive: true })
   mkdirSync(join(app, 'Contents', 'Resources', 'hands'), { recursive: true })
   writeFileSync(join(app, 'Contents', 'MacOS', 'Dool2'), THIN_64)
