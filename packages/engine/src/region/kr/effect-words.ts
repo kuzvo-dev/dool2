@@ -45,3 +45,15 @@ export const KR_DELETE_WORDS: readonly string[] = ['삭제', '탈퇴', '해지',
 /** A won amount written the Korean way: "50,000원", "50,000 원", or "5만원" / "5만 원" (ten-thousands). */
 export const KR_AMOUNT_WON = /([\d][\d,]*)\s*원/
 export const KR_AMOUNT_MAN = /([\d][\d,]*(?:\.\d+)?)\s*만\s*원/
+
+/** Field labels that say a field holds who a pay or contact goes to (recipient.ts, ADR 0060). */
+export const KR_RECIPIENT_FIELD_WORDS: readonly string[] = [
+  '받는',
+  '수신',
+  '받으실',
+  '예금주',
+  '계좌',
+  '연락처',
+  '휴대폰',
+  '전화',
+]

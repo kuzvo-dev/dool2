@@ -928,6 +928,23 @@ const DESCRIBE_FN = `function(target, R, want){
       method: (form.getAttribute('method') || 'get').toLowerCase(),
       submit: sub ? nameOfEl(sub) : '',
     };
+    // The form's non-secret fields (prefilled or typed), so the gate can show who a submit goes to. Never a password
+    // or a one-time code; long values are cut.
+    var fields = [];
+    var els = form.elements || [];
+    for (var k = 0; k < els.length && fields.length < 20; k++){
+      var f = els[k];
+      var ft = (f.getAttribute('type') || '').toLowerCase();
+      var ac = (f.getAttribute('autocomplete') || '').toLowerCase();
+      if (ft === 'password' || ac.indexOf('one-time-code') >= 0 || ac.indexOf('cc-') === 0) continue;
+      if (ft === 'submit' || ft === 'button' || ft === 'reset' || ft === 'image' || ft === 'file') continue;
+      var tg = f.tagName.toLowerCase();
+      if (tg !== 'input' && tg !== 'textarea' && tg !== 'select') continue;
+      var fv = String(f.value || '').slice(0, 100);
+      if (!fv) continue;
+      fields.push({ name: f.getAttribute('name') || '', label: nameOfEl(f), value: fv });
+    }
+    if (fields.length) out.form.fields = fields;
   }
   return out;
 }`

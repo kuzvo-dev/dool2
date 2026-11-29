@@ -33,6 +33,10 @@ export interface CardView {
   where?: string
   source?: string
   rows: CardRow[]
+  /** Who it goes to (account, phone number, e-mail, name), when the action names someone. */
+  recipient?: string
+  /** Only the page named that recipient, not the person, contacts or the vault (ADR 0060): the sheet warns. */
+  pageOnlyRecipient?: boolean
 }
 
 /** Project a pending card to the flat view the sheet renders. Falls back to the envelope's own facts when a bare
@@ -48,6 +52,8 @@ export function cardView(card: PendingCard): CardView {
     ...(where !== undefined ? { where } : {}),
     ...(card.source !== undefined ? { source: card.source } : {}),
     rows: card.rows ?? [],
+    ...(envelope.recipient !== undefined ? { recipient: envelope.recipient } : {}),
+    ...(envelope.recipientFrom === 'page' ? { pageOnlyRecipient: true } : {}),
   }
 }
 

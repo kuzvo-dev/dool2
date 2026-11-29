@@ -384,6 +384,22 @@ function toDescription(r: Partial<TargetDescription> | undefined): TargetDescrip
     if (action !== undefined) f.action = action
     if (method !== undefined) f.method = method
     if (submit !== undefined) f.submit = submit
+    if (Array.isArray(form.fields)) {
+      const fields = (form.fields as unknown[])
+        .filter((x): x is Record<string, unknown> => Boolean(x) && typeof x === 'object')
+        .slice(0, 20)
+        .map((x) => {
+          const name = str(x.name)
+          const label = str(x.label)
+          const value = str(x.value)
+          return {
+            ...(name !== undefined ? { name } : {}),
+            ...(label !== undefined ? { label } : {}),
+            ...(value !== undefined ? { value } : {}),
+          }
+        })
+      if (fields.length > 0) f.fields = fields
+    }
     out.form = f
   }
   return out

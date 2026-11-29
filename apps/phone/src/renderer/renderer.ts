@@ -132,7 +132,7 @@ async function boot(): Promise<void> {
     return
   }
   // Default: offline demo — seed a generic pending card so the approval screen renders with no daemon.
-  const card = await demoCard(lang)
+  const card = await demoCard(lang, { pageOnlyRecipient: startScreen === 'recipient' })
   controller.setDemoCard(card)
   controller.showDemo()
   signalReady('demo')
@@ -440,6 +440,10 @@ function sheet(state: PhoneState, card: Parameters<typeof cardView>[0]): HTMLEle
   for (const row of view.rows) {
     kv.append(el('dt', undefined, row.key), el('dd', undefined, row.value))
   }
+  if (view.recipient !== undefined)
+    kv.append(el('dt', undefined, t.recipientKey), el('dd', undefined, view.recipient))
+  // A recipient only the page named: the line a page-hidden instruction cannot hide (ADR 0060).
+  const warn = view.pageOnlyRecipient ? el('p', 'sheet-warn', t.pageOnlyRecipient) : undefined
 
   // Primary: Face ID approve (black, heaviest). Secondary: do-it-myself + decline. Then the privacy note.
   const approve = el('button', 'btn lg sheet-approve')
@@ -462,7 +466,7 @@ function sheet(state: PhoneState, card: Parameters<typeof cardView>[0]): HTMLEle
 
   const note = el('div', 'sheet-note', icon(ICON.shield, 14), document.createTextNode(t.privacyNote))
 
-  section.append(head, kv, approve, actions, note)
+  section.append(head, kv, ...(warn ? [warn] : []), approve, actions, note)
   if (state.error) section.append(el('p', 'pair-error', t.error(state.error)))
   return section
 }

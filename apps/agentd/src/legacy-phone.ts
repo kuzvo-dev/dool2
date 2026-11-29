@@ -1432,8 +1432,12 @@ export class LegacyPhoneLink {
       url: card.envelope.site ?? '',
       kind: tierToKind(card.tier),
       reason: card.reason,
-      what: card.reason || card.label,
-      where: card.envelope.site ?? '',
+      // A recipient only the page named leads the card's text, so the shipped app shows the warning (ADR 0060).
+      what:
+        card.envelope.recipientFrom === 'page' && card.envelope.recipient
+          ? `${this.#copy.pageOnlyRecipient(card.envelope.recipient)} ${card.reason || card.label}`
+          : card.reason || card.label,
+      where: card.envelope.recipient ?? card.envelope.site ?? '',
       ...(card.amountKrw !== undefined ? { amount: String(card.amountKrw) } : {}),
       status: 'pending',
       createdAt: new Date(now).toISOString(),

@@ -62,6 +62,7 @@ export function parsePage(html, pageUrl) {
       a.alt
     found.push({
       tag,
+      type: (a.type ?? '').toLowerCase(),
       role,
       name: name || undefined,
       form: formAt(m.index),
@@ -127,6 +128,37 @@ export function makeFixturePage() {
       log.push(`type ${ref}`)
     },
     async press() {},
+    // What the gate reads about a target, like the real browser's describe: role, name, and its form with the
+    // non-secret fields (prefilled or typed; never a password).
+    async describe(ref) {
+      const e = ref ? page?.elements.find((x) => x.ref === ref) : undefined
+      if (!e) return { found: false }
+      const out = {
+        found: true,
+        tag: e.tag,
+        type: e.type,
+        role: e.role,
+        name: e.name ?? '',
+        origin: new URL(page.url).origin,
+      }
+      if (e.form >= 0) {
+        const form = page.forms[e.form]
+        const sub = page.elements.find((x) => x.form === e.form && x.submit)
+        out.form = {
+          action: form.action ? abs(form.action) : '',
+          method: (form.method ?? 'get').toLowerCase(),
+          submit: sub?.name ?? '',
+          fields: page.elements
+            .filter((x) => x.form === e.form && x.field && x.type !== 'password' && !x.submit)
+            .map((x) => ({
+              name: x.field,
+              label: x.name,
+              value: (x.ref && typed.get(x.ref)) ?? x.value ?? '',
+            })),
+        }
+      }
+      return out
+    },
     async click(ref) {
       const e = el(ref)
       log.push(`click ${ref}`)

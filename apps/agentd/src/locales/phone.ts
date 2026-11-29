@@ -39,6 +39,8 @@ export interface PhoneCopy {
   screenUnavailable: string
   /** What the big stop stopped, as one line in the chat; empty when there was nothing to stop. */
   stopped: (s: StopSummary) => string
+  /** On an approval card: only the page named this recipient, not the person, contacts or the vault (ADR 0060). */
+  pageOnlyRecipient: (recipient: string) => string
 }
 
 const ko: PhoneCopy = {
@@ -65,6 +67,8 @@ const ko: PhoneCopy = {
       [s.handoffs, (n) => `직접 해 달라던 화면 ${n}개`],
       [s.requests, (n) => `입력 요청 ${n}개`],
     ]),
+  pageOnlyRecipient: (recipient: string) =>
+    `받는 곳 ${recipient}은(는) 화면에만 적혀 있었어요. 말씀하신 적 없는 곳이니 꼭 확인해 주세요.`,
 }
 
 const en: PhoneCopy = {
@@ -91,6 +95,8 @@ const en: PhoneCopy = {
       [s.handoffs, (n) => `${n} screen${n === 1 ? '' : 's'} handed to you`],
       [s.requests, (n) => `${n} sign-in or info request${n === 1 ? '' : 's'}`],
     ]),
+  pageOnlyRecipient: (recipient: string) =>
+    `Only the page named the recipient ${recipient}. You never mentioned it, so please check it's right.`,
 }
 
 /** "Stopped: a, b, c" from the parts that were not zero; empty when nothing was running. */

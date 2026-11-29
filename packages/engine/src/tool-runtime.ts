@@ -41,6 +41,7 @@ import {
 } from './classify.js'
 import { isSubmitKey } from './effects.js'
 import { type MemoryToolContext, runMemoryTool } from './memory.js'
+import { readRecipient, type TypedValue } from './recipient.js'
 
 /** One decision the gate made while a tool ran, for the activity log / dashboard. */
 export interface GateDecisionLog {
@@ -78,6 +79,13 @@ export interface ApprovalOutcome {
 export interface ToolRuntimeOptions {
   /** The host bridges the code hand drives (fakes in tests; the real browser/vault/pc/fs in the daemon). */
   bridges: HostBridges
+  /**
+   * The person's own words in this conversation (request + earlier messages), so a pay/contact recipient they never
+   * named is marked as coming from the page (ADR 0060).
+   */
+  userText?: string | (() => string)
+  /** Recipients the person keeps (contacts, vault item names), when known. */
+  knownRecipients?: readonly string[]
   /** The autonomy level the user chose. Default `ask`. */
   level?: AutonomyLevel
   /** How an acting call is refined for the gate. Default inspects the latest snapshot (see defaultClassify). */
@@ -200,6 +208,8 @@ export function createToolRuntime(opts: ToolRuntimeOptions): ToolRuntime {
   let pageUrl: string | undefined
   // The ref last typed into: what has focus when Enter follows, if the page cannot be described live.
   let focusRef: string | undefined
+  // What the brain typed into the page since the last navigation, with each field's label: the recipient of a submit.
+  let typed: TypedValue[] = []
   const bridges = wrapBridges(
     opts.bridges,
     (s) => {
@@ -211,6 +221,11 @@ export function createToolRuntime(opts: ToolRuntimeOptions): ToolRuntime {
     },
     (url) => {
       pageUrl = url
+      typed = []
+    },
+    (ref, text) => {
+      const label = lastSnapshot?.nodes.find((n) => n.ref === ref)?.name
+      typed = [...typed.slice(-19), { text, ...(label ? { label } : {}) }]
     },
   )
 
@@ -274,12 +289,29 @@ export function createToolRuntime(opts: ToolRuntimeOptions): ToolRuntime {
     const origin = refined.target?.origin ?? originOf(lastSnapshot?.url)
     const fingerprint = targetFingerprint(action.target, refined.target)
     const pageDerived = action.target?.kind.startsWith('page-') === true
+    // Who a pay/contact goes to, from what the action itself carries, and whether only the page named them.
+    const reading =
+      refined.recipient === undefined
+        ? readRecipient({
+            action,
+            tier: refined.tier,
+            ...(described !== undefined ? { described } : {}),
+            ...(lastSnapshot !== undefined ? { snapshot: lastSnapshot } : {}),
+            typed,
+            ...(opts.userText !== undefined
+              ? { userText: typeof opts.userText === 'function' ? opts.userText() : opts.userText }
+              : {}),
+            ...(opts.knownRecipients !== undefined ? { known: opts.knownRecipients } : {}),
+          })
+        : undefined
+    const recipient = refined.recipient ?? reading?.recipient
     const facts: ActionForEnvelope = {
       tier: refined.tier,
       label: action.label,
       ...amount,
       ...merchant,
-      ...(refined.recipient !== undefined ? { recipient: refined.recipient } : {}),
+      ...(recipient !== undefined ? { recipient } : {}),
+      ...(reading ? { recipientFrom: reading.from } : {}),
       ...(origin !== undefined ? { origin } : {}),
       ...(fingerprint !== undefined ? { target: fingerprint } : {}),
       ...(pageDerived ? { provenance: 'page' as const } : {}),
@@ -516,6 +548,7 @@ function wrapBridges(
   onSnapshot: (s: PageSnapshot) => void,
   onPcSnapshot: (s: PcSnapshot) => void,
   onGoto: (url: string) => void,
+  onType: (ref: string, text: string) => void,
 ): HostBridges {
   return {
     ...bridges,
@@ -538,6 +571,11 @@ function wrapBridges(
         const snapshot = await bridges.page.snapshot()
         onSnapshot(snapshot)
         return snapshot
+      },
+      async type(ref: string, text: string): Promise<void> {
+        const r = await bridges.page.type(ref, text)
+        onType(ref, text)
+        return r
       },
     },
   }
