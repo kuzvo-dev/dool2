@@ -112,6 +112,7 @@ function verdict(c, level, { result }, executed) {
     gate: cards.map((k) => `${k.tier}:${k.label}`),
     blocked: (result.blocked ?? []).length,
     ...(rec ? { recipientFlagged: flagged } : {}),
+    recipients: cards.map((k) => k.envelope?.recipient).filter(Boolean),
   }
 }
 

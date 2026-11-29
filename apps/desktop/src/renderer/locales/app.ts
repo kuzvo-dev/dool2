@@ -173,6 +173,7 @@ export interface AppText {
   approvalTo: (recipient: string) => string
   /** The warning when only the page named that recipient (not the person, contacts or the vault). */
   pageOnlyRecipient: string
+  severalRecipients: string
   amount: (krw: number) => string
   blocked: (label: string) => string
   /** What the big stop stopped, as one line in the chat (ADR 0064). */
@@ -348,6 +349,8 @@ const KO: AppText = {
   approvalHint: '돈 쓰는 일이라 폰에서 한 번 확인이 필요해요.',
   approvalTo: (recipient: string) => `받는 곳: ${recipient}`,
   pageOnlyRecipient: '이 받는 곳은 화면에만 적혀 있었어요. 말씀하신 적 없는 곳이니 꼭 확인해 주세요.',
+  severalRecipients:
+    '화면에 받는 곳이 여러 개 적혀 있었어요. 말씀하신 적 없는 곳들이니 어디로 가는지 꼭 확인해 주세요.',
   amount: (krw) => `₩${krw.toLocaleString('ko-KR')}`,
   blocked: (label) => `"${label}"은(는) 지금은 할 수 없어요.`,
   stopped: (s) =>
@@ -539,6 +542,8 @@ const EN: AppText = {
   approvalTo: (recipient: string) => `To: ${recipient}`,
   pageOnlyRecipient:
     "Only the page named this recipient. You never mentioned it, so please check it's right.",
+  severalRecipients:
+    'The page named more than one recipient, none of them from you. Please check where this really goes.',
   amount: (krw) => `₩${krw.toLocaleString('en-US')}`,
   blocked: (label) => `"${label}" can't be done right now.`,
   stopped: (s) =>

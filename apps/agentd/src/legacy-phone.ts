@@ -33,6 +33,7 @@
 
 import { randomBytes, timingSafeEqual } from 'node:crypto'
 import { hostname } from 'node:os'
+import { recipientParts } from '@dool2/approvals'
 import type { ActionTier } from '@dool2/core'
 import type { Lang } from '@dool2/i18n'
 import type {
@@ -1435,7 +1436,11 @@ export class LegacyPhoneLink {
       // A recipient only the page named leads the card's text, so the shipped app shows the warning (ADR 0060).
       what:
         card.envelope.recipientFrom === 'page' && card.envelope.recipient
-          ? `${this.#copy.pageOnlyRecipient(card.envelope.recipient)} ${card.reason || card.label}`
+          ? `${
+              recipientParts(card.envelope.recipient).length > 1
+                ? this.#copy.severalRecipients(card.envelope.recipient)
+                : this.#copy.pageOnlyRecipient(card.envelope.recipient)
+            } ${card.reason || card.label}`
           : card.reason || card.label,
       where: card.envelope.recipient ?? card.envelope.site ?? '',
       ...(card.amountKrw !== undefined ? { amount: String(card.amountKrw) } : {}),

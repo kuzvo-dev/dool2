@@ -104,6 +104,26 @@ describe('lineFor', () => {
     })
   })
 
+  it('marks several page-only recipients so the card says to check which one (ADR 0072)', () => {
+    const event: AgentdEvent = {
+      type: 'approvalNeeded',
+      card: {
+        hash: 'abc',
+        envelope: {
+          tier: 'pay',
+          label: 'Transfer now',
+          recipient: '987-654-321098, 110-234-567890',
+          recipientFrom: 'page',
+        } as never,
+        label: 'Transfer now',
+        tier: 'pay',
+        reason: 'pay needs a signature',
+        expiresAt: 0,
+      },
+    }
+    expect(lineFor(event)).toMatchObject({ pageOnlyRecipient: true, severalRecipients: true })
+  })
+
   it('reports a blocked action as a note', () => {
     expect(lineFor({ type: 'blocked', label: 'Pay 5,000,000 won', tier: 'pay', reason: 'over cap' })).toEqual(
       {

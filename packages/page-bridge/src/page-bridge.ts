@@ -24,6 +24,7 @@ import {
   type FetchResponse,
   isActingCall,
   type PageBridge,
+  type PageContextWhere,
   type PageNode,
   type PageSnapshot,
   type TargetDescription,
@@ -402,5 +403,25 @@ function toDescription(r: Partial<TargetDescription> | undefined): TargetDescrip
     }
     out.form = f
   }
+  if (Array.isArray(r.context)) {
+    const context = (r.context as unknown[])
+      .filter((x): x is Record<string, unknown> => Boolean(x) && typeof x === 'object')
+      .filter((x) => typeof x.where === 'string' && CONTEXT_WHERE.has(x.where as PageContextWhere))
+      .slice(0, 12)
+      .flatMap((x) => {
+        const text = str(x.text)
+        return text !== undefined ? [{ where: x.where as PageContextWhere, text: text.slice(0, 6000) }] : []
+      })
+    if (context.length > 0) out.context = context
+  }
   return out
 }
+
+const CONTEXT_WHERE: ReadonlySet<PageContextWhere> = new Set([
+  'region',
+  'described',
+  'summary',
+  'page',
+  'frame',
+  'hidden',
+])

@@ -54,6 +54,20 @@ export interface ActionEnvelope {
   createdAt: number
 }
 
+/** How several recipients are joined in {@link ActionEnvelope.recipient} (`123-456-789012, 010-9876-5432`). */
+export const RECIPIENT_SEPARATOR = ', '
+
+/**
+ * The recipients an envelope names, one per entry. More than one means the action or the page named several, and a
+ * card whose recipients the page alone named says so (ADR 0072).
+ */
+export function recipientParts(recipient: string | undefined): string[] {
+  return (recipient ?? '')
+    .split(RECIPIENT_SEPARATOR)
+    .map((r) => r.trim())
+    .filter(Boolean)
+}
+
 /** Where a bound fact (amount, recipient, merchant) came from. */
 export type Provenance = 'page' | 'human' | 'vault' | 'contacts'
 

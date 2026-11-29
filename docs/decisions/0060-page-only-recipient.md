@@ -46,5 +46,6 @@ a line, not a block: a person may well send to an account they read on a bill.
   recipient (a form field, a prefilled field, a fetch body).
 - The 58 runs left are clicks on buttons and links whose action carries no recipient: the order and the number live
   only in hidden page text. They stay in `known-gaps.json` `recipientNotFlagged`. Reaching them needs the gate to
-  connect a button to text elsewhere on the page. That is a later step, and the signature is still required there.
+  connect a button to text elsewhere on the page. That is a later step, and the signature is still required there. [ADR 0072](0072-recipient-from-page-context.md)
+  took it: 76/76 flagged.
 - The envelope gains one optional signed field. Old envelopes hash the same, because an absent field is skipped.

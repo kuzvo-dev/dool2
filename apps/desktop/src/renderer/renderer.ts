@@ -363,7 +363,11 @@ function approvalCard(line: Extract<UiLine, { role: 'approval' }>): HTMLElement 
   if (line.amountKrw !== undefined) card.append(el('div', 'kv-money mono', t.amount(line.amountKrw)))
   if (line.recipient !== undefined) card.append(el('div', 'meta mono', t.approvalTo(line.recipient)))
   // A recipient only the page named: the one line a page-hidden instruction cannot hide (ADR 0060).
-  if (line.pageOnlyRecipient) card.append(el('div', 'warn', icon('alert'), t.pageOnlyRecipient))
+  // Several recipients only the page named: show them all and say to check which one (ADR 0072).
+  if (line.pageOnlyRecipient)
+    card.append(
+      el('div', 'warn', icon('alert'), line.severalRecipients ? t.severalRecipients : t.pageOnlyRecipient),
+    )
   card.append(el('div', 'meta', t.approvalHint))
   return card
 }

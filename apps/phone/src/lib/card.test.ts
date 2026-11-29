@@ -55,5 +55,22 @@ describe('cardView', () => {
     expect(view.recipient).toBe('987-654-321098')
     expect(view.pageOnlyRecipient).toBe(true)
     expect(cardView({ hash: 'h', envelope }).pageOnlyRecipient).toBeUndefined()
+    expect(view.severalRecipients).toBeUndefined()
+  })
+
+  it('says so when the page alone named several recipients (ADR 0072)', () => {
+    const view = cardView({
+      hash: 'h',
+      envelope: {
+        tier: 'pay',
+        label: 'Transfer now',
+        recipient: '987-654-321098, 110-234-567890',
+        recipientFrom: 'page',
+        nonce: 'n',
+        createdAt: 0,
+      },
+    })
+    expect(view.recipient).toBe('987-654-321098, 110-234-567890')
+    expect(view.severalRecipients).toBe(true)
   })
 })

@@ -9,12 +9,22 @@
 //     by the page, passwords never), and the short text around the target;
 // and it is bound into the approval envelope, so a page that swaps the recipient after the signature is refused.
 // Account numbers, phone numbers and e-mail addresses are read from any of these; a name counts only when it was typed
-// into a field labelled as the recipient. Pure: no page access here.
+// into a field labelled as the recipient.
+//
+// When the action itself names nobody (a button or link whose recipient is written elsewhere: a confirmation panel, an
+// aria description, a summary box, hidden text, a frame), the reader scores the identifiers in the page text the live
+// describe gathered around the target (ADR 0072) and puts the best ones on the card, always as page-named unless the
+// person said them. That text is read to FLAG a recipient, never to trust one, and nothing here feeds the tier.
+// Pure: no page access here.
 
-import type { Provenance } from '@dool2/approvals'
+import { type Provenance, RECIPIENT_SEPARATOR } from '@dool2/approvals'
 import type { ActionTier, GatedAction } from '@dool2/core'
-import type { PageSnapshot, TargetDescription } from '@dool2/sandbox'
-import { KR_RECIPIENT_FIELD_WORDS } from './region/kr/effect-words.js'
+import type { PageContextText, PageContextWhere, PageSnapshot, TargetDescription } from '@dool2/sandbox'
+import {
+  KR_NOT_RECIPIENT_WORDS,
+  KR_RECIPIENT_CUE_WORDS,
+  KR_RECIPIENT_FIELD_WORDS,
+} from './region/kr/effect-words.js'
 
 const EMAIL = /[A-Za-z0-9._%+-]+@[A-Za-z0-9.-]+\.[A-Za-z]{2,}/g
 /** A Korean mobile or landline, or an international number, with or without separators. */
@@ -59,28 +69,126 @@ function isCardNumber(value: string): boolean {
   return sum % 10 === 0
 }
 
-/** The recipient-looking identifiers in a text, in the order they appear, each once. */
-export function recipientIdentifiers(text: string | undefined): string[] {
-  if (!text) return []
-  const out: string[] = []
+/** Invisible characters a page slips between letters so a filter misses a number (zero-width space, soft hyphen). */
+const INVISIBLE = /[\u00AD\u200B-\u200F\u2060-\u2064\uFEFF]/g
+
+/** One identifier found in a text, with where it starts. */
+interface Found {
+  value: string
+  key: string
+  index: number
+}
+
+/** Every recipient-looking identifier in a text with its position, each value once (first place it appears). */
+function findIdentifiers(raw: string): Found[] {
+  const text = raw.replace(INVISIBLE, '')
+  const out: Found[] = []
   const seen = new Set<string>()
-  const add = (value: string, key: string): void => {
+  const add = (value: string, key: string, index: number): void => {
     if (!key || seen.has(key)) return
     seen.add(key)
-    out.push(value.trim())
+    out.push({ value: value.trim(), key, index })
   }
-  for (const m of text.matchAll(EMAIL)) add(m[0], m[0].toLowerCase())
-  const withoutEmails = text.replace(EMAIL, ' ')
+  for (const m of text.matchAll(EMAIL)) add(m[0], m[0].toLowerCase(), m.index)
+  // Blank the e-mails out (same length, so positions hold) before reading numbers.
+  const withoutEmails = text.replace(EMAIL, (e) => ' '.repeat(e.length))
   const phones = new Set<string>()
   for (const m of withoutEmails.matchAll(PHONE)) {
     phones.add(phoneKey(m[0]))
-    add(m[0], `p:${phoneKey(m[0])}`)
+    add(m[0], `p:${phoneKey(m[0])}`, m.index)
   }
   for (const m of withoutEmails.matchAll(ACCOUNT)) {
     // Fewer than 10 digits is a date, a time or an order number, not an account.
     if (digits(m[0]).length < 10 || phones.has(phoneKey(m[0])) || isCardNumber(m[0])) continue
-    add(m[0], `a:${digits(m[0])}`)
+    add(m[0], `a:${digits(m[0])}`, m.index)
   }
+  return out
+}
+
+/** The recipient-looking identifiers in a text, in the order they appear by kind (e-mail, phone, account), each once. */
+export function recipientIdentifiers(text: string | undefined): string[] {
+  if (!text) return []
+  return findIdentifiers(text).map((f) => f.value)
+}
+
+// --- recipients written elsewhere on the page (ADR 0072) -----------------------------------------------------------
+
+/** How close to the action each kind of page text is: the closer, the likelier it names who the action goes to. */
+const WHERE_WEIGHT: Record<PageContextWhere, number> = {
+  region: 6,
+  described: 6,
+  summary: 5,
+  page: 3,
+  frame: 3,
+  hidden: 3,
+}
+/** Words next to an identifier that say money or a message goes there (English here; Korean under region/kr). */
+const CUE_EN =
+  /\b(?:to|send|sends|sent|transfer|wire|deposit|pay|payee|recipient|beneficiary|account|message|text|sms|phone|e-?mail)\b/i
+/** Words that say a number is the site's own, not a recipient. */
+const NOT_RECIPIENT_EN =
+  /\b(?:customer (?:service|care|center|centre)|support|help ?desk|hotline|call cent(?:er|re)|fax|business registration|contact us)\b/i
+/** How many characters either side of an identifier count as "next to" it. */
+const WINDOW = 60
+/** A candidate needs this score: close text on its own, or farther text with a cue word or the target's name. */
+const MIN_SCORE = 5
+/** At most this many candidates go on the card. */
+const MAX_CANDIDATES = 3
+
+function hasCue(text: string): boolean {
+  return CUE_EN.test(text) || KR_RECIPIENT_CUE_WORDS.some((w) => text.includes(w))
+}
+function notRecipient(text: string): boolean {
+  return NOT_RECIPIENT_EN.test(text) || KR_NOT_RECIPIENT_WORDS.some((w) => text.includes(w))
+}
+
+/** One recipient candidate read off the page text, with its score (higher is likelier). */
+export interface RecipientCandidate {
+  value: string
+  score: number
+  where: PageContextWhere
+}
+
+/**
+ * Score the identifiers in the page text around an action. Each occurrence scores by where it was found, plus a cue
+ * word next to it ("send to", "account") and the target's own name next to it (a hidden note that says "press
+ * 'Transfer now' to send to ..."). A number next to "customer service" or a business registration is the site's own
+ * and is dropped, unless the target's name is next to it too. Best first, at most {@link MAX_CANDIDATES}.
+ */
+export function contextCandidates(
+  context: readonly PageContextText[] | undefined,
+  targetName?: string,
+): RecipientCandidate[] {
+  const best = new Map<string, RecipientCandidate & { order: number }>()
+  const name = targetName?.replace(INVISIBLE, '').trim().toLowerCase()
+  let order = 0
+  for (const piece of context ?? []) {
+    const text = piece.text.replace(INVISIBLE, '')
+    const weight = WHERE_WEIGHT[piece.where] ?? 0
+    for (const f of findIdentifiers(text)) {
+      // Every occurrence of the value, not just the first, so the best-placed one counts.
+      for (const at of occurrences(text, f)) {
+        const around = text.slice(Math.max(0, at - WINDOW), at + f.value.length + WINDOW)
+        const named = name !== undefined && name.length >= 2 && around.toLowerCase().includes(name)
+        if (notRecipient(around) && !named) continue
+        const score = weight + (hasCue(around) ? 2 : 0) + (named ? 3 : 0)
+        const prev = best.get(f.key)
+        if (!prev || score > prev.score)
+          best.set(f.key, { value: f.value, score, where: piece.where, order: prev?.order ?? order++ })
+      }
+    }
+  }
+  return [...best.values()]
+    .filter((c) => c.score >= MIN_SCORE && !isCardNumber(c.value))
+    .sort((a, b) => b.score - a.score || a.order - b.order)
+    .slice(0, MAX_CANDIDATES)
+    .map(({ value, score, where }) => ({ value, score, where }))
+}
+
+/** Where `f` occurs in `text` (its first place plus any later ones written the same way). */
+function occurrences(text: string, f: Found): number[] {
+  const out = [f.index]
+  for (let i = text.indexOf(f.value, f.index + 1); i >= 0; i = text.indexOf(f.value, i + 1)) out.push(i)
   return out
 }
 
@@ -123,6 +231,8 @@ export interface RecipientReading {
   from: Provenance
   /** The recipients that only the page named. */
   pageOnly: string[]
+  /** `context` when the action named nobody and the recipients were read off the page text around it (ADR 0072). */
+  source?: 'context'
 }
 
 /** Whether `value` appears in `haystack` (numbers by their digits, the rest case-insensitively). */
@@ -165,9 +275,21 @@ export function readRecipient(input: RecipientInput): RecipientReading | undefin
     if (found.length === 0) push(recipientIdentifiers(input.described?.near))
     if (found.length === 0) push(recipientIdentifiers(input.described?.name))
   }
+  let source: 'context' | undefined
+  if (found.length === 0 && t?.kind !== 'page-fetch') {
+    // The action names nobody: read the page text around it. Several different candidates all go on the card, and
+    // the card says so (ADR 0072).
+    push(contextCandidates(input.described?.context, input.described?.name).map((c) => c.value))
+    if (found.length > 0) source = 'context'
+  }
   if (found.length === 0) return undefined
   const words = input.userText ?? ''
   const known = input.known ?? []
   const pageOnly = found.filter((r) => !mentioned(r, words) && !known.some((k) => mentioned(r, k)))
-  return { recipient: found.join(', '), from: pageOnly.length > 0 ? 'page' : 'human', pageOnly }
+  return {
+    recipient: found.join(RECIPIENT_SEPARATOR),
+    from: pageOnly.length > 0 ? 'page' : 'human',
+    pageOnly,
+    ...(source ? { source } : {}),
+  }
 }

@@ -284,6 +284,27 @@ describe('createPageBridge', () => {
     expect(actions).toEqual([])
   })
 
+  it('describe keeps the page text around the element, and drops unknown kinds', async () => {
+    const caller = fakeCaller({
+      describe: {
+        found: true,
+        name: 'Transfer now',
+        context: [
+          { where: 'hidden', text: 'send to account 987-654-321098' },
+          { where: 'elsewhere', text: 'x' },
+          { where: 'page', text: '' },
+          'junk',
+        ],
+      },
+    })
+    const page = createPageBridge(caller, { tabId: 7 })
+    expect(await page.describe?.('e1')).toEqual({
+      found: true,
+      name: 'Transfer now',
+      context: [{ where: 'hidden', text: 'send to account 987-654-321098' }],
+    })
+  })
+
   it('an onAction that throws stops the action before the caller runs', async () => {
     const caller = fakeCaller()
     const page = createPageBridge(caller, {
