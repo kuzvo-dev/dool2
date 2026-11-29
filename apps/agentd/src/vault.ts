@@ -71,6 +71,22 @@ export interface VaultFillEvent {
   at: number
 }
 
+/**
+ * One vault operation a paired phone asked for over the relay (reveal / set / delete), recorded whether it ran or was
+ * refused. No secret: only the phone, the operation, the item id, the outcome and when.
+ */
+export interface VaultRemoteEvent {
+  actor: 'phone'
+  /** The paired phone's relay device id. */
+  phone: string
+  op: 'reveal' | 'set' | 'delete'
+  id: string
+  ok: boolean
+  /** Why it was refused (machine reason), absent when it ran. */
+  reason?: string
+  at: number
+}
+
 /** Construction knobs for {@link InMemoryVault}: a clock (for tests) and the account's default agent-access policy. */
 export interface InMemoryVaultOptions {
   /** The clock the lock model and audit log read. Defaults to Date.now; a test passes a fake clock. */
@@ -99,6 +115,8 @@ export class InMemoryVault {
   readonly fills: { id: string; kind: 'login' | 'totp' | 'payment-pin' }[] = []
   /** Append-only agent-fill audit log (no secret). Read with {@link auditLog}. */
   readonly #audit: VaultFillEvent[] = []
+  /** Append-only log of the vault operations paired phones asked for (no secret). Read with {@link remoteAuditLog}. */
+  readonly #remoteAudit: VaultRemoteEvent[] = []
   /** Non-secret per-item times for the phone list (createdAt / lastUsedAt). Keyed by item id. */
   readonly #meta = new Map<string, { createdAt: number; lastUsedAt?: number }>()
   /** The phone-first login seam (set by the phone link); undefined => the vault cannot ask for a missing login. */
@@ -274,6 +292,16 @@ export class InMemoryVault {
   /** The agent-fill audit log, in order. No secret appears in it. */
   auditLog(): readonly VaultFillEvent[] {
     return this.#audit
+  }
+
+  /** Record one phone-requested vault operation (ran or refused). No secret is recorded. */
+  recordRemoteOp(event: Omit<VaultRemoteEvent, 'actor' | 'at'>): void {
+    this.#remoteAudit.push({ actor: 'phone', ...event, at: this.#now() })
+  }
+
+  /** The phone-requested vault operations, in order. No secret appears in it. */
+  remoteAuditLog(): readonly VaultRemoteEvent[] {
+    return this.#remoteAudit
   }
 
   /** The masked view the AI may see (via @dool2/vault toAgentSummary). No secret field exists on the result. */

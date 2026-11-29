@@ -173,3 +173,24 @@ export function resetSignText(at: number, services: boolean): string {
     ['t', 'dool2-reset/v1'],
   ])
 }
+
+/**
+ * What the phone signs, with its secure-chip key (the `pay` key when it has one, else `plain`), to change or read a
+ * vault item from the phone (ADR 0011/0026/0043): the exact operation, item and new values, so a signature fits only
+ * that one request. `at` is the signing time; the PC accepts it only within 2 minutes and only once.
+ */
+export function vaultOpSignText(
+  op: 'set' | 'delete' | 'reveal',
+  id: string,
+  at: number,
+  values: { username?: string; password?: string } = {},
+): string {
+  return JSON.stringify([
+    ['at', at],
+    ['id', id],
+    ['op', op],
+    ['password', values.password ?? ''],
+    ['t', 'dool2-vault-op/v1'],
+    ['username', values.username ?? ''],
+  ])
+}

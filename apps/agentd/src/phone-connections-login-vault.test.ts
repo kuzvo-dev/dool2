@@ -313,33 +313,15 @@ describe('v1-compat phone vault screen (ADR 0011/0026)', () => {
     for (const e of entries) expect('password' in (e as object)).toBe(false)
   })
 
-  it('vault-reveal is gated on the vault being unlocked', async () => {
+  it('vault-reveal and vault-delete from a phone with no chip key are refused (signed path: remote-vault-ops.test.ts)', async () => {
     const vault = new InMemoryVault([], { accountPolicy: 'always' })
     const id = vault.upsertLogin({ site: 'naver.com', username: 'me@naver.com', password: PASSWORD })
+    vault.unlock()
     const h = await setup({ vault })
-
-    // Locked: no secret crosses — only the list with a note.
     h.phone.outbox.length = 0
     await h.phone.send({ kind: 'vault-reveal', id })
     expect(of(await h.phone.received(), 'vault-secret')).toHaveLength(0)
-    expect(of(await h.phone.received(), 'vault').at(-1)?.message).toBeTruthy()
-
-    // Unlocked: the paired phone (not the AI) may see the password briefly.
-    vault.unlock()
-    h.phone.outbox.length = 0
-    await h.phone.send({ kind: 'vault-reveal', id })
-    const secret = of(await h.phone.received(), 'vault-secret').at(-1)
-    expect(secret?.username).toBe('me@naver.com')
-    expect(secret?.password).toBe(PASSWORD)
-  })
-
-  it('vault-delete removes an item', async () => {
-    const vault = new InMemoryVault([], { accountPolicy: 'always' })
-    const id = vault.upsertLogin({ site: 'naver.com', username: 'me@naver.com', password: PASSWORD })
-    const h = await setup({ vault })
-    h.phone.outbox.length = 0
     await h.phone.send({ kind: 'vault-delete', id })
-    const reply = of(await h.phone.received(), 'vault').at(-1)
-    expect(reply?.entries).toHaveLength(0)
+    expect(of(await h.phone.received(), 'vault').at(-1)?.entries).toHaveLength(1)
   })
 })
