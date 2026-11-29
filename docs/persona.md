@@ -1,6 +1,6 @@
 # Dool2 persona
 
-> Status: the standard for all user-facing copy. We keep refining it by reading real conversations. The actual instructions are in [`prompts/`](../prompts) (`persona.md` and `voice/<lang>.md`, ADR 0040), built by [`packages/engine/src/persona.ts`](../packages/engine/src/persona.ts).
+> Status: the standard for all user-facing copy. We keep refining it by reading real conversations. The actual instructions are in [`prompts/`](../prompts) (`persona.md` and `base.md`, ADR 0040, ADR 0053), built into the engine by [`scripts/gen-prompts.mjs`](../scripts/gen-prompts.mjs).
 
 This is the Korean voice. Each language gets its own native voice for the same character (ADR 0029); the English voice is in progress.
 
