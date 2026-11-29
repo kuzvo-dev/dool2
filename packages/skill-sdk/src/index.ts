@@ -8,13 +8,42 @@
  */
 
 export type {
+  BlockPoint,
+  DataPath,
+  EnginePreference,
+  RaisedTier,
+  RiskEffect,
+  RiskPoint,
+  RiskSubject,
+  SkillBlock,
+  SkillData,
+  SkillFunction,
+  SkillRisk,
+  SkillSource,
+  TierLike,
+} from './extras.js'
+export {
+  FUNCTION_NAME,
+  MAX_FUNCTION_SOURCE,
+  parseSkillBlock,
+  parseSkillData,
+  parseSkillFunction,
+  parseSkillRisk,
+  raiseTier,
+  SKILL_SOURCES,
+  sourceRank,
+  TIER_ORDER,
+} from './extras.js'
+export type {
   AutoInject,
   LoginFieldHint,
   LoginHints,
   ParsedSkill,
   SkillFrontmatter,
+  SkillStatus,
 } from './frontmatter.js'
 export { parseSkillMarkdown, parseYaml } from './frontmatter.js'
+export { buildSkillsPrelude, KIT_SOURCE, type PreludeSkill, skillCallSyntax } from './prelude.js'
 export type {
   MatchReason,
   ResolveInput,
@@ -22,5 +51,5 @@ export type {
   ScoredSkill,
   SkillMeta,
 } from './resolve.js'
-export { keywordMatchScore, resolveSkills, tokenize, urlMatchScore } from './resolve.js'
+export { DRAFT_FACTOR, keywordMatchScore, resolveSkills, tokenize, urlMatchScore } from './resolve.js'
 export { globSpecificity, matchUrlGlob } from './url-glob.js'

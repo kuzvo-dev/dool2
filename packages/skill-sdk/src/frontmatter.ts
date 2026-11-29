@@ -73,7 +73,15 @@ export interface SkillFrontmatter {
   disabled?: boolean
   /** Field hints that tell the vault which page fields to fill for a login on this site. */
   login?: LoginHints
+  /**
+   * `draft` = converted or learned but not yet tested on the real site; the resolver ranks it below a `stable`
+   * skill. Absent means `stable`.
+   */
+  status?: SkillStatus
 }
+
+/** A skill's review state. */
+export type SkillStatus = 'stable' | 'draft'
 
 /** A parsed SKILL.md document: its typed frontmatter and the Markdown body after it. */
 export interface ParsedSkill {
@@ -129,6 +137,13 @@ function normalizeFrontmatter(data: Record<string, unknown>): SkillFrontmatter {
 
   const login = normalizeLogin(data.login)
   if (login) fm.login = login
+
+  if (data.status !== undefined && data.status !== null) {
+    if (data.status !== 'stable' && data.status !== 'draft') {
+      throw new Error(`SKILL.md "${name}" status must be "stable" or "draft"`)
+    }
+    fm.status = data.status
+  }
 
   return fm
 }
