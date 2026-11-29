@@ -212,6 +212,10 @@ interface Tab {
   lastSnap?: LastSnap
   /** Set by every acting call (navigate/click/type/press/hover/scroll/input/back) so the next snapshot re-walks */
   snapDirty?: boolean
+  /** frameId → the execution context of Dool2's isolated world in that frame, reused until the frame navigates */
+  worlds: Map<string, number>
+  /** The top document's frameId (constant for a tab's lifetime) */
+  topFrameId?: string
 }
 
 /** A ref parsed into its frame prefix (`''` for the top document, `f1`/`f2`/… for a frame) and element index */
@@ -331,6 +335,60 @@ type SessionSend = <T extends Record<string, unknown> = Record<string, unknown>>
   params: Record<string, unknown>,
   timeoutMs: number,
 ) => Promise<T>
+
+/**
+ * The one isolated world Dool2 runs its own page code in (snapshot walks, ref resolving, readiness and url/title probes,
+ * the page signature, back). The page's own scripts cannot see or change it, and it needs no Runtime.enable. The only
+ * code that runs in the page's MAIN world is the data-path fetch, on purpose (the site's own window.fetch; see fetchExpr).
+ */
+const WORLD_NAME = 'dool2'
+
+/**
+ * DevTools commands Dool2 never sends to a page or frame session. A site can notice each of them (Runtime.enable starts
+ * reporting execution contexts and console calls, which bot checks probe for; Console/Log do the same for messages), and
+ * nothing here needs them: page code runs through Page.createIsolatedWorld + Runtime.callFunctionOn.
+ */
+const DETECTABLE_COMMANDS = new Set(['Runtime.enable', 'Console.enable', 'Log.enable'])
+
+/** Throws for a command sites can notice (see DETECTABLE_COMMANDS). Every page and frame send goes through this */
+export function assertUndetectable(method: string): void {
+  if (DETECTABLE_COMMANDS.has(method))
+    throw new Error(
+      `Dool2's browser does not send ${method} to a page: sites can notice it. Page code runs in the isolated world.`,
+    )
+}
+
+/** Wraps a page so every DevTools command on it passes {@link assertUndetectable} first */
+export function guardPage(page: CdpPageLike): CdpPageLike {
+  return {
+    get targetId() {
+      return page.targetId
+    },
+    get sessionId() {
+      return page.sessionId
+    },
+    send<T extends Record<string, unknown> = Record<string, unknown>>(
+      method: string,
+      params?: Record<string, unknown>,
+      timeoutMs?: number,
+    ): Promise<T> {
+      try {
+        assertUndetectable(method)
+      } catch (err) {
+        return Promise.reject(err)
+      }
+      return page.send<T>(method, params, timeoutMs)
+    },
+    navigate: (url) => page.navigate(url),
+    evaluate: (expression, timeoutMs) => page.evaluate(expression, timeoutMs),
+    close: () => page.close(),
+  }
+}
+
+/** A DevTools error meaning the execution context is gone (the frame navigated), so a cached world must be recreated */
+function lostContext(err: unknown): boolean {
+  return /context/i.test(err instanceof Error ? err.message : String(err))
+}
 
 /**
  * Shared in-page helpers: the role test, the visibility test and findNth. Both the snapshot walk and the ref resolver embed
@@ -826,15 +884,14 @@ export class CdpBrowserCaller {
     if (!tab) return
     tab.frameSessions.set(frameId, childSession)
     this.sessionTab.set(childSession, tabId)
-    this.browser
-      ?.send?.(
-        'Target.setAutoAttach',
-        { autoAttach: true, flatten: true, waitForDebuggerOnStart: false },
-        childSession,
-      )
-      .catch(() => {})
+    const send = this.sessionSend(childSession)
+    send?.(
+      'Target.setAutoAttach',
+      { autoAttach: true, flatten: true, waitForDebuggerOnStart: false },
+      10_000,
+    ).catch(() => {})
     // Capture a cross-origin frame's own internal API calls too, when a recorder is listening.
-    if (this.networkWanted) this.browser?.send?.('Network.enable', {}, childSession).catch(() => {})
+    if (this.networkWanted) send?.('Network.enable', {}, 10_000).catch(() => {})
   }
 
   /** A child target went away: forget its session and any frame it drove, so a stale frame ref resolves to nothing */
@@ -1014,6 +1071,21 @@ export class CdpBrowserCaller {
     return { started: true }
   }
 
+  /** DevTools commands on a child (cross-origin frame) session, through the same guard as page sends */
+  private sessionSend(sessionId: string): SessionSend | undefined {
+    const b = this.browser
+    if (!b?.send) return undefined
+    const send = b.send.bind(b)
+    return (method, params, t) => {
+      try {
+        assertUndetectable(method)
+      } catch (err) {
+        return Promise.reject(err)
+      }
+      return send(method, params, sessionId, t)
+    }
+  }
+
   private tab(args: Record<string, unknown>): Tab {
     const id = Number(args.tabId)
     const tab = this.tabs.get(id)
@@ -1024,7 +1096,7 @@ export class CdpBrowserCaller {
   private async open(args: Record<string, unknown>, timeoutMs?: number): Promise<{ tabId: number }> {
     const url = String(args.url ?? 'about:blank')
     const browser = await this.getBrowser()
-    const page = await browser.openPage('about:blank')
+    const page = guardPage(await browser.openPage('about:blank'))
     // Page is enabled so this caller hears javascript dialogs opening (Runtime stays off — sites can notice Runtime.enable)
     await page.send('Page.enable').catch(() => {})
     // Auto-attach (flatten) so each cross-origin child frame (OOPIF) gets its own session we can walk. Same-process
@@ -1035,7 +1107,7 @@ export class CdpBrowserCaller {
     // When a recorder is listening, enable the Network domain so this tab's internal API calls reach it (ADR 0046).
     if (this.networkWanted) await page.send('Network.enable').catch(() => {})
     const tabId = this.nextTabId++
-    const tab: Tab = { page, url, title: '', frameSessions: new Map() }
+    const tab: Tab = { page, url, title: '', frameSessions: new Map(), worlds: new Map() }
     this.tabs.set(tabId, tab)
     if (page.sessionId) {
       this.bySession.set(page.sessionId, tabId)
@@ -1043,17 +1115,17 @@ export class CdpBrowserCaller {
     }
     this.lastTabId = tabId
     await page.navigate(url)
-    await this.waitReady(page, timeoutMs ?? 30_000)
+    await this.waitReady(tab, timeoutMs ?? 30_000)
     await this.refresh(tab)
     return { tabId }
   }
 
   /** Waits for the page to have content: readyState past loading and some body text, or the timeout (then opens anyway) */
-  private async waitReady(page: CdpPageLike, timeoutMs: number): Promise<void> {
+  private async waitReady(tab: Tab, timeoutMs: number): Promise<void> {
     const started = Date.now()
     const expr = `(document.readyState !== 'loading' && ((document.body && document.body.innerText) || '').trim().length > 0)`
     for (;;) {
-      const ready = await page.evaluate<boolean>(expr, 8_000).catch(() => false)
+      const ready = await this.evalTop<boolean>(tab, expr, 8_000).catch(() => false)
       if (ready) return
       if (Date.now() - started >= timeoutMs) return
       await new Promise((r) => setTimeout(r, 200))
@@ -1062,9 +1134,11 @@ export class CdpBrowserCaller {
 
   /** Refreshes a tab's remembered url and title (best effort) */
   private async refresh(tab: Tab): Promise<void> {
-    const got = await tab.page
-      .evaluate<{ url: string; title: string }>(`({ url: location.href, title: document.title })`, 8_000)
-      .catch(() => undefined)
+    const got = await this.evalTop<{ url: string; title: string }>(
+      tab,
+      `({ url: location.href, title: document.title })`,
+      8_000,
+    ).catch(() => undefined)
     if (got) {
       tab.url = got.url || tab.url
       tab.title = got.title || ''
@@ -1196,12 +1270,11 @@ export class CdpBrowserCaller {
    * returns a value that never matches, so the cache simply turns off rather than ever returning something stale.
    */
   private async pageSignature(tab: Tab, timeoutMs: number): Promise<string> {
-    const got = await tab.page
-      .evaluate<{ u: string; n: number }>(
-        `({ u: location.href, n: document.getElementsByTagName('*').length })`,
-        Math.min(timeoutMs, 8_000),
-      )
-      .catch(() => undefined)
+    const got = await this.evalTop<{ u: string; n: number }>(
+      tab,
+      `({ u: location.href, n: document.getElementsByTagName('*').length })`,
+      Math.min(timeoutMs, 8_000),
+    ).catch(() => undefined)
     if (!got) return `?${Date.now()}-${Math.random()}`
     return `${got.u}#${got.n}`
   }
@@ -1260,14 +1333,13 @@ export class CdpBrowserCaller {
         offsetY = (parentLoc?.offsetY ?? 0) + box.y
         childSession = tab.frameSessions.get(f.frameId)
         if (childSession) {
-          const browserSend = this.browser?.send?.bind(this.browser)
-          if (!browserSend) {
+          const childSend = this.sessionSend(childSession)
+          if (!childSend) {
             // No way to reach a cross-origin frame without the browser-level send; skip it (top doc still returned)
             skipped.add(f.ordinal)
             continue
           }
-          const cs = childSession
-          send = (method, params, t) => browserSend(method, params, cs, t)
+          send = childSend
         }
       }
 
@@ -1279,6 +1351,7 @@ export class CdpBrowserCaller {
           FRAME_WALK_FN,
           [maxChars, SNAP_ROLE_WORDS, prefix, scope],
           timeoutMs,
+          tab.worlds,
         )
       } catch {
         skipped.add(f.ordinal)
@@ -1314,15 +1387,15 @@ export class CdpBrowserCaller {
   private async navigate(args: Record<string, unknown>, timeoutMs?: number): Promise<{ url: string }> {
     const tab = this.tab(args)
     await tab.page.navigate(String(args.url ?? 'about:blank'))
-    await this.waitReady(tab.page, timeoutMs ?? 30_000)
+    await this.waitReady(tab, timeoutMs ?? 30_000)
     await this.refresh(tab)
     return { url: tab.url }
   }
 
   private async back(args: Record<string, unknown>, timeoutMs?: number): Promise<{ url: string }> {
     const tab = this.tab(args)
-    await tab.page.evaluate('history.back()').catch(() => {})
-    await this.waitReady(tab.page, timeoutMs ?? 15_000)
+    await this.evalTop(tab, 'history.back()', 8_000).catch(() => {})
+    await this.waitReady(tab, timeoutMs ?? 15_000)
     await this.refresh(tab)
     return { url: tab.url }
   }
@@ -1340,9 +1413,11 @@ export class CdpBrowserCaller {
       const py = Number(at.y)
       if (!(px >= 0 && px <= 1000 && py >= 0 && py <= 1000))
         throw new Error('click at takes x and y from 0 to 1000 across the visible part of the tab.')
-      const vp = await tab.page
-        .evaluate<{ w: number; h: number }>(`({ w: window.innerWidth, h: window.innerHeight })`, 8_000)
-        .catch(() => ({ w: 0, h: 0 }))
+      const vp = await this.evalTop<{ w: number; h: number }>(
+        tab,
+        `({ w: window.innerWidth, h: window.innerHeight })`,
+        8_000,
+      ).catch(() => ({ w: 0, h: 0 }))
       if (!vp.w || !vp.h) throw new Error('Could not read the tab size to place that point click.')
       await this.dispatchClick(tab.page, (px / 1000) * vp.w, (py / 1000) * vp.h, t)
       await this.settle(tab)
@@ -1356,6 +1431,7 @@ export class CdpBrowserCaller {
       CLICK_PREP_FN,
       [loc.index, SNAP_ROLE_WORDS],
       t,
+      tab.worlds,
     )
     if (!prep?.found || typeof prep.x !== 'number' || typeof prep.y !== 'number')
       throw new Error(`Ref ${ref} is not on the page any more; read it again (browser_read).`)
@@ -1431,6 +1507,7 @@ export class CdpBrowserCaller {
       TYPE_PREP_FN,
       [loc.index, SNAP_ROLE_WORDS],
       t,
+      tab.worlds,
     )
     if (!prep?.found) throw new Error(`Ref ${ref} is not on the page any more; read it again.`)
     // The value is inserted into the focused element; it is never read back, logged or put into an error here
@@ -1459,6 +1536,7 @@ export class CdpBrowserCaller {
       CLICK_PREP_FN,
       [loc.index, SNAP_ROLE_WORDS],
       t,
+      tab.worlds,
     )
     if (!prep?.found || typeof prep.x !== 'number' || typeof prep.y !== 'number')
       throw new Error(`Ref ${ref} is not on the page any more.`)
@@ -1497,18 +1575,34 @@ export class CdpBrowserCaller {
       after: number
       max: number
       atEnd: boolean
-    }>(loc.send, loc.frameId, SCROLL_FN, [loc.index, dir, SNAP_ROLE_WORDS], t)
+    }>(loc.send, loc.frameId, SCROLL_FN, [loc.index, dir, SNAP_ROLE_WORDS], t, tab.worlds)
     return { url: tab.url, scroll: r }
   }
 
   /** The top document's frameId (for a page-level walk/scroll that has no frame ref) */
   private async topFrameId(tab: Tab, timeoutMs: number): Promise<string> {
+    if (tab.topFrameId) return tab.topFrameId
     const { frameTree } = await tab.page.send<{ frameTree: FrameTreeNode }>(
       'Page.getFrameTree',
       {},
       timeoutMs,
     )
-    return frameTree?.frame?.id
+    const id = frameTree?.frame?.id
+    if (id) tab.topFrameId = id
+    return id
+  }
+
+  /** Evaluates an expression in Dool2's isolated world of the tab's top document (never the page's main world) */
+  private async evalTop<T>(tab: Tab, expression: string, timeoutMs: number): Promise<T> {
+    const frameId = await this.topFrameId(tab, timeoutMs)
+    return this.evalFrame<T>(
+      (m, p, t) => tab.page.send(m, p, t),
+      frameId,
+      `function(){ return (${expression}); }`,
+      [],
+      timeoutMs,
+      tab.worlds,
+    )
   }
 
   /**
@@ -1539,16 +1633,12 @@ export class CdpBrowserCaller {
       throw new Error(
         `Frame ref ${ref} is not from the last snapshot (the frame may be gone); read the page again (browser_read).`,
       )
-    const browserSend = this.browser?.send?.bind(this.browser)
-    if (fl.sessionId && !browserSend)
+    const childSend = fl.sessionId ? this.sessionSend(fl.sessionId) : undefined
+    if (fl.sessionId && !childSend)
       throw new Error(
         `Frame ref ${ref} needs its cross-origin session, which is unavailable; read the page again.`,
       )
-    const childId = fl.sessionId
-    const send: SessionSend =
-      childId && browserSend
-        ? (m, pp, t) => browserSend(m, pp, childId, t)
-        : (m, pp, t) => tab.page.send(m, pp, t)
+    const send: SessionSend = childSend ?? ((m, pp, t) => tab.page.send(m, pp, t))
     return { send, frameId: fl.frameId, index: p.index, offsetX: fl.offsetX, offsetY: fl.offsetY }
   }
 
@@ -1711,8 +1801,9 @@ export class CdpBrowserCaller {
   }
 
   /**
-   * Runs a function in a fresh isolated world of one frame (identified by frameId) on a given session, and returns its
-   * value. For the top document the session is the page's own; for a cross-origin child frame it is that frame's
+   * Runs a function in Dool2's isolated world (WORLD_NAME) of one frame (identified by frameId) on a given session, and
+   * returns its value. The world's execution context is kept per frame in `worlds` and reused until the frame navigates
+   * (then DevTools no longer finds the context and a new world is made), so a tab does not pile up a new world per call. For the top document the session is the page's own; for a cross-origin child frame it is that frame's
    * auto-attached session — in both cases Page.createIsolatedWorld + Runtime.callFunctionOn run against the right
    * renderer. Keeps the Runtime domain off the page (sites can notice Runtime.enable); createIsolatedWorld needs no
    * Page.enable. The snapshot walk and every ref resolver (click/type/hover/scroll) go through here, so the counting
@@ -1724,26 +1815,43 @@ export class CdpBrowserCaller {
     functionDeclaration: string,
     args: unknown[],
     timeoutMs: number,
+    worlds?: Map<string, number>,
   ): Promise<T> {
-    const { executionContextId } = await send<{ executionContextId: number }>(
-      'Page.createIsolatedWorld',
-      { frameId, worldName: 'dool2-snapshot' },
-      timeoutMs,
-    )
-    const r = await send<{
-      result?: { value?: T }
-      exceptionDetails?: { text?: string; exception?: { description?: string } }
-    }>(
-      'Runtime.callFunctionOn',
-      {
-        functionDeclaration,
-        executionContextId,
-        arguments: args.map((value) => ({ value })),
-        returnByValue: true,
-        awaitPromise: true,
-      },
-      timeoutMs,
-    )
+    const call = (executionContextId: number) =>
+      send<{
+        result?: { value?: T }
+        exceptionDetails?: { text?: string; exception?: { description?: string } }
+      }>(
+        'Runtime.callFunctionOn',
+        {
+          functionDeclaration,
+          executionContextId,
+          arguments: args.map((value) => ({ value })),
+          returnByValue: true,
+          awaitPromise: true,
+        },
+        timeoutMs,
+      )
+    const cached = worlds?.get(frameId)
+    let r: Awaited<ReturnType<typeof call>> | undefined
+    if (cached !== undefined) {
+      try {
+        r = await call(cached)
+      } catch (err) {
+        // The frame navigated since: its world went with the old document. Make a new one below
+        if (!lostContext(err)) throw err
+        worlds?.delete(frameId)
+      }
+    }
+    if (!r) {
+      const { executionContextId } = await send<{ executionContextId: number }>(
+        'Page.createIsolatedWorld',
+        { frameId, worldName: WORLD_NAME },
+        timeoutMs,
+      )
+      worlds?.set(frameId, executionContextId)
+      r = await call(executionContextId)
+    }
     if (r.exceptionDetails)
       throw new Error(
         r.exceptionDetails.exception?.description ?? r.exceptionDetails.text ?? 'snapshot failed',
