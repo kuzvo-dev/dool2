@@ -15,7 +15,7 @@
 //
 // SECRETS NEVER LAND HERE. Captured request headers are reduced to safe NAMES only (cookie/authorization/token headers
 // are dropped entirely, values are never stored — @dool2/skill-learn safeHeaderNames); the query string is stripped off
-// every captured API url (that is where tokens ride); and nothing of a login value is recorded (only the page refs of
+// every captured API url (that is where tokens ride; only the safe-looking parameter NAMES are kept); and nothing of a login value is recorded (only the page refs of
 // the fields). The drafter runs its redactor over everything again as a final net.
 
 import {
@@ -23,6 +23,7 @@ import {
   type RecordedLoginFields,
   type SessionRecording,
   safeHeaderNames,
+  safeQueryNames,
   sameRecordingSite,
   type UiStep,
 } from '@dool2/skill-learn'
@@ -232,9 +233,12 @@ export class SessionRecorder {
     // Header NAMES only, with session/secret headers dropped entirely (safeHeaderNames); values are never stored.
     const headerNames = safeHeaderNames(pending?.headers)
     const headers = headerNames.length > 0 ? Object.fromEntries(headerNames.map((n) => [n, ''])) : undefined
+    const queryNames = safeQueryNames(url)
 
     const existing = this.#api.get(key)
     if (existing) {
+      if (queryNames.length > 0)
+        existing.queryNames = [...new Set([...(existing.queryNames ?? []), ...queryNames])].sort()
       if (status !== undefined && existing.status === undefined) existing.status = status
       if (contentType && !existing.contentType) existing.contentType = contentType
       if (headers) existing.headers = { ...(existing.headers ?? {}), ...headers }
@@ -247,6 +251,7 @@ export class SessionRecorder {
       ...(headers ? { headers } : {}),
       ...(status !== undefined ? { status } : {}),
       ...(contentType ? { contentType } : {}),
+      ...(queryNames.length > 0 ? { queryNames } : {}),
     }
     this.#api.set(key, call)
   }

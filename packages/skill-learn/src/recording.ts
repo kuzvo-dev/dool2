@@ -29,6 +29,11 @@ export interface CapturedApiCall {
   status?: number
   /** Response content type, e.g. `application/json`. */
   contentType?: string
+  /**
+   * The query parameter NAMES the call used (never their values), secret-looking names left out. They become the
+   * inputs of a drafted data-path function.
+   */
+  queryNames?: string[]
 }
 
 /** One UI action Dool2 took on the page, kept as the ordered fallback path. */

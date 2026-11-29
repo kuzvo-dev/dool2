@@ -38,3 +38,20 @@ to weaken it. Skill functions run with the brain's own powers only; the shadowin
 function is a convention, the gate is the boundary. `page.fetch` is a read in the sandbox's method table today, so a
 data path's GET-only rule is a skill-format rule, not yet enforced at the bridge; revisit when the bridge gates
 non-GET fetches.
+
+## Follow-up (2026-11-29): learned drafts get the sibling files
+
+Learn-by-watching (ADR 0046) drafted only a `SKILL.md` that listed the endpoints it saw in prose, so the next run still
+had to work the data path out. A learned draft now also carries, from every internal API call seen on the site across
+its turns (`@dool2/skill-learn` `draftSkillFiles`):
+
+- `data.json`: each same-site JSON `GET` that answered 2xx, with path parts that look like ids as `*`, the header
+  **names** the page sent (cookie, authorization and token headers are dropped by the recorder; values are never
+  kept) and the query parameter **names** it used (secret-looking names such as `token`, `key`, `code` dropped; values
+  never kept). The recorder now keeps those query names (`CapturedApiCall.queryNames`).
+- `functions/<name>.js` (`@draft`, at most 8): one function per data path that reads it with `kit.getJson` under the
+  person's session, the varying path parts and the query names as inputs, so the next run reads the data in one call.
+- `risk.json`: a raise-only point per endpoint the page wrote to (`POST`/`PUT`/`PATCH` → `contact`, a pay-looking path
+  → `pay`, `DELETE` → `delete`), so an action sent there is never weighed lower than that.
+
+They travel with the draft (`DraftedSkill.files`) into the review list and into a pack (`toPackFiles`).
