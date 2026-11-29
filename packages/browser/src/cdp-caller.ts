@@ -99,6 +99,7 @@ const SUPPORTED = [
   'pdf',
   'fetch',
   'screencast',
+  'remote',
   'describe',
 ] as const
 
@@ -1165,6 +1166,8 @@ export class CdpBrowserCaller {
         return this.fetch(args, timeoutMs)
       case 'screencast':
         return this.screencast(args, timeoutMs)
+      case 'remote':
+        return this.remote(args, timeoutMs)
       case 'describe':
         return this.describe(args, timeoutMs)
       default:
@@ -1654,6 +1657,71 @@ export class CdpBrowserCaller {
       timeoutMs ?? 10_000,
     )
     return { started: true }
+  }
+
+  /**
+   * A person's input on a tab handed over to them (the remote screen, ADR 0056): the daemon forwards a tap, typed text,
+   * a key or a scroll from the phone or the desktop pane. `x`/`y` are ratios (0-1) of the visible part of the tab, the
+   * same picture the screencast sends. For scroll, `dy` of +-1 is one screen; a larger value is page pixels. Owner-
+   * scoped like every command (this.tab throws for a tab Dool2 did not open). The daemon decides who may send it: only
+   * for a tab it handed to the person, and only from a paired device or the desktop window.
+   */
+  private async remote(args: Record<string, unknown>, timeoutMs?: number): Promise<{ url: string }> {
+    const tab = this.tab(args)
+    const t = timeoutMs ?? 10_000
+    tab.snapDirty = true
+    const action = String(args.action ?? '')
+    const ratio = (v: unknown): number | undefined => {
+      const n = Number(v)
+      return Number.isFinite(n) && n >= 0 && n <= 1 ? n : undefined
+    }
+    const viewport = async (): Promise<{ w: number; h: number }> => {
+      const vp = await this.evalTop<{ w: number; h: number }>(
+        tab,
+        `({ w: window.innerWidth, h: window.innerHeight })`,
+        8_000,
+      ).catch(() => ({ w: 0, h: 0 }))
+      if (!vp.w || !vp.h) throw new Error('Could not read the tab size to place that input.')
+      return vp
+    }
+    switch (action) {
+      case 'tap': {
+        const x = ratio(args.x)
+        const y = ratio(args.y)
+        if (x === undefined || y === undefined) throw new Error('A tap takes x and y from 0 to 1.')
+        const vp = await viewport()
+        await this.dispatchClick(tab.page, x * vp.w, y * vp.h, t)
+        break
+      }
+      case 'text': {
+        const text = String(args.text ?? '').slice(0, 2_000)
+        if (text) await tab.page.send('Input.insertText', { text }, t)
+        break
+      }
+      case 'key': {
+        const key = String(args.key ?? '')
+        if (!KEY_INFO[key] && key.length !== 1) throw new Error(`Unknown key "${key.slice(0, 20)}".`)
+        await this.pressKey(tab.page, key, t)
+        break
+      }
+      case 'scroll': {
+        const dy = Number(args.dy)
+        if (!Number.isFinite(dy) || dy === 0) throw new Error('A scroll takes a dy other than 0.')
+        const vp = await viewport()
+        const x = (ratio(args.x) ?? 0.5) * vp.w
+        const y = (ratio(args.y) ?? 0.5) * vp.h
+        const delta = Math.abs(dy) <= 1 ? dy * vp.h * 0.8 : Math.max(-20_000, Math.min(20_000, dy))
+        await tab.page.send(
+          'Input.dispatchMouseEvent',
+          { type: 'mouseWheel', x, y, deltaX: 0, deltaY: delta },
+          t,
+        )
+        break
+      }
+      default:
+        throw new Error(`A remote input is tap, text, key or scroll (got "${action.slice(0, 20)}").`)
+    }
+    return { url: tab.url }
   }
 
   /** DevTools commands on a child (cross-origin frame) session, through the same guard as page sends */

@@ -24,6 +24,7 @@ import { approvalSignText, approveKeysSignText } from '@dool2/protocol/link'
 import { makeFakeBridges, type PageSnapshot } from '@dool2/sandbox'
 import { beforeEach, describe, expect, it } from 'vitest'
 import { Agentd } from './agentd.js'
+import { HandoffController } from './handoff.js'
 import { LegacyPhoneLink } from './legacy-phone.js'
 
 const SECRET = 'pairing-secret-fixture-24bytes!'
@@ -134,6 +135,15 @@ class V1Phone {
 
   async cancel(): Promise<void> {
     await this.up('conversation-cancel', { kind: 'conversation-cancel' })
+  }
+
+  /** Ask for one frame of a handed-over tab (the shipped remote screen pulls frame by frame). */
+  async screen(tabId: number): Promise<void> {
+    await this.up('screen', { kind: 'screen', tabId })
+  }
+
+  async remote(body: Omit<Extract<PhoneToPc, { kind: 'remote' }>, 'kind'>): Promise<void> {
+    await this.up('remote', { kind: 'remote', ...body })
   }
 
   /** Register the P-256 secure-chip approval keys, signed with the Ed25519 pairing key (approveKeysSignText). */
@@ -540,9 +550,14 @@ describe('v1-compat phone chat', () => {
     await h.phone.registerApproveKeys()
     // The app sends the message through `ask`; the pay action pauses for a signature.
     await h.phone.ask('pay for the order')
-    const announced = (await h.phone.received()).find(
-      (m): m is Extract<PcToPhone, { kind: 'approval' }> => m.kind === 'approval',
-    )
+    // The card is announced from the turn's event stream (not awaited by ask), so give it a few ticks to land.
+    let announced: Extract<PcToPhone, { kind: 'approval' }> | undefined
+    for (let i = 0; i < 50 && !announced; i++) {
+      announced = (await h.phone.received()).find(
+        (m): m is Extract<PcToPhone, { kind: 'approval' }> => m.kind === 'approval',
+      )
+      if (!announced) await new Promise((r) => setTimeout(r, 5))
+    }
     if (!announced) throw new Error('expected an announced approval view')
     const view = announced.approval
     expect(view.kind).toBe('money')
@@ -651,5 +666,48 @@ describe('the v2 Ed25519-over-hash approval path is untouched', () => {
     const bytes = Buffer.from(sig, 'base64')
     bytes[0] = (bytes[0] ?? 0) ^ 0xff
     expect(verifyApproval(envelope, bytes.toString('base64'), publicKeyPem)).toBe(false)
+  })
+})
+
+describe('v1-compat remote screen of a handed-over tab (ADR 0056)', () => {
+  it('shows a hand-off card, serves frames and input only while handed over, and Done gives the tab back', async () => {
+    const calls: { cmd: string; args?: Record<string, unknown> }[] = []
+    const handoff = new HandoffController({
+      caller: {
+        async call(cmd, args) {
+          calls.push({ cmd, ...(args ? { args } : {}) })
+          return cmd === 'screenshot' ? { data: 'SHOT' } : {}
+        },
+      },
+    })
+    const h = await setup(clickBrain('e2'), { handoff })
+    await h.phone.pair()
+    // Not handed over: no picture, no input
+    await h.phone.screen(7)
+    await h.phone.remote({ tabId: 7, action: 'tap', x: 0.5, y: 0.5 })
+    expect(calls.some((c) => c.cmd === 'remote')).toBe(false)
+
+    const ended = handoff.begin({ tabId: 7, reason: 'Please solve the robot check', why: 'captcha' })
+    await h.phone.screen(7)
+    await h.phone.remote({ tabId: 7, action: 'tap', x: 0.25, y: 0.75 })
+    expect(calls.find((c) => c.cmd === 'remote')?.args).toEqual({ tabId: 7, action: 'tap', x: 0.25, y: 0.75 })
+    expect(handoff.owner(7)).toBe('person')
+    await h.phone.remote({ tabId: 7, action: 'done' })
+    await expect(ended).resolves.toEqual({ outcome: 'done', by: 'phone' })
+
+    const got = await h.phone.received()
+    const saved = got.flatMap((m) =>
+      m.kind === 'stream' && m.event.type === 'saved' && m.event.message.role === 'tool'
+        ? [m.event.message]
+        : [],
+    )
+    expect(JSON.parse(saved[0]?.text ?? '{}')).toEqual({
+      kind: 'handoff',
+      tabId: 7,
+      reason: 'Please solve the robot check',
+    })
+    const screens = got.flatMap((m) => (m.kind === 'screen' ? [m] : []))
+    expect(screens[0]?.error).toBeTruthy()
+    expect(screens.some((m) => m.shot === 'SHOT')).toBe(true)
   })
 })

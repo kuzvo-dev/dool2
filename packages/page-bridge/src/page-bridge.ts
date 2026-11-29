@@ -258,6 +258,10 @@ export function createPageBridge(caller: BrowserCallerLike, opts: CreatePageBrid
   }
 
   return {
+    currentTab(): number | undefined {
+      return tabId
+    },
+
     async snapshot(): Promise<PageSnapshot> {
       requireTab('snapshot')
       const r = (await onTab('snapshot', {}, true)) as CallerSnapshot
