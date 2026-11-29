@@ -21,6 +21,7 @@
     "test": "vitest run --passWithNoTests"
   },
   "dependencies": {
+    "@dool2/protocol": "workspace:*",
     "@dool2/skill-sdk": "workspace:*"
   }
 }

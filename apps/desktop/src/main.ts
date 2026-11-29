@@ -11,6 +11,7 @@ import { homedir } from 'node:os'
 import { dirname, join } from 'node:path'
 import { fileURLToPath } from 'node:url'
 import {
+  connectionsProvider,
   type DaemonStore,
   type HandoffChange,
   hiddenRunner,
@@ -18,6 +19,7 @@ import {
   openDaemonStore,
   ProactiveRunner,
   type RelayBridge,
+  skillDirs,
   startRelayBridge,
 } from '@dool2/agentd'
 import type { AutonomyLevel } from '@dool2/core'
@@ -213,6 +215,13 @@ async function startRelayIfConfigured(): Promise<void> {
       // The shipped phone app's vault screen + phone-first login sheets run against the engine's own vault over the
       // relay (secret -> vault only, never the AI). Present only when the built-in browser is on (else no real vault).
       ...(session.vault ? { vault: session.vault } : {}),
+      // The phone's connections page (ADR 0014): the service cards that ship with the skills, connected once the vault
+      // holds a login for the site or the person marked them.
+      connections: connectionsProvider({
+        dirs: skillDirs(dataDir()),
+        ...(session.vault ? { vault: session.vault } : {}),
+        ...(uiLang() === 'ko' ? { region: 'KR' as const } : {}),
+      }),
       log: (l) => console.log(`[relay] ${l}`),
     })
     console.log(`[relay] joined ${RELAY_URL} room ${relayBridge.room.slice(0, 8)}…`)

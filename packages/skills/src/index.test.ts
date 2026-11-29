@@ -1,6 +1,9 @@
+import { mkdirSync, mkdtempSync, writeFileSync } from 'node:fs'
+import { tmpdir } from 'node:os'
+import { join } from 'node:path'
 import { resolveSkills } from '@dool2/skill-sdk'
 import { describe, expect, it } from 'vitest'
-import { builtinSkillsDir, loadBuiltinSkillMetas, loadBuiltinSkills } from './index.js'
+import { builtinSkillsDir, loadBuiltinSkillMetas, loadBuiltinSkills, loadConnectCards } from './index.js'
 
 describe('built-in skill pack', () => {
   const skills = loadBuiltinSkills()
@@ -77,5 +80,27 @@ describe('built-in skill pack', () => {
     const top = resolveSkills({ url: 'https://nid.naver.com/nidlogin.login' }, metas)[0]
     expect(top?.skill.id).toBe('naver')
     expect(top?.skill.login?.password?.name).toBe('비밀번호')
+  })
+})
+
+describe('connect cards (ADR 0014)', () => {
+  it('every built-in skill has a valid connect card with its own id', () => {
+    const cards = loadConnectCards()
+    const ids = new Set(loadBuiltinSkills().map((s) => s.meta.id))
+    expect(cards.length).toBe(ids.size)
+    for (const c of cards) expect(ids.has(c.id)).toBe(true)
+    expect(cards.find((c) => c.id === 'coupang')?.abilities.length).toBeGreaterThanOrEqual(2)
+  })
+
+  it('a later directory replaces a card and a broken card is skipped', () => {
+    const dir = mkdtempSync(join(tmpdir(), 'cards-'))
+    mkdirSync(join(dir, 'coupang'))
+    mkdirSync(join(dir, 'broken'))
+    const base = loadConnectCards().find((c) => c.id === 'coupang')
+    writeFileSync(join(dir, 'coupang', 'connect.json'), JSON.stringify({ ...base, name: 'Pack Shop' }))
+    writeFileSync(join(dir, 'broken', 'connect.json'), '{"id":"broken"}')
+    const cards = loadConnectCards([builtinSkillsDir(), dir])
+    expect(cards.find((c) => c.id === 'coupang')?.name).toBe('Pack Shop')
+    expect(cards.some((c) => c.id === 'broken')).toBe(false)
   })
 })
