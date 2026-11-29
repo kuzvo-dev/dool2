@@ -1462,6 +1462,10 @@ export type PhoneToPc =
   /** Separate conversations: create (-> answered as thread), delete */
   | { kind: 'side-new' }
   | { kind: 'side-delete'; id: string }
+  /** The Dool2 panel (v2, ADR 0082): what is coming up, what Dool2 noted and what it did lately. Answered with panel */
+  | { kind: 'panel' }
+  /** Delete one line Dool2 noted (the person's choice on the panel). Answered with panel */
+  | { kind: 'memory-remove'; id: string }
   /** Receive goals, library, memory and feed */
   | { kind: 'life' }
   /**
@@ -1707,6 +1711,8 @@ export type PcToPhone =
   | { kind: 'health'; health: PcHealth }
   /** A task changed (ADR 0038) */
   | { kind: 'task'; task: TaskView }
+  /** The Dool2 panel (ADR 0082) */
+  | { kind: 'panel'; panel: PanelView }
   | { kind: 'life'; state: LifeState }
   /** One page of a long list (returns what was asked as is: the screen knows which list it is) */
   | {
@@ -1824,3 +1830,47 @@ export const AUTH_APPS = [
 
 /** Mobile carriers (chosen in the identity check window). MVR carriers come with the network name */
 export const CARRIERS = ['SKT', 'KT', 'LG U+', 'SKT 알뜰폰', 'KT 알뜰폰', 'LG U+ 알뜰폰'] as const
+
+// ── The Dool2 panel on the store app (ADR 0082) ─────────────────────────────
+
+/** A routine as the panel lists it under "coming up". */
+export interface PanelRoutine {
+  id: string
+  /** What Dool2 does each time, in the person's words. */
+  prompt: string
+  /** The repeat rule as set (RRULE text, e.g. FREQ=DAILY;BYHOUR=8). */
+  rrule: string
+  enabled: boolean
+  /** ISO time of the next run, when one is scheduled. */
+  nextRunAt?: string
+}
+
+/** One line of what Dool2 noted (the memory ledger): facts, preferences, things it did. Never a secret. */
+export interface PanelMemory {
+  id: string
+  kind: string
+  what: string
+  value: string
+  source?: string
+  /** ISO time it was last written. */
+  at: string
+  /** A done line that is over (canceled, completed). */
+  ended?: boolean
+}
+
+/** One background task session (ADR 0062) or side-chat turn, newest first. */
+export interface PanelActivity {
+  id: string
+  title: string
+  status: 'running' | 'done' | 'error' | 'aborted'
+  startedAt: string
+  endedAt?: string
+  /** The end report, plain text, cut short. */
+  summary?: string
+}
+
+export interface PanelView {
+  upcoming: PanelRoutine[]
+  memory: PanelMemory[]
+  activity: PanelActivity[]
+}

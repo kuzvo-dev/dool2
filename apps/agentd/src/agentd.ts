@@ -267,6 +267,10 @@ export interface SendOptions {
    * turn, and it is neither recorded for learning nor kept as a recipe. The gate and approvals are the same.
    */
   hidden?: boolean
+  /** Stop this turn (a side chat's own stop, ADR 0082). The big stop still reaches it as a hidden run. */
+  signal?: AbortSignal
+  /** Run this turn in a tab of its own (a side chat, from openSideTab) instead of the session's bridges. */
+  tab?: TaskTab
 }
 
 export interface AgentdOptions {
@@ -1143,6 +1147,19 @@ export class Agentd {
     return true
   }
 
+  /** The routines runner in use (the phone panel lists its routines), when one was set. */
+  routineRunner(): ProactiveRunner | undefined {
+    return this.#routines
+  }
+
+  /**
+   * A hidden tab of its own for a side chat (ADR 0082), so it does not drive the tab the main chat works in. Undefined
+   * when this session has no tabs to give (the turn then uses the session's bridges, as routines do).
+   */
+  async openSideTab(id: string): Promise<TaskTab | undefined> {
+    return this.#openTab?.({ id, kind: 'work' }).catch(() => undefined)
+  }
+
   /** The routines the `routines` hand works on (ADR 0074): the runner the schedule screen drives. */
   useRoutines(runner: ProactiveRunner | undefined): void {
     this.#routines = runner
@@ -1290,6 +1307,8 @@ export class Agentd {
     })
 
     const controller = new RunController()
+    if (opts.signal?.aborted) controller.abort()
+    opts.signal?.addEventListener('abort', () => controller.abort(), { once: true })
     if (!opts.hidden) this.#run = controller
     else this.#hiddenRuns.add(controller)
     // Reports of background tasks that finished since the last turn (ADR 0062), tagged as from another agent.
@@ -1299,7 +1318,7 @@ export class Agentd {
       result = await runTurn(
         {
           brain: this.#brain,
-          bridges: this.#bridges,
+          bridges: opts.tab?.bridges ?? this.#bridges,
           // The library (built-in + pack + local), plus the recipes kept from requests that got done (ADR 0055).
           skills: this.#recipes
             ? [...currentSkills(this.#skills), ...this.#recipes.skills()]
