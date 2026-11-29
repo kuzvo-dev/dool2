@@ -84,7 +84,7 @@ describe('createPiBrain (anthropic)', () => {
     expect(kinds.indexOf('tool_call')).toBeLessThan(kinds.indexOf('turn_end'))
   })
 
-  it('hands a sub-agent an instance of its own (ADR 0072)', async () => {
+  it('hands a sub-agent an instance of its own (ADR 0076)', async () => {
     const { fetch } = stubFetch([sseResponse(ANTHROPIC_PLAIN_TEXT)])
     const brain = createPiBrain({ apiKey: 'k', model: 'm', fetch })
     const sub = brain.subAgent?.({ kind: 'work' })

@@ -1,4 +1,4 @@
-// A brain of its own for each sub-agent (ADR 0072): a separate program and tool server, a work fork that continues a
+// A brain of its own for each sub-agent (ADR 0076): a separate program and tool server, a work fork that continues a
 // copy of the parent's CLI session, torn down when the sub-agent ends.
 import { readFileSync } from 'node:fs'
 import type { McpConnector, WhichFn } from '@dool2/brain-cli-util'
@@ -38,7 +38,7 @@ const input = (...chat: ['user' | 'assistant', string][]): TurnInput => ({
   messages: chat.map(([role, content]) => ({ role, content })),
 })
 
-describe('Claude sub-agent brains (ADR 0072)', () => {
+describe('Claude sub-agent brains (ADR 0076)', () => {
   it('a work sub-agent forks the parent session and sends only its brief, on its own tool server', async () => {
     const [t1, t2] = turns(withDool2Tools(fixture('stream-multi-turn.jsonl')))
     const { spawn, procs } = fakeSpawn((i) => inOrder([i === 0 ? (t1 as string[]) : (t2 as string[])]))

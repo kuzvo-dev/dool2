@@ -491,7 +491,7 @@ export async function runTurn(opts: EngineOptions, request: TurnRequest): Promis
     children.add(child)
     emit({ kind: 'task', id, taskKind: spec.kind, phase: 'start', goal: spec.goal })
     let tab: Awaited<ReturnType<NonNullable<TaskHost['openTab']>>> | undefined
-    // A brain of its own (ADR 0072): the host's choice, else the brain's own sub-agent session, else the parent's.
+    // A brain of its own (ADR 0076): the host's choice, else the brain's own sub-agent session, else the parent's.
     const subBrain =
       opts.tasks?.brainFor?.(spec.kind) ?? opts.brain.subAgent?.({ kind: spec.kind }) ?? opts.brain
     try {

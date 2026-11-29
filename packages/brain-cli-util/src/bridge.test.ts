@@ -114,7 +114,7 @@ describe('createCliBrain ready()', () => {
     expect(await brain.ready()).toBe(true)
   })
 
-  it('hands a sub-agent an instance of its own (ADR 0072)', async () => {
+  it('hands a sub-agent an instance of its own (ADR 0076)', async () => {
     const brain = createCliBrain(spec, { which: foundWhich, loginProbe: async () => true })
     const sub = brain.subAgent?.({ kind: 'explore' })
     expect(sub).toBeDefined()

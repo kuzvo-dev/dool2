@@ -1,4 +1,4 @@
-# 0072. A brain session of its own for each sub-agent
+# 0076. A brain session of its own for each sub-agent
 
 - Status: Accepted
 - Date: 2026-11-29

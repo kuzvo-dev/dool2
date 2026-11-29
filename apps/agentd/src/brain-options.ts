@@ -120,7 +120,7 @@ export class SwitchableBrain implements Brain {
     return this.#brain.run(input, handle)
   }
 
-  /** A sub-agent's own brain from whichever runner is in now (ADR 0072). Without one, the sub-agent runs on this. */
+  /** A sub-agent's own brain from whichever runner is in now (ADR 0076). Without one, the sub-agent runs on this. */
   subAgent(opts: { kind: 'explore' | 'work' }): Brain {
     return this.#brain.subAgent?.(opts) ?? this
   }

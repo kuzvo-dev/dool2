@@ -80,7 +80,7 @@ export class ResidentClaude {
         // Echo each stdin line back when the CLI takes it, so a mid-turn message is known to be read (session.ts).
         '--replay-user-messages',
         ...(resumeId ? ['--resume', resumeId] : []),
-        // A sub-agent's copy: a new CLI session from the parent's, which the parent keeps (ADR 0072).
+        // A sub-agent's copy: a new CLI session from the parent's, which the parent keeps (ADR 0076).
         ...(resumeId && resumeId === this.#forkFrom ? ['--fork-session'] : []),
         ...(binding ? claudeMcpArgs(binding) : []),
       ],

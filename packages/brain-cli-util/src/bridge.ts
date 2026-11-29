@@ -136,7 +136,7 @@ export function createCliBrain(spec: CliBrainSpec, opts: CliBrainBaseOptions = {
   return {
     id: spec.id,
     label: spec.label,
-    // Each turn is its own program with its own tool server; a sub-agent still gets an instance of its own (ADR 0072).
+    // Each turn is its own program with its own tool server; a sub-agent still gets an instance of its own (ADR 0076).
     subAgent: () => createCliBrain(spec, opts),
 
     async ready(): Promise<boolean> {

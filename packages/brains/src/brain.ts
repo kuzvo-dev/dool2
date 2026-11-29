@@ -23,7 +23,7 @@ export interface Brain {
    */
   close?(): Promise<void>
   /**
-   * A brain of its own for one sub-agent (ADR 0062, 0072): a separate session with its own tool server, which the
+   * A brain of its own for one sub-agent (ADR 0062, 0076): a separate session with its own tool server, which the
    * caller closes when the sub-agent ends. `work` continues a copy of this brain's current conversation where the
    * brain can (the resident Claude program forks its session, so the cached prefix is reused); `explore` starts
    * fresh. Optional: without it, sub-agents run on this brain.
