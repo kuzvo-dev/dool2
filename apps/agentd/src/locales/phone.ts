@@ -82,6 +82,8 @@ export interface PhoneCopy {
   reportUnavailable: string
   /** A Feed / Goals / Library change the PC could not make (the reason is a short machine word). */
   lifeRefused: (reason: string) => string
+  /** An approval card's amount as the phone shows it ("29,900원"). */
+  amount: (krw: number) => string
   /** The generic wake-up line per notification kind (ADR 0080): never a label, amount, site or answer. */
   push: Record<PushKind, { title: string; body: string }>
 }
@@ -154,6 +156,7 @@ const ko: PhoneCopy = {
           : reason === 'not-found' || reason === 'no-routine'
             ? '이미 없어진 항목이에요.'
             : '하지 못했어요. 잠시 뒤에 다시 해 주세요.',
+  amount: (krw) => `${krw.toLocaleString('ko-KR')}원`,
   push: {
     approval: { title: '승인이 필요해요', body: '두리가 기다리고 있어요. 열어서 확인해 주세요.' },
     ask: { title: '두리가 여쭤봐요', body: '열어서 답해 주세요.' },
@@ -236,6 +239,7 @@ const en: PhoneCopy = {
           : reason === 'not-found' || reason === 'no-routine'
             ? "That item isn't there any more."
             : "That didn't work. Please try again in a moment.",
+  amount: (krw) => `₩${krw.toLocaleString('en-US')}`,
   push: {
     approval: { title: 'Approval needed', body: 'Dool2 is waiting. Open to check.' },
     ask: { title: 'Dool2 has a question', body: 'Open to answer.' },
