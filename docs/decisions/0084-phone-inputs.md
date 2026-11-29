@@ -34,6 +34,15 @@ rule for what reaches the model.
 - `form-fill` types each value into exactly a field `form` listed for that tab (the old text is replaced) and presses a
   button only when `form` listed it. The values go phone -> tab; they are not logged, kept, or shown to Dool2.
 
+### One-tap sign-in
+- `connect-social { id, provider }` (paired) opens the service's sign-in page in a tab of its own, presses the button
+  named after the provider when the service's card lists that provider, and hands the tab to the person at once
+  (`why: identity`). The phone opens it on the remote screen (`connect-opened`).
+- The person signs in on the provider's own screen. Dool2 never sees, types or stores the provider password.
+- When the person presses [I'm logged in] (`connect verify`), the tab comes back and Dool2 reads the page once for the
+  card's own signed-in words, else common "log out" words. Only then is the service marked connected; otherwise the
+  phone is told it does not look signed in yet.
+
 ## Consequences
 
 - The person can ask about a receipt, a parcel label or a screen they photographed.

@@ -8,8 +8,16 @@ import type { StopSummary } from '../agentd.js'
 import type { PushKind } from '../app-push.js'
 
 export interface PhoneCopy {
-  /** Social (one-tap) connect is not wired yet; ask the user to connect with an id/password instead. */
+  /** One-tap sign-in could not start (no browser on this PC, or the page did not open). */
   socialNotReady: string
+  /** The card does not offer that provider. */
+  socialNotOffered: string
+  /** The hand-off line for a one-tap sign-in (shown on the remote screen and the chat card). */
+  socialReason: (provider: string, service: string) => string
+  /** After Done, the page did not look signed in. */
+  socialNotSignedIn: string
+  /** Words a signed-in page usually shows, when the card names none (ADR 0014 `signedIn`). */
+  signedInWords: string[]
   /** A connect `start` on a card that has no site to bind a login to. */
   connectCantStart: string
   /** A connect-login with no vault or an unknown service. */
@@ -79,7 +87,12 @@ export interface PhoneCopy {
 }
 
 const ko: PhoneCopy = {
-  socialNotReady: '간편 로그인 연결은 아직 준비 중이에요. 아이디·비밀번호로 연결해 주세요.',
+  socialNotReady: '지금은 간편 로그인 화면을 열 수 없어요. 아이디·비밀번호로 연결해 주세요.',
+  socialNotOffered: '이 서비스는 그 간편 로그인을 쓰지 않아요.',
+  socialReason: (provider, service) =>
+    `${provider}(으)로 ${service}에 로그인해 주세요. 다 되면 [로그인했어요]를 눌러 주세요.`,
+  socialNotSignedIn: '아직 로그인되지 않은 것 같아요. 화면을 다시 열어 로그인해 주세요.',
+  signedInWords: ['로그아웃', 'logout', 'log out', 'sign out'],
   connectCantStart: '이 서비스는 아직 연결을 시작할 수 없어요.',
   connectUnavailable: '지금은 이 서비스를 연결할 수 없어요.',
   connected: '연결했어요.',
@@ -154,7 +167,13 @@ const ko: PhoneCopy = {
 }
 
 const en: PhoneCopy = {
-  socialNotReady: 'One-tap sign-in is not ready yet. Please connect with an ID and password.',
+  socialNotReady:
+    "The one-tap sign-in screen can't be opened right now. Please connect with an ID and password.",
+  socialNotOffered: "This service doesn't use that one-tap sign-in.",
+  socialReason: (provider, service) =>
+    `Please sign in to ${service} with ${provider}. Press [I'm logged in] when you're done.`,
+  socialNotSignedIn: "It doesn't look signed in yet. Please open the screen again and sign in.",
+  signedInWords: ['logout', 'log out', 'sign out'],
   connectCantStart: "This service can't be connected yet.",
   connectUnavailable: "This service can't be connected right now.",
   connected: 'Connected.',

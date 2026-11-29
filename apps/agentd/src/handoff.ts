@@ -15,6 +15,7 @@
 // hand-off message only from a paired device. Input is accepted only for a tab that is handed over now. Frames are page
 // pixels (the same as a screenshot): they are passed on, never logged, never written to disk.
 
+import { parseNodes } from '@dool2/page-bridge'
 import type { RemoteForm } from '@dool2/protocol'
 import type { HostBridges, PageBridge, VaultBridge } from '@dool2/sandbox'
 import { HandoffForms } from './handoff-form.js'
@@ -274,6 +275,59 @@ export class HandoffController {
       return { ok: true }
     } catch {
       return { ok: false, reason: 'failed' }
+    }
+  }
+
+  /**
+   * Open a page in a tab of its own and hand it to the person straight away (a one-tap sign-in, ADR 0084): the
+   * provider button whose name contains one of `press` is pressed first, so the person lands on the provider's own
+   * screen. Resolves with the tab and the hand-off's end; Dool2 never acts on the tab while it is handed over.
+   */
+  async handNew(opts: {
+    url: string
+    reason: string
+    why: HandoffWhy
+    press?: readonly string[]
+  }): Promise<
+    { ok: true; tabId: number; done: Promise<HandoffEnd> } | { ok: false; reason: 'no-browser' | 'failed' }
+  > {
+    const caller = this.#caller
+    if (!caller) return { ok: false, reason: 'no-browser' }
+    let tabId: number
+    try {
+      const opened = (await caller.call('open', { url: opts.url }, 30_000)) as { tabId?: unknown }
+      if (typeof opened.tabId !== 'number') return { ok: false, reason: 'failed' }
+      tabId = opened.tabId
+    } catch {
+      return { ok: false, reason: 'failed' }
+    }
+    const words = (opts.press ?? []).map((w) => w.toLowerCase()).filter(Boolean)
+    if (words.length) {
+      try {
+        const snap = (await caller.call('snapshot', { tabId, scope: 'full', mode: 'full' }, 20_000)) as {
+          text?: string
+        }
+        const hit = parseNodes(snap.text ?? '').find(
+          (n) => n.name && words.some((w) => (n.name as string).toLowerCase().includes(w)),
+        )
+        if (hit) await caller.call('click', { tabId, ref: hit.ref }, 20_000)
+      } catch {
+        // The button could not be pressed: the person still gets the sign-in page and picks the provider there.
+      }
+    }
+    return { ok: true, tabId, done: this.begin({ tabId, reason: opts.reason, why: opts.why }) }
+  }
+
+  /** The visible text of a tab Dool2 holds again (to check a sign-in finished). Empty when it cannot be read. */
+  async pageText(tabId: number): Promise<string> {
+    if (!this.#caller || this.#entries.has(tabId)) return ''
+    try {
+      const snap = (await this.#caller.call('snapshot', { tabId, scope: 'full', mode: 'full' }, 20_000)) as {
+        text?: string
+      }
+      return snap.text ?? ''
+    } catch {
+      return ''
     }
   }
 
