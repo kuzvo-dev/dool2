@@ -39,7 +39,6 @@ import {
   checkMemoryWrite,
   createSideJobs,
   defaultClassify,
-  type EngineSkill,
   formatSubResult,
   type GateDecisionLog,
   InMemoryMemoryStore,
@@ -398,6 +397,9 @@ export type ApproveDraftResult =
   | { ok: true; skillId: string; path: string; loaded?: number }
   | { ok: false; reason: 'not-configured' | 'unknown-draft' | 'bad-id' }
 
+/** The files a skill folder may hold next to SKILL.md (ADR 0048). */
+const DRAFT_FILE = /^(?:functions\/[A-Za-z0-9_-]+\.js|data\.json|risk\.json|block\.json)$/
+
 /** A skill id is a folder name: lowercase letters, digits and dashes. */
 const SKILL_ID = /^[a-z0-9][a-z0-9-]{0,63}$/
 
@@ -721,6 +723,12 @@ export class Agentd {
     const dir = join(local.dir, skillId)
     mkdirSync(dir, { recursive: true })
     writeFileSync(join(dir, 'SKILL.md'), draft.skill.markdown)
+    // The sibling files a draft carries (functions, data.json, risk.json), only at the paths a skill folder has.
+    for (const [rel, text] of Object.entries(draft.skill.files ?? {})) {
+      if (!DRAFT_FILE.test(rel)) continue
+      mkdirSync(join(dir, rel, '..'), { recursive: true })
+      writeFileSync(join(dir, rel), text)
+    }
     this.#learn?.store.remove(draft.id)
     const loaded = local.library?.reload()
     return { ok: true, skillId, path: join(dir, 'SKILL.md'), ...(loaded !== undefined ? { loaded } : {}) }
