@@ -1197,3 +1197,32 @@ describe('store app notifications are generic wake-ups (ADR 0080)', () => {
     expect(sent).toHaveLength(1)
   })
 })
+
+describe('side chats and the Dool2 panel reach the store app (ADR 0082)', () => {
+  it('side-new answers with the thread, ask with its id stays in it, state lists it, panel answers', async () => {
+    const h = await setup(textBrain('side answer'))
+    await h.phone.pair()
+    await h.phone.raw({ kind: 'side-new' })
+    const made = await h.phone.waitFor(
+      (m): m is Extract<PcToPhone, { kind: 'thread' }> => m.kind === 'thread',
+    )
+    const id = made.thread.id
+    await h.phone.raw({ kind: 'ask', threadId: id, text: 'side question' })
+    const msgs = await h.phone.received()
+    const side = msgs.flatMap((m) => (m.kind === 'stream' && m.threadId === id ? [m.event] : []))
+    expect(side.some((e) => e.type === 'saved' && e.message.text === 'side answer')).toBe(true)
+    // Nothing went to the main chat.
+    expect(streams(msgs).some((e) => e.type === 'saved' && e.message.threadId === 'main')).toBe(false)
+    await h.phone.hello()
+    const state = (await h.phone.received()).filter(
+      (m): m is Extract<PcToPhone, { kind: 'state' }> => m.kind === 'state',
+    )
+    expect(state.at(-1)?.threads.map((t) => [t.id, t.title, t.side])).toEqual([[id, 'side question', true]])
+    await h.phone.raw({ kind: 'panel' })
+    const panel = await h.phone.waitFor((m): m is Extract<PcToPhone, { kind: 'panel' }> => m.kind === 'panel')
+    expect(panel.panel.activity.map((a) => a.title)).toEqual(['side question'])
+    await h.phone.raw({ kind: 'side-delete', id })
+    await h.phone.raw({ kind: 'thread', id })
+    expect((await h.phone.received()).filter((m) => m.kind === 'thread')).toHaveLength(1)
+  })
+})

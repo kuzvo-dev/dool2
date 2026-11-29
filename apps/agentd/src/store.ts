@@ -104,6 +104,7 @@ const SCHEMA = `
     last_used_at INTEGER
   );
   CREATE TABLE IF NOT EXISTS routines (id TEXT PRIMARY KEY, data TEXT NOT NULL);
+  CREATE TABLE IF NOT EXISTS side_threads (id TEXT PRIMARY KEY, data TEXT NOT NULL);
   CREATE TABLE IF NOT EXISTS memory (
     id TEXT PRIMARY KEY,
     kind TEXT NOT NULL,
@@ -268,6 +269,37 @@ export class DaemonStore {
         return had
       },
     }
+  }
+
+  // --- side chats on the phone (ADR 0082): the person's words, sealed with the vault key --------------------------
+
+  sideThreads<T>(): T[] {
+    const rows = this.#db.prepare('SELECT id, data FROM side_threads ORDER BY rowid').all() as {
+      id: string
+      data: string
+    }[]
+    const out: T[] = []
+    for (const r of rows) {
+      try {
+        out.push(JSON.parse(this.#open(Buffer.from(r.data, 'base64'), `side:${r.id}`)) as T)
+      } catch {
+        // A row that does not open (another vault key) is skipped, never shown half.
+      }
+    }
+    return out
+  }
+
+  saveSideThread(id: string, thread: unknown): void {
+    const sealed = this.#seal(JSON.stringify(thread), `side:${id}`).toString('base64')
+    this.#db
+      .prepare(
+        'INSERT INTO side_threads (id, data) VALUES (?, ?) ON CONFLICT(id) DO UPDATE SET data = excluded.data',
+      )
+      .run(id, sealed)
+  }
+
+  deleteSideThread(id: string): void {
+    this.#db.prepare('DELETE FROM side_threads WHERE id = ?').run(id)
   }
 
   // --- routines and the proactive check (ADR 0069) -----------------------------------------------------------------

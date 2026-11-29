@@ -76,6 +76,8 @@ import { appNote, codeHandLabel, workStatus } from '@dool2/protocol/rich'
 import type { Agentd, AgentdEvent, ApprovalCard, StopSummary } from './agentd.js'
 import { type PushKind, type PushSender, sendAppPush, validAppPush } from './app-push.js'
 import { type PhoneCopy, phoneCopy } from './locales/phone.js'
+import { panelView } from './phone-panel.js'
+import { SideThreads } from './side-threads.js'
 import { type DaemonStore, type StoredPhone, WriteThroughMap, WriteThroughSet } from './store.js'
 import type { InMemoryVault } from './vault.js'
 
@@ -141,6 +143,14 @@ export const REMOTE_OPERATIONS: Readonly<Record<string, 'paired' | 'signed'>> = 
   'conversation-accept': 'paired',
   'conversation-continue': 'paired',
   'use-agent': 'paired',
+  // Side chats and the Dool2 panel (ADR 0082): the person's own conversations and a read of what Dool2 knows and
+  // does. Forgetting a noted line is the person's choice and can be told again, so a paired phone may do it.
+  thread: 'paired',
+  'side-new': 'paired',
+  'side-delete': 'paired',
+  task: 'paired',
+  panel: 'paired',
+  'memory-remove': 'paired',
   // The store app's notification address (ADR 0042/0080): a token and the phone's own key, nothing to act on.
   'app-push': 'paired',
   // A card that asks the person (ADR 0063): an answer is the person's words, not a signature; the gate still decides.
@@ -244,7 +254,8 @@ export interface LegacyPhoneLinkOptions {
    * The daemon store (store.ts). When given, paired phones and the connected marks are loaded from it and written
    * back on every change, so a pairing and a connection survive a restart. Omitted => in memory only.
    */
-  store?: Pick<DaemonStore, 'phones' | 'savePhone' | 'deletePhone' | 'connected' | 'setConnected'>
+  store?: Pick<DaemonStore, 'phones' | 'savePhone' | 'deletePhone' | 'connected' | 'setConnected'> &
+    Partial<Pick<DaemonStore, 'sideThreads' | 'saveSideThread' | 'deleteSideThread'>>
   /**
    * Hands one sealed wake-up to the relay's /push (ADR 0080). Defaults to the official relay; tests inject a fake.
    * The notification carries only a generic line per kind; the content is fetched over the link once the app opens.
@@ -275,6 +286,9 @@ export class LegacyPhoneLink {
   readonly #pushSender: PushSender
   /** Things a wake-up was already sent for (approval hashes, card ids…), so a repeat announce does not buzz twice. */
   readonly #pushed = new Set<string>()
+
+  /** Side chats apart from the main chat (ADR 0082). */
+  readonly #side: SideThreads
 
   /** The v1 paired phones (public keys only). Written through to the daemon store when one is given. */
   readonly #phones: Map<string, LegacyPhone>
@@ -378,6 +392,24 @@ export class LegacyPhoneLink {
     this.#requestTtlMs = opts.requestTtlMs ?? REQUEST_TTL_MS
     this.#now = opts.now ?? Date.now
     this.#log = opts.log ?? (() => {})
+    const sideStore =
+      store?.sideThreads && store.saveSideThread && store.deleteSideThread
+        ? {
+            sideThreads: store.sideThreads.bind(store),
+            saveSideThread: store.saveSideThread.bind(store),
+            deleteSideThread: store.deleteSideThread.bind(store),
+          }
+        : undefined
+    this.#side = new SideThreads({
+      agentd: this.#agentd,
+      broadcast: (body) => this.#broadcast(body),
+      announceApproval: (card) => this.announceApproval(card),
+      onChange: () => void this.#broadcastState(),
+      ...(sideStore ? { store: sideStore } : {}),
+      ...(opts.lang ? { lang: opts.lang } : {}),
+      now: this.#now,
+      log: this.#log,
+    })
     this.#pushSender = opts.pushSender ?? ((reg, msg) => sendAppPush(reg, msg))
     // Wire the phone-first login seam: when the engine's vault bridge needs a login it does not hold, it asks the
     // phone through this link (a login sheet) WITHOUT waiting, and the phone's reply goes straight into this same
@@ -560,9 +592,14 @@ export class LegacyPhoneLink {
         // A history fetch (on connect, on resync, and "load earlier"): reply with the current ConversationState.
         return this.#sendConversation(phone, msg)
       case 'ask':
+        // A side chat's message goes to that chat (ADR 0082); anything else is the main chat.
+        if (this.#side.has(msg.threadId))
+          return this.#side.ask(msg.threadId as string, String(msg.text ?? ''))
         // The user sent a message. Run one v2 turn and stream it back in the v1 shape (or queue it if already busy).
         return this.#receiveAsk(msg)
       case 'cancel':
+        if (this.#side.has(msg.threadId)) return this.#side.cancel(msg.threadId)
+        return this.#cancel()
       case 'conversation-cancel':
         // Stop the run now. The engine has no external abort seam yet, so this stops streaming + clears busy; the
         // in-flight turn finishes internally but its output is dropped (see the module header / PR note).
@@ -577,6 +614,27 @@ export class LegacyPhoneLink {
         return this.#broadcastStatus()
       case 'app-push':
         return this.#receiveAppPush(phone, msg)
+      case 'thread': {
+        const t = this.#side.get(String(msg.id))
+        if (t) return this.#send2(phone, { kind: 'thread', ...t })
+        return
+      }
+      case 'side-new': {
+        const thread = this.#side.create()
+        return this.#send2(phone, { kind: 'thread', thread, messages: [] })
+      }
+      case 'side-delete':
+        this.#side.remove(String(msg.id))
+        return
+      case 'task':
+        // A background task's card: stop it. v2 tasks have no draft to take (ADR 0062), so `accept` only refreshes.
+        if (msg.action === 'stop') this.#agentd.cancelTask(String(msg.id))
+        return this.#sendPanel(phone)
+      case 'panel':
+        return this.#sendPanel(phone)
+      case 'memory-remove':
+        this.#agentd.forget(String(msg.id))
+        return this.#sendPanel(phone)
       case 'use-agent':
         // The v2 daemon runs the single brain it was constructed with; switching the AI is not wired yet. Acknowledge
         // with the current state (the app expects a `state` reply) so the picker does not hang. (A later PR.)
@@ -1606,6 +1664,11 @@ export class LegacyPhoneLink {
     }
   }
 
+  /** The Dool2 panel (ADR 0082): routines, the memory ledger and recent tasks and side-chat turns. */
+  #sendPanel(phone: LegacyPhone): Promise<void> {
+    return this.#send2(phone, { kind: 'panel', panel: panelView(this.#agentd, this.#side.turns()) })
+  }
+
   // --- broadcasting --------------------------------------------------------------------------------------------------
 
   /** Push the current state to every paired phone (so open login/info requests and marks show up everywhere). */
@@ -1781,7 +1844,7 @@ export class LegacyPhoneLink {
       pcName: this.#pcName,
       agents: [],
       extension: false,
-      threads: [],
+      threads: this.#side.summaries(),
       approvals,
       ...(logins.length ? { logins } : {}),
       ...(infos.length ? { infos } : {}),
