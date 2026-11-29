@@ -366,6 +366,11 @@ export async function handle(msg: PcToPhone) {
       }
       break
     }
+    case 'form': {
+      // The handed-over tab's fields-only view (ADR 0084)
+      if (remoteUi?.tabId === msg.tabId) remoteUi.setForm(msg.form, msg.error)
+      return
+    }
     case 'connections': {
       st.services = msg.services
       // If the PC confirms the login while logging in on the remote screen, go back to that service
