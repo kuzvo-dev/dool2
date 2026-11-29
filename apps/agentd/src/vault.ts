@@ -133,11 +133,18 @@ export class InMemoryVault {
   /**
    * Add or replace a login the user entered on the phone. The password (and optional TOTP seed) stay here; nothing is
    * echoed back. When a login for the same site + username already exists its secret is updated in place; otherwise a
-   * fresh item is minted. Returns the item id so the caller (the login seam) can continue a fill against it. A login
-   * the user just typed is marked `always` so the agent may use it at once for this task (the person authorized it by
-   * entering it); the account default still governs every pre-existing item.
+   * fresh item is minted. Returns the item id so the caller (the login seam) can continue a fill against it. The item
+   * gets the person's explicit `accessPolicy` when the phone sent one; otherwise none, so the account default applies
+   * (normally `while-unlocked`: the agent fills it only while the vault is unlocked). Entering a login does not by
+   * itself let it fill while the vault is locked.
    */
-  upsertLogin(input: { site: string; username: string; password: string; totpSecret?: string }): string {
+  upsertLogin(input: {
+    site: string
+    username: string
+    password: string
+    totpSecret?: string
+    accessPolicy?: AgentAccessPolicy
+  }): string {
     const existing = this.#items.find(
       (i): i is Extract<VaultItem, { kind: 'login' }> =>
         i.kind === 'login' && i.site === input.site && i.username === input.username,
@@ -147,6 +154,7 @@ export class InMemoryVault {
         password: input.password,
         ...(input.totpSecret ? { totpSecret: input.totpSecret } : {}),
       }
+      if (input.accessPolicy) existing.accessPolicy = input.accessPolicy
       const meta = this.#meta.get(existing.id)
       if (meta) meta.lastUsedAt = this.#now()
       return existing.id
@@ -157,7 +165,7 @@ export class InMemoryVault {
       kind: 'login',
       site: input.site,
       username: input.username,
-      accessPolicy: 'always',
+      ...(input.accessPolicy ? { accessPolicy: input.accessPolicy } : {}),
       secret: { password: input.password, ...(input.totpSecret ? { totpSecret: input.totpSecret } : {}) },
     })
     this.#meta.set(id, { createdAt: this.#now() })

@@ -726,7 +726,7 @@ export class LegacyPhoneLink {
         message: this.#copy.connectUnavailable,
       })
     }
-    this.#vault.upsertLogin({ site, username, password })
+    this.#vault.upsertLogin({ site, username, password, ...policyOf(msg.accessPolicy) })
     this.#connected.add(id)
     // Resolve a login request waiting on this site (e.g. a mid-task fillLogin), so the running turn resumes.
     this.#resolveLoginForSite(site)
@@ -882,7 +882,12 @@ export class LegacyPhoneLink {
     }
     clearTimeout(pending.timer)
     this.#pendingLogins.delete(reqId)
-    const newId = this.#vault.upsertLogin({ site: pending.view.site, username, password })
+    const newId = this.#vault.upsertLogin({
+      site: pending.view.site,
+      username,
+      password,
+      ...policyOf(msg.accessPolicy),
+    })
     pending.resolve(newId)
     this.#log(`v1 login stored (secret -> vault, never the AI); turn resumes`)
     // Success is reflected in the refreshed state (the sheet closes); a login-done also tells the sheet it is saved.
@@ -1227,4 +1232,9 @@ function codeOf(args: unknown): string | undefined {
     if (typeof c === 'string') return c
   }
   return undefined
+}
+
+/** The person's explicit access-policy choice from a phone login message, when it is a known value. */
+function policyOf(v: unknown): { accessPolicy?: 'always' | 'while-unlocked' | 'never' } {
+  return v === 'always' || v === 'while-unlocked' || v === 'never' ? { accessPolicy: v } : {}
 }
