@@ -25,6 +25,7 @@ import { startHttpServer } from './http.js'
 import { LearnController } from './learn.js'
 import { PackUpdater, packOptionsFromEnv } from './pack-update.js'
 import { RecipeBook } from './recipes.js'
+import { hiddenRunner, InMemoryRoutineStore, ProactiveRunner } from './routines.js'
 import { openSkillLibrary, skillDirs } from './skills.js'
 
 interface Args {
@@ -225,7 +226,21 @@ async function cmdServe(args: Args): Promise<number> {
   const { agentd, close, brainLabel, packs } = makeAgentd(level)
   agentd.setLevel(level)
   const stopPacks = packs.start()
-  const http = await startHttpServer({ agentd, token, port, log: (l) => console.log(`[agentd] ${l}`) })
+  // The proactive check and routines (ADR 0069): hidden sessions, and a line here only when there is something to tell.
+  const proactive = new ProactiveRunner({
+    memory: agentd.memoryLedger,
+    routines: new InMemoryRoutineStore(),
+    run: hiddenRunner(agentd),
+    notify: (note) => console.log(`[proactive] ${note.source}: ${note.text}`),
+  })
+  proactive.start()
+  const http = await startHttpServer({
+    agentd,
+    token,
+    port,
+    proactive,
+    log: (l) => console.log(`[agentd] ${l}`),
+  })
   console.log(`agentd serving at ${http.url}  brain=${brainLabel}`)
   console.log(`token: ${token}`)
   console.log(
@@ -234,6 +249,7 @@ async function cmdServe(args: Args): Promise<number> {
 
   const stop = async (): Promise<void> => {
     stopPacks()
+    proactive.stop()
     await http.close()
     await close()
     process.exit(0)

@@ -25,6 +25,10 @@
 //   DELETE /memory/<id>               -> delete a line
 //   GET  /asks                        -> the cards waiting for the person (ADR 0063)
 //   POST /answer { id, answers }      -> answer a card; the waiting turn goes on. { id, dismiss: true } closes it
+//   GET  /routines                    -> the person's routines (ADR 0069): RRULE, request, next run
+//   POST /routines { rrule, prompt }  -> add one (an RRULE it cannot read is refused with the reason)
+//   POST /routines/enable { id, enabled }, DELETE /routines/<id>
+//   POST /proactive/tick              -> do what is due now (the hourly check of done lines, due routines)
 //   GET  /tasks                       -> background task sessions (ADR 0062): status and the report each ended with
 //   POST /tasks/cancel { id }         -> cancel a running background task
 //   POST /drafts/approve {id}         -> write the draft as a user-local skill and reload the library
@@ -35,6 +39,7 @@
 
 import { createServer, type IncomingMessage, type Server, type ServerResponse } from 'node:http'
 import type { Agentd, AgentdEvent } from './agentd.js'
+import type { ProactiveRunner } from './routines.js'
 
 export interface HttpServerOptions {
   agentd: Agentd
@@ -44,6 +49,8 @@ export interface HttpServerOptions {
   port?: number
   /** Optional log sink for one-line notes. */
   log?: (line: string) => void
+  /** Routines and the proactive check (ADR 0069). Omitted → the /routines endpoints answer 404. */
+  proactive?: ProactiveRunner
 }
 
 export interface RunningHttpServer {
@@ -132,6 +139,35 @@ async function handle(
   // The learn-by-watching review surface: the review-pending site-skill drafts + the library KPIs for the dashboard.
   if (req.method === 'GET' && path === '/drafts') {
     return void sendJson(res, 200, { drafts: opts.agentd.drafts(), coverage: opts.agentd.coverage() })
+  }
+
+  // Routines and the proactive check (ADR 0069).
+  const pro = opts.proactive
+  if (pro && req.method === 'GET' && path === '/routines') {
+    return void sendJson(res, 200, { routines: pro.routines(), due: pro.dueLines().map((e) => e.id) })
+  }
+  if (pro && req.method === 'POST' && path === '/routines') {
+    const body = await readJson(req)
+    if (typeof body.rrule !== 'string' || typeof body.prompt !== 'string') {
+      return void sendJson(res, 400, { error: 'rrule and prompt are required' })
+    }
+    const r = pro.addRoutine(body.rrule, body.prompt)
+    return void sendJson(res, r.ok ? 200 : 400, r)
+  }
+  if (pro && req.method === 'POST' && path === '/routines/enable') {
+    const body = await readJson(req)
+    if (typeof body.id !== 'string' || typeof body.enabled !== 'boolean') {
+      return void sendJson(res, 400, { error: 'id and enabled are required' })
+    }
+    const ok = pro.setRoutineEnabled(body.id, body.enabled)
+    return void sendJson(res, ok ? 200 : 404, { ok })
+  }
+  if (pro && req.method === 'DELETE' && path.startsWith('/routines/')) {
+    const ok = pro.removeRoutine(decodeURIComponent(path.slice('/routines/'.length)))
+    return void sendJson(res, ok ? 200 : 404, { ok })
+  }
+  if (pro && req.method === 'POST' && path === '/proactive/tick') {
+    return void sendJson(res, 200, { notes: await pro.tick() })
   }
 
   // Cards to the person (ADR 0063).

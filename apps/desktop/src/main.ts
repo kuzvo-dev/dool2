@@ -12,7 +12,10 @@ import { fileURLToPath } from 'node:url'
 import {
   type DaemonStore,
   type HandoffChange,
+  hiddenRunner,
+  InMemoryRoutineStore,
   openDaemonStore,
+  ProactiveRunner,
   type RelayBridge,
   startRelayBridge,
 } from '@dool2/agentd'
@@ -502,13 +505,35 @@ app.whenReady().then(async () => {
   registerForgetPhone()
   await startRelayIfConfigured()
   win = await createWindow()
+  startProactive()
 
   if (SMOKE) await smoke(win)
 })
 
 app.on('will-quit', () => globalShortcut.unregisterAll())
 
+/**
+ * The proactive check and routines (ADR 0069): hidden sessions over the same daemon. Only something worth telling
+ * reaches the chat (a session with nothing to say answers NO_REPORT). Off in the smoke run.
+ */
+let proactive: ProactiveRunner | undefined
+function startProactive(): void {
+  if (SMOKE || !session) return
+  const agentd = session.agentd
+  proactive = new ProactiveRunner({
+    memory: agentd.memoryLedger,
+    routines: store?.routineStore() ?? new InMemoryRoutineStore(),
+    run: hiddenRunner(agentd),
+    checkOn: () => store?.proactiveCheckOn() ?? true,
+    notify: (note) => {
+      if (win && !win.isDestroyed()) win.webContents.send('dool2:event', { type: 'text', text: note.text })
+    },
+  })
+  proactive.start()
+}
+
 app.on('window-all-closed', () => {
+  proactive?.stop()
   relayBridge?.close()
   void stopMirror().finally(() =>
     session?.close().finally(() => {

@@ -258,6 +258,12 @@ export interface SendOptions {
   approved?: string[]
   /** Called for each event as the turn is replayed, so the HTTP layer can stream and the CLI can print live. */
   onEvent?: (event: AgentdEvent) => void
+  /**
+   * A hidden session (the proactive check and routines, ADR 0069): the turn runs apart from the conversation — it is
+   * not the turn steer()/abort() reach, it does not take the background-task reports meant for the next conversation
+   * turn, and it is neither recorded for learning nor kept as a recipe. The gate and approvals are the same.
+   */
+  hidden?: boolean
 }
 
 export interface AgentdOptions {
@@ -525,6 +531,8 @@ export class Agentd {
    */
   readonly #skillNotes = new Map<string, string>()
   readonly #stoppers = new Set<Stopper>()
+  /** Hidden sessions running now (the proactive check and routines, ADR 0069); the big stop stops them too. */
+  readonly #hiddenRuns = new Set<RunController>()
   #recoveryHash: string | undefined
   /** The recovery code minted at first pairing, held until the desktop has shown it and the person said it is kept. */
   #recoveryCode: string | undefined
@@ -866,6 +874,11 @@ export class Agentd {
     this.#approved.clear()
     // Background tasks (ADR 0062) stop too.
     for (const id of this.#tasks.keys()) if (this.cancelTask(id)) summary.tasks += 1
+    // Hidden sessions (the proactive check and routines, ADR 0069) stop too.
+    for (const run of this.#hiddenRuns) {
+      run.abort()
+      summary.tasks += 1
+    }
     for (const stop of this.#stoppers) {
       try {
         const part = stop()
@@ -957,6 +970,11 @@ export class Agentd {
   }
 
   // --- what Dool2 knows (ADR 0061): the memory screen's API, the same ledger the `memory` tool uses ---------------
+
+  /** The ledger itself (the proactive check reads and updates it, ADR 0069). */
+  get memoryLedger(): MemoryStore {
+    return this.#memory
+  }
 
   /** Every ledger line, newest first. */
   memory(): MemoryEntry[] {
@@ -1171,7 +1189,7 @@ export class Agentd {
 
     // Learn-by-watching (ADR 0046): start a recorder for this turn (when on). It captures the internal API calls off
     // CDP, while the acting page/vault bridges report the UI steps + login fields through the LearnController sink.
-    const recorder = this.#learn ? await this.#learn.begin(message, opts.url) : undefined
+    const recorder = this.#learn && !opts.hidden ? await this.#learn.begin(message, opts.url) : undefined
 
     // Earlier skill notes go back into the history right after the message each rode with (ADR 0059).
     let noteGiven: string | undefined
@@ -1183,9 +1201,10 @@ export class Agentd {
     })
 
     const controller = new RunController()
-    this.#run = controller
+    if (!opts.hidden) this.#run = controller
+    else this.#hiddenRuns.add(controller)
     // Reports of background tasks that finished since the last turn (ADR 0062), tagged as from another agent.
-    const reports = this.#reports.splice(0)
+    const reports = opts.hidden ? [] : this.#reports.splice(0)
     let result: TurnResult
     try {
       result = await runTurn(
@@ -1230,10 +1249,11 @@ export class Agentd {
       )
     } catch (err) {
       // Stop the recorder on failure too, so it never leaks a subscription; a partial turn is not drafted.
-      this.#learn?.end(recorder)
+      if (recorder) this.#learn?.end(recorder)
       throw err
     } finally {
       if (this.#run === controller) this.#run = undefined
+      this.#hiddenRuns.delete(controller)
     }
 
     if (result.skillNote !== undefined) {
@@ -1311,7 +1331,7 @@ export class Agentd {
     }
 
     // Fold the turn's recording into a review-pending local draft and tell the client a draft appeared.
-    const learned = this.#learn?.end(recorder)
+    const learned = recorder ? this.#learn?.end(recorder) : undefined
     if (learned) {
       emit({
         type: 'draft',
@@ -1327,7 +1347,7 @@ export class Agentd {
     // Offered/hit/miss were streamed live; count them on each recipe and forget one that keeps stopping.
     for (const id of this.#recipes?.record(result.recipes) ?? [])
       emit({ type: 'recipe', event: 'forgot', id })
-    const saved = this.#recipes?.capture(message, opts.url, result)
+    const saved = opts.hidden ? undefined : this.#recipes?.capture(message, opts.url, result)
     if (saved) emit({ type: 'recipe', event: 'saved', ...saved })
 
     return {
