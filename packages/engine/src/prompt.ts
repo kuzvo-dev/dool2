@@ -2,13 +2,29 @@
 // for this tab URL and message. The prompt stays small on purpose (ADR 0040, ADR 0045) — only matched skills are
 // injected, so the brain reads site tips only when they are relevant, not a wall of every skill every turn.
 
-import { resolveSkills, type SkillMeta } from '@dool2/skill-sdk'
+import {
+  resolveSkills,
+  type SkillBlock,
+  type SkillData,
+  type SkillFunction,
+  type SkillMeta,
+  type SkillRisk,
+} from '@dool2/skill-sdk'
+import { skillExtrasSection } from './skill-hand.js'
 
 /** A skill the engine can both resolve (via its meta) and inject (via its SKILL.md body). */
 export interface EngineSkill {
   meta: SkillMeta
   /** The SKILL.md Markdown body after the frontmatter. */
   body: string
+  /** Named functions (functions/*.js), exposed as `skills.<id>.<name>(args)` when the skill matches. */
+  functions?: SkillFunction[]
+  /** Data paths (data.json), listed in the prompt when the skill matches. */
+  data?: SkillData
+  /** Risk points (risk.json): raise the gate tier of matching actions while the skill is in play. */
+  risk?: SkillRisk
+  /** Blocking notes (block.json), listed in the prompt when the skill matches. */
+  block?: SkillBlock
 }
 
 /** The signals the resolver scores skills against for a turn. */
@@ -31,6 +47,8 @@ export interface AssembledPrompt {
   system: string
   /** The skills that were injected, highest score first. */
   injected: InjectedSkill[]
+  /** The matched skills themselves (same order), for the prelude and the risk-aware classifier. */
+  matched: EngineSkill[]
 }
 
 /**
@@ -69,15 +87,18 @@ export function assembleSystemPrompt(ctx: PromptContext, skills: EngineSkill[] =
   )
 
   const injected: InjectedSkill[] = []
+  const matched: EngineSkill[] = []
   const sections: string[] = []
   for (const match of scored) {
     const skill = byId.get(match.skill.id)
     if (!skill) continue
     const name = skill.meta.name ?? skill.meta.id
     injected.push({ id: skill.meta.id, name, score: match.score })
-    sections.push(`## Skill: ${name}\n\n${skill.body.trim()}`)
+    matched.push(skill)
+    const extras = skillExtrasSection(skill)
+    sections.push(`## Skill: ${name}\n\n${skill.body.trim()}${extras ? `\n\n${extras}` : ''}`)
   }
 
   const system = sections.length > 0 ? `${BASE_PROMPT}\n\n${sections.join('\n\n')}` : BASE_PROMPT
-  return { system, injected }
+  return { system, injected, matched }
 }

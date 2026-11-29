@@ -17,8 +17,9 @@ import type { ActionEnvelope } from '@dool2/approvals'
 import type { Brain } from '@dool2/brains'
 import type { AutonomyLevel, RunHandle, ToolCall, ToolResult, TurnInput } from '@dool2/core'
 import type { HostBridges, SandboxLimits } from '@dool2/sandbox'
-import type { ActionClassifier } from './classify.js'
+import { type ActionClassifier, defaultClassify } from './classify.js'
 import { assembleSystemPrompt, type EngineSkill, type InjectedSkill } from './prompt.js'
+import { skillPrelude, withSkillRisk } from './skill-hand.js'
 import { type ApprovalOutcome, createToolRuntime, type GateDecisionLog } from './tool-runtime.js'
 
 /** What the user brought into the turn: a message and (optionally) the URL of the active tab. */
@@ -117,17 +118,23 @@ export class Engine {
 export async function runTurn(opts: EngineOptions, request: TurnRequest): Promise<TurnResult> {
   const maxRounds = opts.maxRounds ?? DEFAULT_MAX_ROUNDS
 
-  const { system, injected } = assembleSystemPrompt(
+  const { system, injected, matched } = assembleSystemPrompt(
     { ...(request.url !== undefined ? { url: request.url } : {}), message: request.message },
     opts.skills ?? [],
   )
 
   const transcript: TranscriptItem[] = []
 
+  // Matched skills may raise action tiers (risk.json) and expose functions to the code hand (functions/*.js).
+  const risks = matched.flatMap((s) => (s.risk ? [s.risk] : []))
+  const classify = risks.length > 0 ? withSkillRisk(opts.classify ?? defaultClassify, risks) : opts.classify
+  const prelude = skillPrelude(matched)
+
   const runtime = createToolRuntime({
     bridges: opts.bridges,
     ...(opts.level !== undefined ? { level: opts.level } : {}),
-    ...(opts.classify !== undefined ? { classify: opts.classify } : {}),
+    ...(classify !== undefined ? { classify } : {}),
+    ...(prelude !== undefined ? { prelude } : {}),
     ...(opts.limits !== undefined ? { limits: opts.limits } : {}),
     ...(opts.approved !== undefined ? { approved: opts.approved } : {}),
     ...(opts.now !== undefined ? { now: opts.now } : {}),

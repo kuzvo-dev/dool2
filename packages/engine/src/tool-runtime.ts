@@ -89,6 +89,11 @@ export interface ToolRuntimeOptions {
   now?: () => number
   /** Life of an issued approval. Default @dool2/approvals DEFAULT_TTL_MS. */
   approvalTtlMs?: number
+  /**
+   * Script run once in the sandbox before the first `code` call (the matched skills' functions, see skill-hand.ts).
+   * It runs through the same bridges and gate as any code.
+   */
+  prelude?: string
 }
 
 /**
@@ -268,6 +273,8 @@ export function createToolRuntime(opts: ToolRuntimeOptions): ToolRuntime {
     ...(opts.limits !== undefined ? { limits: opts.limits } : {}),
   })
 
+  let preludePending = opts.prelude
+
   const handle: ToolHandler = async (call) => {
     switch (call.name) {
       case 'code':
@@ -308,6 +315,12 @@ export function createToolRuntime(opts: ToolRuntimeOptions): ToolRuntime {
     pendingByCall.set(call.id, pending)
     let result: SandboxResult
     try {
+      if (preludePending !== undefined) {
+        const script = preludePending
+        preludePending = undefined
+        const boot = await sandbox.run(script, { id: call.id })
+        if (!boot.ok) notices.push(`skill functions failed to load: ${boot.error ?? 'unknown error'}`)
+      }
       result = await sandbox.run(source, { id: call.id })
     } finally {
       pendingByCall.delete(call.id)
