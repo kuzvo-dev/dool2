@@ -30,7 +30,7 @@
 // Secrets never cross this layer: envelopes carry only the public facts of an action (label, amount, site), and the
 // v1 app knows no daemon token — pairing binds the phone's device key, and approvals ride the phone's own signature.
 
-import { timingSafeEqual } from 'node:crypto'
+import { randomBytes, timingSafeEqual } from 'node:crypto'
 import { hostname } from 'node:os'
 import type { ActionTier } from '@dool2/core'
 import type { Lang } from '@dool2/i18n'
@@ -91,6 +91,11 @@ const SPKI_RE = /^[\w-]{100,200}$/
 
 /** How long a signed v1 request (`approve-keys`) may be in the past/future before it is a stale replay. */
 const FRESH_MS = 120_000
+
+/** How long a v1 pairing secret stays valid after it is issued. */
+export const PAIRING_SECRET_TTL_MS = 10 * 60_000
+/** Wrong pairing secrets tolerated before the current one is dead (a new one is issued with the next invite). */
+export const PAIRING_MAX_FAILURES = 5
 
 /** How long a mid-task login / info request the phone has not answered stays open before it is dropped as stale. */
 const REQUEST_TTL_MS = 5 * 60_000
@@ -167,7 +172,11 @@ export interface LegacyPhoneLinkOptions {
   keys: DeviceKeys
   /** The daemon this links phones to: registers the device, holds pending approvals, resumes approved actions. */
   agentd: Agentd
-  /** The one-time pairing secret carried in the v1 PairInvite QR; the phone echoes it in its `pair` message. */
+  /**
+   * The first pairing secret carried in the v1 PairInvite QR; the phone echoes it in its `pair` message. It is
+   * one-time: spent by the first successful pairing, dead after {@link PAIRING_SECRET_TTL_MS} or
+   * {@link PAIRING_MAX_FAILURES} wrong tries, and then invite() issues a fresh random one.
+   */
   secret: string
   /** The relay base URL, put in the invite so the phone connects to the same relay (PairInvite.r). */
   relayUrl: string
@@ -209,7 +218,8 @@ export interface LegacyPhoneLinkOptions {
 export class LegacyPhoneLink {
   readonly #keys: DeviceKeys
   readonly #agentd: Agentd
-  readonly #secret: string
+  /** The current one-time v1 pairing secret and its state (issued at, spent, wrong tries). */
+  #pairing: { secret: string; issuedAt: number; used: boolean; failures: number }
   readonly #relayUrl: string
   readonly #send: (env: Envelope) => void
   readonly #pcName: string
@@ -286,7 +296,7 @@ export class LegacyPhoneLink {
   constructor(opts: LegacyPhoneLinkOptions) {
     this.#keys = opts.keys
     this.#agentd = opts.agentd
-    this.#secret = opts.secret
+    this.#pairing = { secret: opts.secret, issuedAt: (opts.now ?? Date.now)(), used: false, failures: 0 }
     this.#relayUrl = opts.relayUrl
     this.#send = opts.send
     this.#pcName = opts.pcName || hostname().replace(/\.local$/, '')
@@ -306,7 +316,22 @@ export class LegacyPhoneLink {
 
   /** The v1 PairInvite the desktop encodes into a QR for the shipped app's `startPairing`. */
   invite(): PairInvite {
-    return { pc: this.#keys.id, k: this.#keys.boxPub, s: this.#secret, n: this.#pcName, r: this.#relayUrl }
+    if (!this.#pairingSecretLive()) {
+      this.#pairing = { secret: b64u(randomBytes(24)), issuedAt: this.#now(), used: false, failures: 0 }
+    }
+    return {
+      pc: this.#keys.id,
+      k: this.#keys.boxPub,
+      s: this.#pairing.secret,
+      n: this.#pcName,
+      r: this.#relayUrl,
+    }
+  }
+
+  /** Whether the current pairing secret can still pair a phone (unspent, unexpired, under the wrong-try limit). */
+  #pairingSecretLive(): boolean {
+    const p = this.#pairing
+    return !p.used && p.failures < PAIRING_MAX_FAILURES && this.#now() - p.issuedAt <= PAIRING_SECRET_TTL_MS
   }
 
   /** The invite as the BARE base64url(JSON) token the shipped app's scanner/`startPairing` reads (no `#d2p=` wrapper). */
@@ -360,9 +385,14 @@ export class LegacyPhoneLink {
     }
     // Constant-time secret compare, then prove the device id is derived from the signing key it hands over (so the
     // relay cannot register a key for a room it does not own). Exactly the v1 daemon's two checks.
+    // The secret is one-time: spent, expired or past the wrong-try limit means no pairing until a new invite.
+    if (!this.#pairingSecretLive()) return
     const a = Buffer.from(String(msg.secret))
-    const b = Buffer.from(this.#secret)
-    if (a.length !== b.length || !timingSafeEqual(a, b)) return
+    const b = Buffer.from(this.#pairing.secret)
+    if (a.length !== b.length || !timingSafeEqual(a, b)) {
+      this.#pairing.failures += 1
+      return
+    }
     if ((await deviceId(msg.signPub)) !== env.from) return
     // A different key than the one already paired would replace the key that signs payments. The shipped v1 app cannot
     // send a device-change proof, so a second/replacement phone is refused here; re-pairing the same phone is fine.
@@ -381,6 +411,7 @@ export class LegacyPhoneLink {
     // The raw Ed25519 device key was registered with the daemon above (converted to SPKI PEM there) so hasDevice() is
     // true and the v2 paths stay uniform. The v1 phone's own approvals ride its secure-chip keys, verified here.
     this.#phones.set(phone.id, phone)
+    this.#pairing.used = true
     this.#log(`v1 phone paired: ${phone.name} (${phone.id.slice(0, 8)}…)`)
     await this.#send2(phone, { kind: 'paired', pcName: this.#pcName })
     await this.#sendState(phone)
@@ -1195,7 +1226,10 @@ export class LegacyPhoneLink {
   ): Promise<boolean> {
     const text = approvalSignText(view, decision, choice)
     const keys = phone.approveKeys
-    if (!keys) return verifyText(phone.signPub, text, sig)
+    // A phone without secure-chip keys signs with its software pairing key: enough for other tiers, never to approve
+    // a payment (ADR 0043).
+    if (!keys)
+      return !(decision === 'approve' && view.kind === 'money') && verifyText(phone.signPub, text, sig)
     const needPay =
       decision === 'approve' && view.kind === 'money' && Boolean(keys.pay) && phone.payConfirm !== false
     const spki = key === 'pay' ? keys.pay : key === 'plain' && !needPay ? keys.plain : undefined
