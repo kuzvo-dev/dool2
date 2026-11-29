@@ -51,6 +51,7 @@ We record decisions that affect the structure of the project, together with why 
 | [0045](0045-tools-are-shortcuts.md) | Dool2 thinks for itself: broad hands, tools as shortcuts, safety at the action | Accepted |
 | [0046](0046-built-in-browser.md) | Dool2's own browser: a downloaded Chromium, hidden, no extension | Accepted |
 | [0047](0047-autonomy-levels.md) | Three autonomy levels the user chooses: ask, auto, full-auto (auto-approve of 0030 becomes level 2) | Accepted (extends 0030, amends 0011/0023) |
+| [0048](0048-skill-shape.md) | Skill shape: functions, data paths, risk points and block notes next to SKILL.md | Accepted |
 
 ## How to write a new decision
 
