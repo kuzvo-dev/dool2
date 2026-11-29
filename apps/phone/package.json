@@ -1,26 +1,26 @@
 {
   "name": "@dool2/phone-app",
-  "version": "0.0.0",
+  "version": "0.3.0",
   "private": true,
   "license": "Apache-2.0",
-  "description": "Dool2 v2 phone app: pairs with the PC over the daemon's local HTTP and signs payment/send approvals with the device key (ADR 0047). A small web app that reuses the @dool2/ui design system.",
+  "description": "Dool2 phone app (Android store app, Capacitor): chat with Dool2 on your PC, approve payments and sending with the phone security chip key",
   "type": "module",
   "scripts": {
-    "build": "node scripts/build-renderer.mjs",
+    "build": "node scripts/build.mjs",
     "typecheck": "tsc -p tsconfig.json --noEmit",
-    "test": "vitest run --passWithNoTests",
-    "smoke": "node scripts/build-renderer.mjs && DOOL2_SMOKE=1 electron scripts/smoke.mjs"
-  },
-  "dependencies": {
-    "@dool2/approvals": "workspace:*",
-    "@dool2/core": "workspace:*",
-    "@dool2/i18n": "workspace:*",
-    "@dool2/phone": "workspace:*",
-    "@dool2/protocol": "workspace:*",
-    "@dool2/ui": "workspace:*"
+    "test": "vitest run --passWithNoTests"
   },
   "devDependencies": {
-    "electron": "^45.3.2",
+    "@capacitor/cli": "^8.6.2",
+    "@dool2/protocol": "workspace:*",
+    "@dool2/ui": "workspace:*",
     "esbuild": "^0.28.2"
+  },
+  "dependencies": {
+    "@capacitor-mlkit/barcode-scanning": "^8.2.2",
+    "@capacitor/android": "^8.6.2",
+    "@capacitor/app": "^8.1.2",
+    "@capacitor/core": "^8.6.2",
+    "@dool2/i18n": "workspace:*"
   }
 }
