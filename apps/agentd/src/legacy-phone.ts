@@ -247,6 +247,8 @@ export class LegacyPhoneLink {
   readonly #store: LegacyPhoneLinkOptions['store']
   readonly #keyCache = new Map<string, LinkKey>()
   readonly #guard = new SeqGuard()
+  /** Per-phone chain of outgoing sends, so messages leave in the order they were sent. */
+  readonly #sendChains = new Map<string, Promise<void>>()
   /** Per-target outgoing sequence number (monotonic; stops replays of our replies, as the v2 bridge does). */
   readonly #outSeq = new Map<string, number>()
   /**
@@ -340,7 +342,11 @@ export class LegacyPhoneLink {
     // vault, so passing the vault is all it takes.
     this.#vault?.setLoginRequester((ctx) => this.#askLoginForTurn(ctx.url))
     // The big stop (ADR 0064), from any screen: this link drops its turn, sheets and queue, then tells every phone.
-    this.#agentd.addStopper(() => ({ requests: this.#stopLocal() }))
+    this.#agentd.addStopper(() => {
+      // A turn this link started counts as stopped even if the engine had not begun it yet.
+      const turn = this.#turn !== undefined
+      return { turn, requests: this.#stopLocal() }
+    })
     this.#agentd.onStopped((summary) => {
       this.#stopping = this.#afterStop(summary)
     })
@@ -673,6 +679,8 @@ export class LegacyPhoneLink {
     await this.#broadcastStatus()
 
     let answer = ''
+    // Stopped while the messages above were going out: the engine turn never starts.
+    if (turn.aborted) return
     try {
       await this.#agentd.send(text, {
         history,
@@ -1414,7 +1422,21 @@ export class LegacyPhoneLink {
     return n
   }
 
-  async #send2(phone: LegacyPhone, body: PcToPhone): Promise<void> {
+  /**
+   * Send one message to a phone, in order: sealing is async, so two sends started back to back could otherwise reach
+   * the phone out of order (a stale "busy" after the stop's "idle", or a lower sequence number the phone drops).
+   */
+  #send2(phone: LegacyPhone, body: PcToPhone): Promise<void> {
+    const prev = this.#sendChains.get(phone.id) ?? Promise.resolve()
+    const run = prev.then(() => this.#sendNow(phone, body))
+    this.#sendChains.set(
+      phone.id,
+      run.catch(() => {}),
+    )
+    return run
+  }
+
+  async #sendNow(phone: LegacyPhone, body: PcToPhone): Promise<void> {
     const k = await this.#keyFor(phone.id, phone.boxPub)
     const env = await seal(
       k,

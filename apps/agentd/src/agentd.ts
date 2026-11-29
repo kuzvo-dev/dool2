@@ -418,7 +418,7 @@ export interface StopSummary {
 }
 
 /** A part of the daemon that stops its own work on the big stop and says how much it stopped. */
-export type Stopper = () => Partial<Pick<StopSummary, 'requests' | 'tasks'>> | undefined
+export type Stopper = () => Partial<Pick<StopSummary, 'turn' | 'requests' | 'tasks'>> | undefined
 
 /** The outcome of approve(): ok (and now consumed + recorded), or a machine reason it was rejected. */
 export type ApproveResult =
@@ -731,6 +731,7 @@ export class Agentd {
     for (const stop of this.#stoppers) {
       try {
         const part = stop()
+        if (part?.turn) summary.turn = true
         summary.requests += part?.requests ?? 0
         summary.tasks += part?.tasks ?? 0
       } catch {
