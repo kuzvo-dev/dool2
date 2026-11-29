@@ -273,3 +273,15 @@ export function withLogo<T extends HTMLElement>(mark: T, id?: string): T {
   mark.append(img)
   return mark
 }
+
+/** A tile with a category emoji picture (packages/ui/emoji, copied into the app at build) */
+export function emoTile(key: string, cls = ''): HTMLElement {
+  const s = document.createElement('span')
+  s.className = `tile emo ${cls}`.trim()
+  const img = document.createElement('img')
+  img.src = `emoji/${key}.webp`
+  img.alt = ''
+  img.decoding = 'async'
+  s.append(img)
+  return s
+}

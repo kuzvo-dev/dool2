@@ -34,7 +34,7 @@ export const APP_VERSION = '0.3.0'
 
 // ── State ──
 /** The chat plus the settings page opened from the menu */
-export type Tab = 'chat' | 'settings'
+export type Tab = 'chat' | 'connect' | 'settings'
 export type Screen =
   | { name: 'intro' }
   | { name: 'unsupported' }
@@ -136,6 +136,10 @@ export const st: {
   /** Tab Dool2 is logging in on while connecting, and its screen (shown small and live on the connect card) */
   connectLive: Map<string, { tabId: number; shot?: string }>
   services?: ConnectionItem[]
+  /** Connections page: search text, category chip ('all' · 'mine' · a card category) and the open service */
+  connectQuery: string
+  connectCat: string
+  connectDetail?: string
   /** Services the Dool2 daemon is logging in to right now */
   connecting: Set<string>
   /** Steps the daemon reported while connecting (service id -> steps) */
@@ -183,6 +187,8 @@ export const st: {
   pcSilent: false,
   screen: { name: 'intro' },
   tab: 'chat',
+  connectQuery: '',
+  connectCat: 'all',
   overlay: undefined,
   conv: [],
   convLoaded: false,

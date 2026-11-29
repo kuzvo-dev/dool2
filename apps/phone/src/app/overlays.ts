@@ -154,6 +154,7 @@ function drawerView() {
       label,
       extra,
     )
+  const connected = (st.services ?? []).filter((x) => x.connectedAt).length
   return h(
     'aside',
     { class: 'drawer app-drawer' },
@@ -180,6 +181,12 @@ function drawerView() {
     ),
     ...sideMenu(),
     h('p', { class: 'over drawer-sec', text: mSet.settings }),
+    navi(
+      'connect',
+      'apps',
+      mSet.connections,
+      connected ? h('span', { class: 'meta navi-count', text: mSet.placesCount(connected) }) : undefined,
+    ),
     navi('settings', 'gear', mSet.settings),
     h(
       'div',
