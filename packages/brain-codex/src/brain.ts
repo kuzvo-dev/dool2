@@ -8,10 +8,12 @@
 // turn, while the resident program is busy with another conversation, or with `resident: false`, a turn runs as one
 // `codex exec --json` (the per-round fallback, same lifecycle as @dool2/brain-claude's, see @dool2/brain-cli-util).
 
-import { codexMcpArgs, createCliBrain, which as defaultWhich } from '@dool2/brain-cli-util'
+import { codexMcpArgs, createCliBrain, defaultSpawn, which as defaultWhich } from '@dool2/brain-cli-util'
 import type { Brain } from '@dool2/brains'
 import type { RunHandle, TurnEvent, TurnInput } from '@dool2/core'
 import { buildCodexArgs, buildCodexStdin, CODEX_BINARY } from './args.js'
+import { writeOnlyDool2Catalog } from './catalog.js'
+import { checkOnlyDool2, foreignMcpOff } from './isolation.js'
 import { makeCodexParser } from './parse.js'
 import { ResidentCodex } from './resident.js'
 import type { CodexBrainOptions } from './types.js'
@@ -35,13 +37,33 @@ function residentEnabled(opts: CodexBrainOptions): boolean {
   return opts.resident === true || opts.spawnStream !== undefined || opts.spawn === undefined
 }
 
-export function createCodexBrain(opts: CodexBrainOptions = {}): Brain {
+export function createCodexBrain(input: CodexBrainOptions = {}): Brain {
+  const which = input.which ?? defaultWhich
+  // Dool2's model catalog, written once per brain (tried again after a failure). Without it Codex does not start.
+  const writeCatalog =
+    input.catalog ?? ((bin: string) => writeOnlyDool2Catalog(bin, input.spawn ?? defaultSpawn))
+  let catalog: Promise<string> | undefined
+  const catalogFor = (bin: string): Promise<string | undefined> => {
+    if (!catalog) {
+      catalog = writeCatalog(bin)
+      catalog.catch(() => {
+        catalog = undefined
+      })
+    }
+    return catalog.catch(() => undefined)
+  }
+  // Read when a program starts: the catalog path is known by then.
+  const opts: CodexBrainOptions = {
+    threadConfig: foreignMcpOff,
+    checkThread: checkOnlyDool2,
+    ...input,
+  }
   const perRound = createCliBrain(
     {
       id: 'codex',
       label: 'Codex',
       binaryName: CODEX_BINARY,
-      buildArgs: buildCodexArgs,
+      buildArgs: (turn, o) => buildCodexArgs(turn, { ...o, catalogPath: opts.catalogPath }),
       buildStdin: buildCodexStdin,
       makeParser: (parserOpts) =>
         makeCodexParser({
@@ -54,24 +76,46 @@ export function createCodexBrain(opts: CodexBrainOptions = {}): Brain {
     },
     opts,
   )
+  /** Find the binary and Dool2's catalog for it; undefined when either is missing (the turn ends in error). */
+  const prepare = async (): Promise<string | undefined> => {
+    const bin = opts.binPath ?? (await which(CODEX_BINARY))
+    if (!bin) return undefined
+    const path = opts.catalogPath ?? (await catalogFor(bin))
+    if (!path) return undefined
+    opts.catalogPath = path
+    return bin
+  }
+  async function* perRoundRun(turn: TurnInput, handle: RunHandle): AsyncIterable<TurnEvent> {
+    if (!(await prepare())) {
+      yield { kind: 'turn_end', stop: 'error' }
+      return
+    }
+    yield* perRound.run(turn, handle)
+  }
+
+  /** A sub-agent's options: this brain's, without its fork, reusing the catalog already written. */
+  const child = (): CodexBrainOptions => ({
+    ...withoutFork(input),
+    ...(opts.catalogPath ? { catalogPath: opts.catalogPath } : {}),
+  })
+
   if (!residentEnabled(opts)) {
-    return { ...perRound, subAgent: () => createCodexBrain(withoutFork(opts)) }
+    return { ...perRound, run: perRoundRun, subAgent: () => createCodexBrain(child()) }
   }
 
   let resident: ResidentCodex | undefined
-  const which = opts.which ?? defaultWhich
   const ensure = async (): Promise<ResidentCodex | undefined> => {
     if (resident) return resident
-    const bin = opts.binPath ?? (await which(CODEX_BINARY))
+    const bin = await prepare()
     if (!bin) return undefined
     resident ??= new ResidentCodex(bin, opts)
     return resident
   }
   return {
     ...perRound,
-    async *run(input: TurnInput, handle: RunHandle): AsyncIterable<TurnEvent> {
+    async *run(turn: TurnInput, handle: RunHandle): AsyncIterable<TurnEvent> {
       if (!handle.tools || resident?.busy) {
-        yield* perRound.run(input, handle)
+        yield* perRoundRun(turn, handle)
         return
       }
       const r = await ensure()
@@ -79,7 +123,7 @@ export function createCodexBrain(opts: CodexBrainOptions = {}): Brain {
         yield { kind: 'turn_end', stop: 'error' }
         return
       }
-      yield* r.run(input, handle)
+      yield* r.run(turn, handle)
     },
     async prewarm({ system }) {
       // Best effort (ADR 0073): no binary, a busy program or a failed start leaves the next message to start it.
@@ -95,7 +139,7 @@ export function createCodexBrain(opts: CodexBrainOptions = {}): Brain {
       // A program, thread and tool server of its own (ADR 0076). A work sub-agent continues a copy of this thread
       // (`thread/fork`); an explore starts fresh.
       const fork = kind === 'work' ? resident?.forkPoint() : undefined
-      return createCodexBrain({ ...withoutFork(opts), ...(fork ? { forkFrom: fork } : {}) })
+      return createCodexBrain({ ...child(), ...(fork ? { forkFrom: fork } : {}) })
     },
   }
 }

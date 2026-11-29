@@ -14,21 +14,31 @@ import type { CodexBrainOptions } from './types.js'
 /** The binary Dool2 looks for and runs unmodified. */
 export const CODEX_BINARY = 'codex'
 
-/** The fixed, non-interactive JSON-stream flags. `--skip-git-repo-check` lets it run outside a git repo. */
-export const CODEX_EXEC_FLAGS = ['exec', '--json', '--skip-git-repo-check'] as const
+/**
+ * The fixed, non-interactive JSON-stream flags. `--skip-git-repo-check` lets it run outside a git repo;
+ * `--ignore-user-config` skips the person's config.toml (their MCP servers, hooks, instructions) while the sign-in
+ * still comes from their CODEX_HOME (its own help text, 0.172.0); `--ephemeral` keeps the one-off run out of their
+ * session history.
+ */
+export const CODEX_EXEC_FLAGS = [
+  'exec',
+  '--json',
+  '--skip-git-repo-check',
+  '--ignore-user-config',
+  '--ephemeral',
+] as const
 
 /**
  * Turn OFF Codex's own hands so it acts only through Dool2's gated MCP tools (AGENTS.md: the agent's own shell, file
- * and web features are off). These are Codex's own `-c` config overrides, the same set Dool2's earlier app-server
- * adapter checked against Codex 0.169.0 by reading the tool list Codex sent to a stand-in model: no shell tool, no web
- * search, a read-only sandbox, never an interactive approval prompt, no sub-agents, goals, sleep timer, image viewer
- * (it reads any picture on the PC) or ask-the-user tool. Codex ignores `-c` keys it does not know (a warning, not an
- * error), so an older or newer build degrades instead of failing to start.
+ * and web features are off; ADR 0003, 0078). Codex's own `-c` config overrides, checked on codex-cli 0.172.0 by
+ * reading the request it sent to a local stand-in for the model: no shell or exec tool, no web search, a read-only
+ * sandbox, never an approval prompt, no sub-agents, goals, sleep timer, image viewer (it reads any picture on the PC),
+ * image generator, browser or computer use, ask-the-user tool, connectors (apps), plugins, tool suggestions or
+ * memories. Codex ignores `-c` keys it does not know (a warning), so another build degrades instead of failing.
  *
- * This is defence in depth, not the boundary. Which built-in tools a model gets is also decided per model in Codex's
- * model catalog (newer models run a JavaScript `exec` tool and a file-patch tool there), and its resumable exec tool
- * ignores user opt-outs, so flags alone cannot remove every built-in hand. parse.ts therefore aborts the turn on any
- * built-in shell / file / web / sub-agent event, and the brain is experimental (opt-in only).
+ * Which built-in tools a model gets is also decided per model in Codex's catalog (newer models run every tool from a
+ * JavaScript `exec` tool there): that part is turned off by Dool2's own copy of the catalog (catalog.ts,
+ * `model_catalog_json`, added per program). Behind both, any built-in item still ends the turn (appmap.ts, parse.ts).
  */
 export const CODEX_LOCKDOWN_FLAGS = [
   '-c',
@@ -52,20 +62,76 @@ export const CODEX_LOCKDOWN_FLAGS = [
   '-c',
   'features.view_image=false',
   '-c',
+  'features.image_generation=false',
+  '-c',
+  'features.browser_use=false',
+  '-c',
+  'features.browser_use_external=false',
+  '-c',
+  'features.in_app_browser=false',
+  '-c',
+  'features.computer_use=false',
+  '-c',
+  'features.apps=false',
+  '-c',
+  'features.plugins=false',
+  '-c',
+  'features.tool_suggest=false',
+  '-c',
+  'features.memories=false',
+  '-c',
+  'features.skill_mcp_dependency_install=false',
+  '-c',
   'tools.experimental_request_user_input={enabled=false}',
 ] as const
 
 /**
- * The argv of a resident `codex app-server` (after the binary): stdio JSON-RPC, the same lockdown overrides as a
- * per-round turn, and the Dool2 tool server. The model and instructions go in per thread and per turn, not here.
+ * Keep the person's own Codex setup out of Dool2's thread (ADR 0078, after 0071 for Claude). Checked on 0.172.0 with a
+ * test home holding a hook, a skill, developer instructions and an MCP server: hooks are off (`hooks/list` empty),
+ * the skill list and Codex's notes about permissions, apps and collaboration modes leave the prompt
+ * (`debug prompt-input`). Dool2's developer instructions replace the person's on the thread; their MCP servers are
+ * turned off per thread (session.ts). The sign-in is untouched: CODEX_HOME stays the person's own.
  */
-export function buildCodexAppServerArgs(_opts: CodexBrainOptions, binding?: McpBinding): string[] {
-  return ['app-server', ...CODEX_LOCKDOWN_FLAGS, ...(binding ? codexMcpArgs(binding) : [])]
+export const CODEX_ISOLATION_FLAGS = [
+  '-c',
+  'features.hooks=false',
+  '-c',
+  'skills.include_instructions=false',
+  '-c',
+  'include_permissions_instructions=false',
+  '-c',
+  'include_apps_instructions=false',
+  '-c',
+  'include_collaboration_mode_instructions=false',
+] as const
+
+/** The `-c` override that points Codex at Dool2's copy of its model catalog (catalog.ts). */
+export function catalogFlags(path: string | undefined): string[] {
+  return path ? ['-c', `model_catalog_json=${JSON.stringify(path)}`] : []
+}
+
+/**
+ * The argv of a resident `codex app-server` (after the binary): stdio JSON-RPC, the lockdown and isolation
+ * overrides, Dool2's catalog and the Dool2 tool server. The model and instructions go in per thread and per turn.
+ */
+export function buildCodexAppServerArgs(opts: CodexBrainOptions, binding?: McpBinding): string[] {
+  return [
+    'app-server',
+    ...CODEX_LOCKDOWN_FLAGS,
+    ...CODEX_ISOLATION_FLAGS,
+    ...catalogFlags(opts.catalogPath),
+    ...(binding ? codexMcpArgs(binding) : []),
+  ]
 }
 
 /** Build the argv for one turn. A pure function, pinned by tests. The trailing '-' reads the prompt from stdin. */
 export function buildCodexArgs(input: TurnInput, opts: CodexBrainOptions): string[] {
-  const out: string[] = [...CODEX_EXEC_FLAGS, ...CODEX_LOCKDOWN_FLAGS]
+  const out: string[] = [
+    ...CODEX_EXEC_FLAGS,
+    ...CODEX_LOCKDOWN_FLAGS,
+    ...CODEX_ISOLATION_FLAGS,
+    ...catalogFlags(opts.catalogPath),
+  ]
   // A per-request model (a side job on the small model, ADR 0051) wins over the configured one.
   const model = input.model || opts.model
   if (model) out.push('--model', model)

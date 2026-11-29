@@ -1,0 +1,20 @@
+{
+  "note": "Tools codex-cli 0.172.0 offered the model (gpt-6-sol), read from the requests it sent to a local stand-in for the model. No real model call, no sign-in. 'flagsOnly': the -c lockdown flags without Dool2's catalog, with a one-tool stand-in Dool2 server. 'dool2': the built brain (createCodexBrain) with Dool2's catalog, isolation flags and its real MCP tool server, in a test CODEX_HOME holding a hook, a skill, developer instructions, an MCP server and an AGENTS.md of the person's own.",
+  "flagsOnly": {
+    "functions": ["exec", "wait"],
+    "deferredNamespaces": ["mcp__dool2"]
+  },
+  "dool2": {
+    "functions": ["list_mcp_resources", "list_mcp_resource_templates", "read_mcp_resource"],
+    "clock": ["curr_time"],
+    "mcp__dool2": ["approve", "ask", "code", "memory", "task"],
+    "personSetupInPrompt": {
+      "developerInstructions": false,
+      "skills": false,
+      "hookRan": false,
+      "mcpServer": false,
+      "agentsMd": true
+    },
+    "scriptedExecCall": "unsupported call: exec"
+  }
+}
