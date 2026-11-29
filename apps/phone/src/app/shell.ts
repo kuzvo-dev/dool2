@@ -10,7 +10,7 @@ import { acceptGhost, playFlip, playSeg, springTo } from '../motion.js'
 import { haptic } from '../native.js'
 import { createRemote, type RemoteScreen } from '../remote.js'
 import { hostOf } from './approval-cards.js'
-import { ask, keepConv } from './ask.js'
+import { ask, keepConv, pickPhoto } from './ask.js'
 import { tAsk } from './ask-cards.js'
 import { dayAtTop, syncChat } from './chat.js'
 import { connectView } from './connect-page.js'
@@ -201,7 +201,7 @@ function buildShell() {
   })
   const sendBtn = h('button', { class: 'send-btn', label: tShell.send })
   sendBtn.addEventListener('click', () => {
-    if (!st.draft.trim() && working()) {
+    if (!st.draft.trim() && !st.attach && working()) {
       haptic('confirm')
       return void send({ kind: 'conversation-cancel' })
     }
@@ -214,7 +214,14 @@ function buildShell() {
   ghost.hidden = true
   ghost.setAttribute('aria-hidden', 'true')
   const field = h('div', { class: 'ghost-wrap' }, textarea, ghost)
-  const composerBox = h('div', { class: 'composer float app-composer' }, field, sendBtn)
+  const attachBox = h('div', { class: 'attach-preview' })
+  attachBox.hidden = true
+  const photoBtn = h(
+    'button',
+    { class: 'cbtn plus', label: tShell.attachPhoto, onclick: () => pickPhoto() },
+    icon('image', 'i md'),
+  )
+  const composerBox = h('div', { class: 'composer float app-composer' }, attachBox, photoBtn, field, sendBtn)
   const tabs = h('nav', { class: 'tabs app-tabs', label: tShell.tabsLabel })
   const overlay = h('div', { class: 'app-overlay' })
   const toast = h('div', { class: 'toast float-toast' })
@@ -495,11 +502,36 @@ function renderComposer() {
   // A waiting input card wins; otherwise the task that is running, while its card is out of sight
   const wait = infoWaitBar()
   slot.replaceChildren(...(wait.length ? wait : [...stopAllBar(), ...nowBar()]))
+  const attachBox = composerBox.querySelector('.attach-preview') as HTMLElement | null
+  if (attachBox && st.attach) {
+    const img = h('img')
+    img.src = `data:image/jpeg;base64,${st.attach}`
+    img.alt = tShell.photoToSend
+    attachBox.replaceChildren(
+      img,
+      h(
+        'button',
+        {
+          class: 'fbtn small',
+          label: tShell.removePhoto,
+          onclick: () => {
+            st.attach = undefined
+            render()
+          },
+        },
+        icon('close'),
+      ),
+    )
+    attachBox.hidden = false
+  } else if (attachBox) {
+    attachBox.replaceChildren()
+    attachBox.hidden = true
+  }
   if (textarea.value !== st.draft) {
     textarea.value = st.draft
     autosize(textarea)
   }
-  const has = Boolean(st.draft.trim())
+  const has = Boolean(st.draft.trim() || st.attach)
   const stop = !has && working()
   // Send <-> stop: the old icon spins and shrinks, and the new icon pops in
   const mode = stop ? 'stop' : 'send'

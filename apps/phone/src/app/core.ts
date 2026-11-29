@@ -169,6 +169,8 @@ export const st: {
   work: { tabId?: number; web: boolean; shot?: string; url?: string }
   opening?: string
   draft: string
+  /** A photo picked for the next message (JPEG base64, ≤ 300 KB, ADR 0084) */
+  attach?: string
   toast?: string
   screenShot?: Shot
   /** The separate chat open now (ADR 0082) */
