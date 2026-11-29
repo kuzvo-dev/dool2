@@ -78,6 +78,24 @@ export interface AskText {
   needAll: string
 }
 
+/** The AI choice in settings. Option names are the programs' own names (Claude Code, Codex). */
+export interface BrainText {
+  title: string
+  intro: string
+  names: Record<'claude' | 'codex' | 'pi' | 'demo', string>
+  /** One line under each option: what it is. */
+  about: Record<'claude' | 'codex' | 'pi' | 'demo', string>
+  states: Record<'ready' | 'signed-out' | 'missing' | 'needs-key', string>
+  inUse: string
+  use: string
+  experimental: string
+  keyPlaceholder: string
+  keySave: string
+  keyNote: string
+  errors: Record<'needs-key' | 'not-ready' | 'no-keychain', string>
+  switched: string
+}
+
 export interface AppText {
   /** Brand + nav. */
   brandSmall: string
@@ -115,6 +133,8 @@ export interface AppText {
   levels: Record<'ask' | 'auto' | 'full', { name: string; desc: string }>
   /** The review panel (folded under 나의 두리). */
   review: ReviewText
+  /** Settings: which AI Dool2 uses (ADR 0067). */
+  brain: BrainText
   /** Cards to the person (ADR 0063): scope, confirm with a draft, question with options. */
   ask: AskText
   /** What Dool2 knows (ADR 0061), folded under 나의 두리. */
@@ -244,6 +264,35 @@ const KO: AppText = {
     notWatching: '안 챙겨요',
     remove: '지우기',
     removed: (what) => `'${what}'을(를) 지웠어요.`,
+  },
+  brain: {
+    title: '두리가 쓰는 AI',
+    intro: '이 컴퓨터에 설치된 AI 중에서 골라요. 고르면 다음 메시지부터 바로 바뀌어요.',
+    names: { claude: 'Claude Code', codex: 'Codex', pi: '내 API 키', demo: '체험 모드' },
+    about: {
+      claude: '설치하고 로그인한 Claude Code를 그대로 써요.',
+      codex: '설치하고 로그인한 Codex를 써요.',
+      pi: '내 API 키로 바로 써요. 키는 이 컴퓨터의 키체인에만 보관해요.',
+      demo: 'AI 없이 화면만 둘러봐요.',
+    },
+    states: {
+      ready: '쓸 수 있어요',
+      'signed-out': '설치돼 있어요. 그 프로그램에서 한 번 로그인해 주세요.',
+      missing: '이 컴퓨터에 없어요',
+      'needs-key': '키를 넣으면 쓸 수 있어요',
+    },
+    inUse: '쓰는 중',
+    use: '이걸로 쓸게요',
+    experimental: '실험 중',
+    keyPlaceholder: 'API 키 붙여넣기',
+    keySave: '저장하고 쓰기',
+    keyNote: '키는 두리에게도 보여 주지 않아요.',
+    errors: {
+      'needs-key': 'API 키를 먼저 넣어 주세요.',
+      'not-ready': '아직 쓸 수 없어요. 설치하고 로그인했는지 확인해 주세요.',
+      'no-keychain': '이 컴퓨터의 키체인을 쓸 수 없어서 키를 저장하지 못했어요.',
+    },
+    switched: '바꿨어요. 다음 메시지부터 이 AI가 답해요.',
   },
   review: {
     title: '새 스킬 초안 검수',
@@ -405,6 +454,35 @@ const EN: AppText = {
     notWatching: 'Not looking after it',
     remove: 'Delete',
     removed: (what) => `Deleted '${what}'.`,
+  },
+  brain: {
+    title: 'The AI Dool2 uses',
+    intro: 'Pick one of the AIs on this computer. The next message uses it right away.',
+    names: { claude: 'Claude Code', codex: 'Codex', pi: 'My API key', demo: 'Try-out mode' },
+    about: {
+      claude: 'Uses the Claude Code you installed and signed in to.',
+      codex: 'Uses the Codex you installed and signed in to.',
+      pi: "Uses your own API key. The key stays in this computer's keychain.",
+      demo: 'Look around without an AI.',
+    },
+    states: {
+      ready: 'Ready',
+      'signed-out': 'Installed. Sign in once in that program.',
+      missing: 'Not on this computer',
+      'needs-key': 'Add a key to use it',
+    },
+    inUse: 'In use',
+    use: 'Use this',
+    experimental: 'Experimental',
+    keyPlaceholder: 'Paste an API key',
+    keySave: 'Save and use',
+    keyNote: 'The key is never shown to Dool2 either.',
+    errors: {
+      'needs-key': 'Add an API key first.',
+      'not-ready': "It isn't ready yet. Check that it's installed and signed in.",
+      'no-keychain': "This computer's keychain isn't available, so the key wasn't saved.",
+    },
+    switched: 'Done. The next message uses this AI.',
   },
   review: {
     title: 'Review new site-skill drafts',

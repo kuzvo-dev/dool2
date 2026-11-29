@@ -31,7 +31,7 @@ export async function spawnAgentd({
   if (brain) env.DOOL2_BRAIN = brain
   if (model) env.DOOL2_MODEL = model
   if (builtinBrowser) env.DOOL2_BUILTIN_BROWSER = '1'
-  else delete env.DOOL2_BUILTIN_BROWSER
+  else env.DOOL2_BUILTIN_BROWSER = '0'
   const child = spawn(process.execPath, [CLI, 'serve', '--port', '0', '--level', level], {
     env,
     stdio: ['ignore', 'pipe', 'pipe'],

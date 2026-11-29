@@ -3,17 +3,17 @@
 //
 //   agentd say "<message>" [--url <tabUrl>] [--level ask|auto|full]
 //       Start the service in-process, run one turn against a built-in demo brain, print every event, and exit. Runnable
-//       from the terminal with no real model or browser — a smoke for the whole engine+gate+approvals spine. The demo
-//       brain reads the open page with the `code` hand (page.snapshot); with the built-in browser off (the default) the
-//       page bridge is a fake, so this works offline.
+//       from the terminal with no real model — a smoke for the whole engine+gate+approvals spine. The demo brain reads
+//       the open page with the `code` hand (page.snapshot); with DOOL2_BUILTIN_BROWSER=0 the page bridge is a fake, so
+//       this works offline.
 //
 //   agentd serve [--port <n>]
 //       Start the local HTTP API and keep running. Prints the base URL and the bearer token to use.
 //
 // A real brain (Claude Code / Codex / the pi fork) is selected by config/env (chooseBrain, brain-config.ts): set
 // DOOL2_BRAIN=claude|codex|pi (+ DOOL2_API_KEY for pi, or have the CLI signed in). With nothing set it falls back to
-// the scripted demo brain, so the offline smoke keeps working. Set DOOL2_BUILTIN_BROWSER=1 to drive Dool2's own
-// hidden Chromium instead of the fake page.
+// the scripted demo brain. Dool2's own hidden Chromium is on by default; DOOL2_BUILTIN_BROWSER=0 uses the offline fake
+// page instead (the offline smoke).
 
 import { randomBytes } from 'node:crypto'
 import { homedir } from 'node:os'
@@ -56,9 +56,10 @@ function parseArgs(argv: string[]): Args {
   return { command, positional, flags }
 }
 
+/** Dool2's own hidden browser is on by default (ADR 0067); DOOL2_BUILTIN_BROWSER=0 uses the offline fake page. */
 function builtinBrowserOn(): boolean {
-  const v = process.env.DOOL2_BUILTIN_BROWSER
-  return v === '1' || v === 'true'
+  const v = (process.env.DOOL2_BUILTIN_BROWSER ?? '').trim().toLowerCase()
+  return !(v === '0' || v === 'false' || v === 'off' || v === 'no')
 }
 
 /** Learn-by-watching: on by default when the built-in browser is on; DOOL2_LEARN=0 turns it off, =1 forces it. */
@@ -275,7 +276,8 @@ function help(): void {
 
 Brain: DOOL2_BRAIN=claude|codex|pi (default: demo). pi needs DOOL2_API_KEY; claude/codex use their installed,
        signed-in CLI. DOOL2_MODEL, DOOL2_BRAIN_BASEURL, DOOL2_BRAIN_PROVIDER (anthropic|openai) tune it.
-Env:   DOOL2_BUILTIN_BROWSER=1 drives Dool2's own hidden Chromium; DOOL2_DATA_DIR sets the data folder;
+Env:   DOOL2_BUILTIN_BROWSER=0 uses an offline fake page instead of Dool2's own hidden Chromium (on by default);
+       DOOL2_DATA_DIR sets the data folder;
        DOOL2_AGENTD_TOKEN pins the serve token. Skill packs: DOOL2_PACK_CHANNEL=stable|beta|off, DOOL2_PACK_URL,
        DOOL2_PACK_KEY (an extra signing key).`)
 }

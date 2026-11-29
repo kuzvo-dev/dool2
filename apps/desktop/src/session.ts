@@ -43,6 +43,8 @@ export interface SessionOptions {
    * on every change, so they survive a restart. Omitted => in memory only (tests, smoke).
    */
   store?: DaemonStore
+  /** Whether a real AI runs (the finish check and its side jobs need one), read every turn. Default: never. */
+  finishCheck?: () => boolean
   /** The app version, for the skill pack's version window. Packs are checked only when this is given (not in smoke). */
   appVersion?: string
 }
@@ -125,6 +127,7 @@ export function createSession(opts: SessionOptions): Session {
     level: opts.level ?? 'ask',
     ...(store ? { memory: store.memoryStore() } : {}),
     learn,
+    ...(opts.finishCheck ? { finishCheck: opts.finishCheck } : {}),
     ...(library && dirs ? { skills: library, localSkills: { dir: dirs.local, library } } : {}),
     ...(deviceKey ? { devicePublicKeyPem: deviceKey } : {}),
     ...(store ? { onDeviceKey: (pem: string) => store.saveDeviceKey(pem) } : {}),
@@ -171,6 +174,8 @@ export function createSession(opts: SessionOptions): Session {
     },
     async close() {
       stopPacks?.()
+      // A resident AI program (Claude Code) ends with the app.
+      await opts.brain.close?.()
       if (caller) await caller.closeBrowser()
     },
   }

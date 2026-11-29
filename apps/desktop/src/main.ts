@@ -1,8 +1,9 @@
 // Dool2 v2 desktop — the Electron main process. It owns the in-process daemon (a @dool2/agentd Session, session.ts),
 // opens one chat window, and bridges the window to the daemon over a few IPC channels (preload.cts). The browser
 // Dool2 drives is INVISIBLE (Dool2's own hidden Chromium, ADR 0046); the window shows a live mirror only while the
-// user opens the "watch Dool2's browser" pane. A real brain (Claude Code / Codex / the pi fork) is injected later; now a
-// scripted demo brain (demo.ts) makes the app runnable offline, which is also what the smoke screenshot captures.
+// user opens the "watch Dool2's browser" pane. The AI is the person's choice in settings (brain-settings.ts, ADR 0067):
+// an installed official program (Claude Code; Codex as experimental), their own API key, or the offline demo. The smoke
+// screenshot runs the scripted demo brain (demo.ts) with no network.
 
 import { randomInt } from 'node:crypto'
 import { mkdir, writeFile } from 'node:fs/promises'
@@ -31,11 +32,13 @@ import {
   ipcMain,
   Menu,
   nativeTheme,
+  safeStorage,
   shell,
   systemPreferences,
   Tray,
 } from 'electron'
 import * as QRCode from 'qrcode'
+import { BrainSettings } from './brain-settings.js'
 import { demoBrain } from './demo.js'
 import { demoAskCard } from './locales/ask-demo.js'
 import { demoDraftsSnapshot } from './locales/drafts-demo.js'
@@ -46,7 +49,8 @@ import { createSession, type Session } from './session.js'
 
 const here = dirname(fileURLToPath(import.meta.url))
 const SMOKE = process.env.DOOL2_SMOKE === '1'
-const BUILTIN_BROWSER = process.env.DOOL2_BUILTIN_BROWSER === '1'
+/** Dool2's own hidden browser is on by default (ADR 0067); DOOL2_BUILTIN_BROWSER=0 turns it off. Off in smoke. */
+const BUILTIN_BROWSER = !SMOKE && !/^(0|false|off|no)$/i.test(process.env.DOOL2_BUILTIN_BROWSER ?? '')
 /** The tab the smoke run should capture (DOOL2_SMOKE_VIEW=me screenshots the phone-pairing screen). Empty = the chat. */
 const SMOKE_VIEW = process.env.DOOL2_SMOKE_VIEW ?? ''
 
@@ -84,6 +88,8 @@ let win: BrowserWindow | undefined
 let mirrorStop: (() => Promise<void>) | undefined
 let starting: Promise<void> | undefined
 let level: AutonomyLevel = 'ask'
+/** The person's AI choice (ADR 0067): which installed program or API key runs, switched from the settings screen. */
+let brains: BrainSettings | undefined
 
 async function createWindow(): Promise<BrowserWindow> {
   const w = new BrowserWindow({
@@ -373,6 +379,30 @@ function registerIpc(): void {
     })
   })
 
+  // The AI choice (ADR 0067): every option on this computer with its state, and which runs. The smoke run shows a
+  // fixed sample so the screenshot does not depend on what this computer has installed.
+  ipcMain.handle('dool2:brains', async () => {
+    if (SMOKE || !brains)
+      return {
+        current: 'claude',
+        options: [
+          { id: 'claude', state: 'ready' },
+          { id: 'codex', state: 'missing', experimental: true },
+          { id: 'pi', state: 'needs-key' },
+          { id: 'demo', state: 'ready' },
+        ],
+      }
+    return brains.screen()
+  })
+  ipcMain.handle('dool2:set-brain', async (_e, choice: string, apiKey?: string) => {
+    if (SMOKE || !brains) return { ok: false, error: 'not-ready' }
+    if (!['claude', 'codex', 'pi', 'demo'].includes(choice)) return { ok: false, error: 'not-ready' }
+    return brains.choose(
+      choice as 'claude' | 'codex' | 'pi' | 'demo',
+      typeof apiKey === 'string' ? apiKey : undefined,
+    )
+  })
+
   ipcMain.handle('dool2:set-level', (_e, next: AutonomyLevel) => {
     // Mirror the level the daemon actually took: full-auto without a phone-signed consent is refused there, and the
     // local copy must not pretend otherwise.
@@ -491,8 +521,26 @@ app.whenReady().then(async () => {
       )
     }
   }
+  // The AI: the person's saved choice while it is ready, else Claude Code when installed and signed in, else the demo.
+  // The smoke run always uses the scripted demo.
+  let brain = demoBrain()
+  let realBrain = (): boolean => false
+  if (!SMOKE) {
+    brains = new BrainSettings({
+      dataDir: dataDir(),
+      sealer: {
+        available: () => safeStorage.isEncryptionAvailable(),
+        seal: (plain) => safeStorage.encryptString(plain).toString('base64'),
+        open: (sealed) => safeStorage.decryptString(Buffer.from(sealed, 'base64')),
+      },
+    })
+    const switchable = await brains.start()
+    brain = switchable
+    realBrain = () => switchable.real
+  }
   session = createSession({
-    brain: demoBrain(),
+    brain,
+    finishCheck: realBrain,
     builtinBrowser: BUILTIN_BROWSER,
     dataDir: dataDir(),
     level,

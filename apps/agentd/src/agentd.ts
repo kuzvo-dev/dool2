@@ -327,7 +327,7 @@ export interface AgentdOptions {
    * The task contract + finish check (ADR 0052), on the brain's small model. Off by default so scripted/demo brains
    * are not asked side jobs; the daemon entry turns it on for a real brain.
    */
-  finishCheck?: boolean
+  finishCheck?: boolean | (() => boolean)
   /**
    * Recipes (ADR 0055): after a turn whose finish check passed, keep the code steps that did the work as a user-local
    * skill function. Omitted -> nothing is captured.
@@ -510,7 +510,7 @@ export class Agentd {
   readonly #cache = new CacheTracker()
   /** Short side jobs (compaction summary, finish-check judge) on the brain's small model (ADR 0051). */
   readonly #sideJobs: ReturnType<typeof createSideJobs>
-  readonly #finishCheck: boolean
+  readonly #finishCheck: () => boolean
   readonly #model: string | undefined
   readonly #recipes: RecipeBook | undefined
   readonly #handoff: HandoffController
@@ -557,7 +557,8 @@ export class Agentd {
     this.#memoryRetriever = opts.memoryRetriever
     this.#brain = opts.brain
     this.#sideJobs = createSideJobs(opts.brain, opts.model !== undefined ? { model: opts.model } : {})
-    this.#finishCheck = opts.finishCheck === true
+    const fc = opts.finishCheck
+    this.#finishCheck = typeof fc === 'function' ? fc : () => fc === true
     this.#model = opts.model
     this.#recoveryHash = opts.recoveryCodeHash
     this.#onRecoveryCodeHash = opts.onRecoveryCodeHash
@@ -1219,7 +1220,7 @@ export class Agentd {
           classify,
           cache: this.#cache,
           sideJobs: this.#sideJobs,
-          finishCheck: this.#finishCheck,
+          finishCheck: this.#finishCheck(),
           memory: {
             store: this.#memory,
             ...(this.#memoryRetriever ? { retriever: this.#memoryRetriever } : {}),

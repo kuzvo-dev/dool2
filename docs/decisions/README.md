@@ -68,6 +68,7 @@ We record decisions that affect the structure of the project, together with why 
 | [0063](0063-ask-cards-v2.md) | Cards that ask the person (scope, confirm with a draft, question), batched, answered in the same turn on desktop or phone | Accepted |
 | [0064](0064-big-stop.md) | One big stop on every screen | Accepted |
 | [0065](0065-forget-lost-phone.md) | Forget a lost phone, from this PC only | Accepted |
+| [0067](0067-brain-choice-in-the-app.md) | The person picks Dool2's AI in the app; the built-in browser is on by default | Accepted |
 | [0069](0069-proactive-checks-v2.md) | Proactive checks and routines: hourly daytime look at due done items and RRULE routines in hidden sessions; only news reaches the person | Accepted |
 
 ## How to write a new decision
