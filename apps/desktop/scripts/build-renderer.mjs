@@ -9,10 +9,13 @@
 
 import { cpSync, mkdirSync } from 'node:fs'
 import { createRequire } from 'node:module'
+import { pathToFileURL } from 'node:url'
 import { build } from 'esbuild'
 
 const require = createRequire(import.meta.url)
-const { copyUi } = await import(require.resolve('@dool2/ui/copy.mjs'))
+// require.resolve gives an absolute path; dynamic import() needs a file:// URL (a bare absolute path like `D:\…`
+// fails on Windows with ERR_UNSUPPORTED_ESM_URL_SCHEME).
+const { copyUi } = await import(pathToFileURL(require.resolve('@dool2/ui/copy.mjs')).href)
 
 mkdirSync('dist/renderer', { recursive: true })
 for (const f of ['index.html', 'style.css']) cpSync(`src/renderer/${f}`, `dist/renderer/${f}`)
