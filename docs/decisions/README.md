@@ -61,6 +61,7 @@ We record decisions that affect the structure of the project, together with why 
 | [0055](0055-recipes-v2-replay.md) | Recipes v2: keep the code that got a request done, and run it whole on the next one | Accepted |
 | [0056](0056-tab-handoff.md) | Hand one tab to the person for a CAPTCHA or an identity check | Accepted |
 | [0058](0058-daemon-skill-library.md) | The daemon reads skills from one live library: built-in, signed pack, and the person's own | Accepted |
+| [0059](0059-skill-notes-ride-with-the-message.md) | Matched site skills ride with the message; the system prompt stays the same for a segment | Accepted |
 | [0061](0061-memory-ledger-v2.md) | What Dool2 knows: one ledger of facts, done items and the person's words; only relevant lines are injected, as data | Accepted |
 | [0062](0062-sub-agents-v2.md) | Sub-agents: read-only explore on the small model and work forks, each in its own tab; they never talk to the person | Accepted |
 

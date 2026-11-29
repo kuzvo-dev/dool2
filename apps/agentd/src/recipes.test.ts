@@ -128,7 +128,7 @@ describe('recipes: capture after a passed turn, replay whole', () => {
     expect(bridges.log).toEqual(['goto https://shop.test/search?q=water', 'click Add to cart'])
     expect(output(r)).toBe('added')
     // Offered on a request that reads like the one it was learned from, and the replay counted as a hit.
-    expect(r.system).toContain(`skills["${id}"].replay(args)`)
+    expect(r.skillNote).toContain(`skills["${id}"].replay(args)`)
     expect(r.recipes.map((e) => e.event)).toEqual(['offered', 'hit'])
     const hit = r.recipes[1]
     expect(hit?.savedMs).toBeGreaterThanOrEqual(0)

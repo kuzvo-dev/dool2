@@ -1,6 +1,8 @@
-// Assemble the system prompt for one turn: a small base plus the SKILL.md bodies of the skills the resolver matched
-// for this tab URL and message. The prompt stays small on purpose (ADR 0040, ADR 0045) — only matched skills are
-// injected, so the brain reads site tips only when they are relevant, not a wall of every skill every turn.
+// Assemble the prompt for one turn: a small, stable system prompt (base + pinned instructions) and, apart from it, the
+// SKILL.md bodies of the skills the resolver matched for this tab URL and message. Only matched skills are injected
+// (ADR 0040, ADR 0045), and they ride with the user's message, not in the system prompt (ADR 0059): the system prompt
+// stays byte-identical for the whole conversation segment, so the provider's prompt cache keeps the prefix and the
+// resident Claude program (ADR 0054) never restarts because the person moved to another site.
 
 import type { SystemPart } from '@dool2/core'
 import {
@@ -61,18 +63,20 @@ export interface InjectedSkill {
 }
 
 export interface AssembledPrompt {
-  /** The full system prompt text handed to the brain. */
+  /** The system prompt handed to the brain: base + pinned instructions only, stable across the segment. */
   system: string
+  /**
+   * The matched skills as one note that goes into the transcript right after the user's message (ADR 0059), or
+   * undefined when nothing matched.
+   */
+  skillNote?: string
   /** The skills that were injected, highest score first. */
   injected: InjectedSkill[]
   /** The matched skills themselves (same order), for the prelude and the risk-aware classifier. */
   matched: EngineSkill[]
   /** The recipes among them and how much the message read like each (ADR 0055). */
   recipes: { id: string; likeness: number }[]
-  /**
-   * The same prompt as parts (ADR 0050): the stable prefix (base + pinned instructions) marked cacheable, then the
-   * matched skills, which change with the tab and the message and so sit after the cache breakpoint.
-   */
+  /** The same system prompt as parts (ADR 0050): the stable prefix (base + pinned instructions), marked cacheable. */
   parts: SystemPart[]
 }
 
@@ -89,9 +93,13 @@ export interface AssembleOptions {
  */
 export const BASE_PROMPT = `${BASE_RULES}\n\n${PERSONA}`
 
+/** The heading of the skill note. Model-facing text, not user copy. */
+export const SKILL_NOTE_HEADER =
+  '[Site notes for this message: the skills that match the open tab and the request, strongest first. They replace site notes given with earlier messages.]'
+
 /**
- * Build the system prompt for a turn. Resolves skills by the tab URL and message keywords and appends only the
- * matched SKILL.md bodies, strongest match first.
+ * Build the prompt for a turn. Resolves skills by the tab URL and message keywords; the matched SKILL.md bodies,
+ * strongest match first, form the skill note, and the system prompt stays the stable prefix.
  */
 export function assembleSystemPrompt(
   ctx: PromptContext,
@@ -135,7 +143,6 @@ export function assembleSystemPrompt(
 
   const prefix = opts.pinned?.trim() ? `${BASE_PROMPT}\n\n${opts.pinned.trim()}` : BASE_PROMPT
   const parts: SystemPart[] = [{ text: prefix, cacheable: true }]
-  if (sections.length > 0) parts.push({ text: sections.join('\n\n') })
-  const system = parts.map((p) => p.text).join('\n\n')
-  return { system, injected, matched, recipes, parts }
+  const skillNote = sections.length > 0 ? `${SKILL_NOTE_HEADER}\n\n${sections.join('\n\n')}` : undefined
+  return { system: prefix, ...(skillNote ? { skillNote } : {}), injected, matched, recipes, parts }
 }

@@ -4,7 +4,8 @@
 // bridges are injected, so tests pass fakes and the daemon passes the real wiring.
 //
 // Shape of a turn (ADR 0049, a loop with hooks):
-//   1. Assemble the system prompt: the small base + the SKILL.md bodies the resolver matched for this tab/message.
+//   1. Assemble the prompt: the small, stable system prompt (base + pinned), and the SKILL.md bodies the resolver
+//      matched for this tab/message as a note right after the user's message (ADR 0059), so the prefix never moves.
 //   2. Build one tool runtime (createToolRuntime): a sandbox whose acting calls pass the gate. Every call — the ones
 //      the loop runs and the ones a CLI brain services through handle.tools — goes through beforeToolCall /
 //      afterToolCall, so the hooks see the same calls whichever brain runs.
@@ -76,6 +77,11 @@ export interface TurnRequest {
    * `[...history, { role: 'user', content: message }]`. Absent/empty behaves exactly as a single-message turn did.
    */
   history?: { role: 'user' | 'assistant'; content: string }[]
+  /**
+   * The last skill note the brain already has in this conversation (the daemon puts earlier notes back into
+   * `history` after the message they rode with, ADR 0059). When this turn's note is the same, it is not sent again.
+   */
+  skillNoteGiven?: string
   /**
    * The handle the caller keeps on this turn: steer (inject a message mid-turn), followUp, abort. The daemon keeps it
    * while the turn runs so a message sent meanwhile reaches the turn instead of waiting. Omitted → a private one.
@@ -231,8 +237,10 @@ export interface StatusItem {
 
 /** The result of one turn. */
 export interface TurnResult {
-  /** The assembled system prompt for the turn (base + matched skill bodies). */
+  /** The system prompt for the turn (base + pinned instructions), stable across the segment. */
   system: string
+  /** The matched skills' note that rode with the user's message (ADR 0059), if any skill matched. */
+  skillNote?: string
   /** The skills injected into the prompt, strongest match first. */
   injectedSkills: InjectedSkill[]
   /** The brain events, tool results, and notices in order. Secrets never appear here. */
@@ -302,11 +310,21 @@ export async function runTurn(opts: EngineOptions, request: TurnRequest): Promis
   const isSequential = opts.isSequentialTool ?? defaultIsSequentialTool
   const controller = request.controller ?? new RunController()
 
-  const { system, injected, matched, recipes, parts } = assembleSystemPrompt(
+  const {
+    system,
+    skillNote: matchedNote,
+    injected,
+    matched,
+    recipes,
+    parts,
+  } = assembleSystemPrompt(
     { ...(request.url !== undefined ? { url: request.url } : {}), message: request.message },
     opts.skills ?? [],
     opts.pinned !== undefined ? { pinned: opts.pinned } : {},
   )
+  // A note the brain already has (same skills, same text) is not repeated; the skills still apply to the gate/sandbox.
+  const skillNote =
+    matchedNote !== undefined && matchedNote !== request.skillNoteGiven ? matchedNote : undefined
   const cache = opts.cache ?? new CacheTracker()
   const usageLog: Extract<TranscriptItem, { kind: 'usage' }>[] = []
 
@@ -544,7 +562,15 @@ export async function runTurn(opts: EngineOptions, request: TurnRequest): Promis
       // A ledger that fails to read never breaks the turn; the `memory` tool reports its own errors.
     }
   }
-  let messages: Message[] = [...(request.fork ?? request.history ?? []), { role: 'user', content: firstUser }]
+  // The matched skills ride as their own user entry right after the message (ADR 0059). The daemon's history carries
+  // only the visible chat, so the note sits at the end of the request: everything before it (system prompt, history,
+  // the message) is the same start the previous request had, and a brain that keeps its own conversation (the
+  // resident Claude program) reads each note once, in order, without restarting.
+  let messages: Message[] = [
+    ...(request.fork ?? request.history ?? []),
+    { role: 'user', content: firstUser },
+    ...(skillNote ? [{ role: 'user' as const, content: skillNote }] : []),
+  ]
   const evidence: { call: ToolCall; result: ToolResult }[] = []
   const ctx = (): LoopContext => ({ round, messages, request: request.message, signal: controller.signal })
 
@@ -739,6 +765,7 @@ export async function runTurn(opts: EngineOptions, request: TurnRequest): Promis
 
   return {
     system,
+    ...(skillNote ? { skillNote } : {}),
     injectedSkills: injected,
     transcript,
     gateDecisions: runtime.gateDecisions,
