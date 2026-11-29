@@ -35,6 +35,26 @@ export interface ToolResult {
  */
 export type ToolHandler = (call: ToolCall) => Promise<ToolResult>
 
+/**
+ * What an acting call targets, as structured facts rather than the label string. The classifier resolves this against
+ * the live page (the element behind a ref, the focused field's form) and the approval envelope fingerprints it, so a
+ * signature binds to the target and not to "click e7".
+ */
+export type ActionTarget =
+  | { kind: 'page-ref'; method: 'click' | 'type'; ref: string }
+  | { kind: 'page-key'; key: string }
+  | { kind: 'page-goto'; url: string }
+  | {
+      kind: 'page-fetch'
+      /** Upper-case HTTP method. */
+      method: string
+      url: string
+      /** The request body, kept host-side so the envelope can hash it. Never shown to the AI by the gate. */
+      body?: string
+    }
+  | { kind: 'pc-node'; method: 'click' | 'type'; nodeId: string }
+  | { kind: 'other'; bridge: string; method: string }
+
 /** A single step the gate must weigh (produced while a `code` tool runs and wants to act on a page). */
 export interface GatedAction {
   tier: ActionTier
@@ -42,6 +62,8 @@ export interface GatedAction {
   label: string
   amountKrw?: number
   merchantKnown?: boolean
+  /** The structured target of the call, when the bridge knows it (page refs, keys, fetch requests, PC nodes). */
+  target?: ActionTarget
 }
 
 /** A JSON Schema object for a tool's arguments. Kept loose: only plain object schemas are emitted. */

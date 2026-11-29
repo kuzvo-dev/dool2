@@ -165,3 +165,86 @@ describe('createToolRuntime handler — parallel calls', () => {
     }
   })
 })
+
+describe('createToolRuntime handler — page.fetch', () => {
+  function fetchBridges(body: string): HostBridges & { fetches: string[] } {
+    const base = makeBridges()
+    const fetches: string[] = []
+    return {
+      ...base,
+      fetches,
+      page: {
+        ...base.page,
+        async fetch(url: string, opts?: { method?: string }) {
+          fetches.push(`${opts?.method ?? 'GET'} ${url}`)
+          return { status: 200, headers: {}, body }
+        },
+      },
+    }
+  }
+
+  it('a GET fetch reads without the gate; a POST or DELETE needs approval and does not run', async () => {
+    const bridges = fetchBridges('{"ok":true}')
+    const runtime = createToolRuntime({ bridges, level: 'ask' })
+    try {
+      const read = await runtime.handle({
+        id: 'f1',
+        name: 'code',
+        args: { code: '(await page.fetch("/api/inbox")).body' },
+      })
+      expect(read.content).toBe('{"ok":true}')
+      const post = await runtime.handle({
+        id: 'f2',
+        name: 'code',
+        args: { code: 'await page.fetch("/api/messages", { method: "POST", body: "{}" })' },
+      })
+      expect(post.content).toMatch(/Needs the user's approval/)
+      const del = await runtime.handle({
+        id: 'f3',
+        name: 'code',
+        args: { code: 'await page.fetch("/api/posts/1", { method: "delete" })' },
+      })
+      expect(del.content).toMatch(/Needs the user's approval/)
+      expect(bridges.fetches).toEqual(['GET /api/inbox'])
+      expect(runtime.approvals.map((a) => a.tier)).toEqual(['contact', 'delete'])
+    } finally {
+      runtime.dispose()
+    }
+  })
+
+  it('a skill-declared safe write runs as a plain act', async () => {
+    const bridges = fetchBridges('saved')
+    const runtime = createToolRuntime({
+      bridges,
+      level: 'ask',
+      isSafeWrite: ({ method, url }) => method === 'POST' && url === '/api/drafts',
+    })
+    try {
+      const r = await runtime.handle({
+        id: 'f4',
+        name: 'code',
+        args: { code: '(await page.fetch("/api/drafts", { method: "POST" })).body' },
+      })
+      expect(r.content).toBe('saved')
+    } finally {
+      runtime.dispose()
+    }
+  })
+
+  it('masks secrets in a fetch body before the model reads it', async () => {
+    const bridges = fetchBridges('card 4111 1111 1111 1111 on file, otp 123456')
+    const runtime = createToolRuntime({ bridges, level: 'ask' })
+    try {
+      const r = await runtime.handle({
+        id: 'f5',
+        name: 'code',
+        args: { code: '(await page.fetch("/api/me")).body' },
+      })
+      expect(r.content).not.toContain('4111 1111 1111 1111')
+      expect(r.content).not.toContain('123456')
+      expect(r.content).toContain('[redacted:card]')
+    } finally {
+      runtime.dispose()
+    }
+  })
+})

@@ -23,7 +23,8 @@ import {
   type SandboxLimits,
   type SandboxResult,
 } from '@dool2/sandbox'
-import { type ActionClassifier, defaultClassify } from './classify.js'
+import { maskSecretsInText } from '@dool2/vault'
+import { type ActionClassifier, defaultClassify, type SafeWritePolicy } from './classify.js'
 
 /** One decision the gate made while a tool ran, for the activity log / dashboard. */
 export interface GateDecisionLog {
@@ -62,6 +63,8 @@ export interface ToolRuntimeOptions {
   level?: AutonomyLevel
   /** How an acting call is refined for the gate. Default inspects the latest snapshot (see defaultClassify). */
   classify?: ActionClassifier
+  /** Skill-declared safe write requests (see SafeWritePolicy). Unset: every write fetch is at least `contact`. */
+  isSafeWrite?: SafeWritePolicy
   /** Sandbox limits override, mostly for tests. */
   limits?: Partial<SandboxLimits>
   /**
@@ -121,7 +124,10 @@ export function createToolRuntime(opts: ToolRuntimeOptions): ToolRuntime {
   const pendingByCall = new Map<string, ApprovalOutcome[]>()
 
   const onAction = async (action: GatedAction, run: RunContext): Promise<void> => {
-    const refined = classify(action, { ...(lastSnapshot !== undefined ? { snapshot: lastSnapshot } : {}) })
+    const refined = classify(action, {
+      ...(lastSnapshot !== undefined ? { snapshot: lastSnapshot } : {}),
+      ...(opts.isSafeWrite !== undefined ? { isSafeWrite: opts.isSafeWrite } : {}),
+    })
     const ctx = {
       ...(refined.amountKrw !== undefined ? { amountKrw: refined.amountKrw } : {}),
       ...(refined.merchantKnown !== undefined ? { merchantKnown: refined.merchantKnown } : {}),
@@ -197,7 +203,15 @@ export function createToolRuntime(opts: ToolRuntimeOptions): ToolRuntime {
     }
   }
 
+  // The single place a code run turns into model text. Everything the sandbox hands back — printed lines, the value
+  // (a fetch body, snapshot names), approval notes — passes the vault's secret mask first (threat T15), so a password,
+  // card number or one-time code a page happened to show never reaches the brain verbatim.
   async function runCode(call: ToolCall): Promise<ToolResult> {
+    const result = await runCodeRaw(call)
+    return { ...result, content: maskSecretsInText(result.content) }
+  }
+
+  async function runCodeRaw(call: ToolCall): Promise<ToolResult> {
     const source = fieldOf(call.args, 'code')
     if (source === undefined) {
       return { id: call.id, content: 'code tool needs a { code: string } argument.', isError: true }

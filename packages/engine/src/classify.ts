@@ -11,9 +11,18 @@ export interface RefinedAction extends ActionContext {
   tier: ActionTier
 }
 
+/**
+ * Whether a skill declares a write request a safe one (it changes nothing that is hard to undo, like saving a draft or
+ * a search filter). Skills carry no such declaration yet; this is the typed seam for it. Unset means no write fetch is
+ * safe, so every POST/PUT/PATCH/DELETE stays at least `contact`.
+ */
+export type SafeWritePolicy = (request: { method: string; url: string }) => boolean
+
 /** Context the engine hands the classifier: the latest page snapshot, when one was taken this turn. */
 export interface ClassifyContext {
   snapshot?: PageSnapshot
+  /** Safe-write declarations from skills (see {@link SafeWritePolicy}). */
+  isSafeWrite?: SafeWritePolicy
 }
 
 /** Turn a sandbox GatedAction into a gate-ready RefinedAction, using whatever page context the engine has. */
@@ -46,6 +55,14 @@ function refOf(label: string): string | undefined {
  * fills `merchantKnown`/`underCap`. Left unknown, the gate errs safe (a pay action asks for a signature).
  */
 export const defaultClassify: ActionClassifier = (action, ctx) => {
+  const target = action.target
+  if (target?.kind === 'page-fetch') {
+    // A write fetch starts at contact/delete (sandbox). A skill-declared safe write drops to a plain act; a pay word in
+    // the request raises it to pay. Nothing else lowers it.
+    if (PAY_WORDS.test(`${target.url} ${target.body ?? ''}`)) return { tier: 'pay' }
+    if (ctx.isSafeWrite?.({ method: target.method, url: target.url }) === true) return { tier: 'act' }
+    return { tier: action.tier }
+  }
   const ref = refOf(action.label)
   const node = ref ? ctx.snapshot?.nodes.find((n) => n.ref === ref) : undefined
   const name = node?.name ?? action.label

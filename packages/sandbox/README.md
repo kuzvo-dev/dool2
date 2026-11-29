@@ -54,4 +54,4 @@ hook **before** the method runs, so the daemon's autonomy gate (ADR 0047) can we
 stops the action. The gate itself is **not** implemented here — this package only keeps the seam clean. The default
 tier is conservative (`act`); the daemon refines it with page/skill context (a click on a pay button becomes `pay`).
 
-Read-only methods (`snapshot`, `fetch`, `listItems`, `read`, `list`) are never gated.
+Read-only methods (`snapshot`, `listItems`, `read`, `list`, and a `GET`/`HEAD` `fetch`) are never gated. A `fetch` with any other method (POST, PUT, PATCH, DELETE) writes under the user session and is gated at least as `contact` (`delete` for DELETE).
