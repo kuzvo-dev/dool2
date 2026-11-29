@@ -209,7 +209,7 @@ class V1Phone {
       .toString('base64url')
   }
 
-  /** Set the spending cap, chip-signed over capSignText (ADR 0077). */
+  /** Set the spending cap, chip-signed over capSignText (ADR 0079). */
   async spendingCap(
     amountKrw: number,
     period: 'day' | 'month',
@@ -226,7 +226,7 @@ class V1Phone {
     })
   }
 
-  /** Answer a device-change request, chip-signed over deviceChangeSignText (ADR 0077). */
+  /** Answer a device-change request, chip-signed over deviceChangeSignText (ADR 0079). */
   async deviceChange(view: DeviceChangeView, decision: 'approve' | 'reject', at = Date.now()): Promise<void> {
     await this.up('device-change', {
       kind: 'device-change',
@@ -949,7 +949,7 @@ async function twoPhones(): Promise<{
 const isSigned = (m: PcToPhone): m is Extract<PcToPhone, { kind: 'signed-result' }> =>
   m.kind === 'signed-result'
 
-describe('chip-signed spending cap from the store app (ADR 0077)', () => {
+describe('chip-signed spending cap from the store app (ADR 0079)', () => {
   it('sets the cap with a fresh chip signature and shows it in state', async () => {
     const h = await setup()
     await h.phone.pair()
@@ -993,7 +993,7 @@ describe('chip-signed spending cap from the store app (ADR 0077)', () => {
   })
 })
 
-describe("a new store-app phone takes over only with the paired phone's chip signature (ADR 0077)", () => {
+describe("a new store-app phone takes over only with the paired phone's chip signature (ADR 0079)", () => {
   const isRequest = (m: PcToPhone): m is Extract<PcToPhone, { kind: 'device-change-request' }> =>
     m.kind === 'device-change-request'
 

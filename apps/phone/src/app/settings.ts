@@ -398,7 +398,7 @@ export function vaultSheet() {
 
 /**
  * The full-auto spending cap (ADR 0047): shown from the PC's state, changed here with a chip signature over the exact
- * amount and period (ADR 0077). Raising it is what the PC never allows without the phone.
+ * amount and period (ADR 0079). Raising it is what the PC never allows without the phone.
  */
 function capRow(
   row: (ic: IconName, title: string, sub: string, right?: Node, onclick?: () => void) => HTMLElement,

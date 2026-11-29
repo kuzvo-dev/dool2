@@ -1,4 +1,4 @@
-// Phone app: a new phone asks to take over (ADR 0077). The PC holds the new phone until this phone answers; a chip
+// Phone app: a new phone asks to take over (ADR 0079). The PC holds the new phone until this phone answers; a chip
 // signature over the exact new key moves payment approvals there and disconnects this phone. Declining is signed too,
 // so nobody in between can answer for this phone.
 import type { DeviceChangeView } from '@dool2/protocol'

@@ -1,6 +1,6 @@
 import { messages } from '@dool2/i18n'
 
-/** Chip-signed changes from the phone: vault edits, the spending cap, a new phone taking over (ADR 0043, 0077) */
+/** Chip-signed changes from the phone: vault edits, the spending cap, a new phone taking over (ADR 0043, 0079) */
 export const chipText = messages({
   ko: {
     needsApp: '스토어에서 받은 두리 앱에서만 할 수 있어요',

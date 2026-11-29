@@ -1,4 +1,4 @@
-// Phone app: signing a change with this phone's security-chip key (ADR 0043, 0077). Vault edits and reveals, the
+// Phone app: signing a change with this phone's security-chip key (ADR 0043, 0079). Vault edits and reveals, the
 // spending cap and letting a new phone take over all need a fresh chip signature over the exact request; the PC
 // verifies it with the key it registered and accepts it once, within 2 minutes. The `pay` key is used when the phone
 // has one (it asks for the phone lock first); else the `plain` key.

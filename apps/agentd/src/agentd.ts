@@ -700,7 +700,7 @@ export class Agentd {
   /**
    * Set the spending cap after the CALLER verified the paired phone's signature over this exact cap. The v1-compat
    * phone link (legacy-phone.ts) verifies the shipped app's secure-chip signature (capSignText) itself, the way
-   * approveVerified() follows a verified approval (ADR 0077). Never call it without that check.
+   * approveVerified() follows a verified approval (ADR 0079). Never call it without that check.
    */
   setSpendingCapVerified(cap: SpendingCap): CapUpdateResult {
     if (!this.#devicePublicKeyPem) return { ok: false, reason: 'no-device-key' }
@@ -771,7 +771,7 @@ export class Agentd {
   /**
    * Replace the paired device key after the CALLER verified the paired phone's go-ahead for this exact new key: the
    * v1-compat phone link verifies the shipped app's secure-chip signature (deviceChangeSignText) itself, since that
-   * app cannot sign the Ed25519 device-change proof registerDevice() takes (ADR 0077). Like a proven change, the new
+   * app cannot sign the Ed25519 device-change proof registerDevice() takes (ADR 0079). Like a proven change, the new
    * key starts without full-auto consent. Never call it without that check.
    */
   replaceDeviceVerified(publicKey: string): RegisterDeviceResult {

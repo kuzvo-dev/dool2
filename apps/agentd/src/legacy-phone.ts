@@ -108,7 +108,7 @@ export const PAIRING_SECRET_TTL_MS = 10 * 60_000
 /** Wrong pairing secrets tolerated before the current one is dead (a new one is issued with the next invite). */
 export const PAIRING_MAX_FAILURES = 5
 
-/** How long a new phone waits for the paired phone's go-ahead to take over (ADR 0077). */
+/** How long a new phone waits for the paired phone's go-ahead to take over (ADR 0079). */
 export const DEVICE_CHANGE_TTL_MS = 10 * 60_000
 
 /** The highest spending cap a phone may set, in won (a typo guard; the org cap still applies on top). */
@@ -152,7 +152,7 @@ export const REMOTE_OPERATIONS: Readonly<Record<string, 'paired' | 'signed'>> = 
   'vault-set': 'signed',
   'vault-delete': 'signed',
   'vault-reveal': 'signed',
-  // The full-auto spending cap and a hand-over to a new phone (ADR 0077): chip-signed like the vault operations.
+  // The full-auto spending cap and a hand-over to a new phone (ADR 0079): chip-signed like the vault operations.
   'spending-cap': 'signed',
   'device-change': 'signed',
   'profile-get': 'paired',
@@ -279,7 +279,7 @@ export class LegacyPhoneLink {
   /** Signatures already used for a signed vault operation (per phone), so a captured one cannot be replayed. */
   readonly #usedVaultSigs = new Map<string, number>()
   /**
-   * New phones waiting for the paired phone's go-ahead (ADR 0077): the pairing envelope's keys and name, held until
+   * New phones waiting for the paired phone's go-ahead (ADR 0079): the pairing envelope's keys and name, held until
    * the paired phone signs `device-change` or the request expires. Public keys only.
    */
   readonly #deviceChanges = new Map<
@@ -487,7 +487,7 @@ export class LegacyPhoneLink {
     const registered = this.#agentd.registerDevice(msg.signPub)
     if (!registered.ok) {
       // Another phone holds the payment key. The shipped app cannot sign the Ed25519 change proof, so the paired
-      // phone decides with its chip key instead (ADR 0077): hold the new phone and ask. Nothing changes until then.
+      // phone decides with its chip key instead (ADR 0079): hold the new phone and ask. Nothing changes until then.
       if (registered.reason === 'proof-required' && this.#askDeviceChange(env, msg)) {
         this.#pairing.used = true
         return
@@ -1345,7 +1345,7 @@ export class LegacyPhoneLink {
     return this.#send2(phone, { kind: 'profile', have, missing: [], payChoices: {} })
   }
 
-  // --- chip-signed changes: spending cap, a new phone (ADR 0077) ---------------------------------------------------
+  // --- chip-signed changes: spending cap, a new phone (ADR 0079) ---------------------------------------------------
 
   /**
    * Check a chip-signed request over `text`: the phone must have a secure-chip key, the signature must be by it (the

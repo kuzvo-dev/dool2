@@ -197,7 +197,7 @@ export function vaultOpSignText(
 
 /**
  * What the paired phone signs, with its secure-chip key (the `pay` key when it has one, else `plain`), to set the
- * full-auto spending cap (ADR 0047, 0077): the exact amount and period, so a signature fits only that one cap. `at` is
+ * full-auto spending cap (ADR 0047, 0079): the exact amount and period, so a signature fits only that one cap. `at` is
  * the signing time; the PC accepts it only within 2 minutes and only once.
  */
 export function capSignText(cap: { amountKrw: number; period: 'day' | 'month' }, at: number): string {
@@ -210,7 +210,7 @@ export function capSignText(cap: { amountKrw: number; period: 'day' | 'month' },
 }
 
 /**
- * What the paired phone signs, with its secure-chip key, to let a new phone take over (ADR 0043, 0077): the request
+ * What the paired phone signs, with its secure-chip key, to let a new phone take over (ADR 0043, 0079): the request
  * id and the hash of the exact new pairing key, so the signature fits only that one phone. `approve` hands the
  * payment key over; `reject` drops the request. `at` is the signing time (2 minutes, once).
  */

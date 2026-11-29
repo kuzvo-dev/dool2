@@ -1334,7 +1334,7 @@ export type PhoneToPc =
       key?: 'pay' | 'plain'
     }
   | { kind: 'vault-delete'; id: string; at?: number; sig?: string; key?: 'pay' | 'plain' }
-  /** Set the full-auto spending cap (ADR 0047, 0077), signed by the chip key over capSignText (link.ts) at `at` */
+  /** Set the full-auto spending cap (ADR 0047, 0079), signed by the chip key over capSignText (link.ts) at `at` */
   | {
       kind: 'spending-cap'
       amountKrw: number
@@ -1344,7 +1344,7 @@ export type PhoneToPc =
       key: 'pay' | 'plain'
     }
   /**
-   * Answer a device-change request (a new phone wants to take over, ADR 0077), signed by the chip key over
+   * Answer a device-change request (a new phone wants to take over, ADR 0079), signed by the chip key over
    * deviceChangeSignText (link.ts) at `at`. `approve` moves the payment key to the new phone; this one is unpaired.
    */
   | {
@@ -1549,7 +1549,7 @@ export interface PcHealth {
   limitResetsAt?: string
 }
 
-/** A new phone waiting to take over from the paired one (ADR 0077). Carries no secret: a name and a key hash. */
+/** A new phone waiting to take over from the paired one (ADR 0079). Carries no secret: a name and a key hash. */
 export interface DeviceChangeView {
   id: string
   /** The name the new phone gave itself at pairing */
@@ -1599,7 +1599,7 @@ export type PcToPhone =
       payKey?: boolean
       /** The full-auto spending cap and what was spent this period (ADR 0047); absent when no cap is set */
       spending?: { cap?: { amountKrw: number; period: 'day' | 'month' }; spentThisPeriod: number }
-      /** New phones waiting for this phone's go-ahead to take over (ADR 0077) */
+      /** New phones waiting for this phone's go-ahead to take over (ADR 0079) */
       deviceChanges?: DeviceChangeView[]
     }
   | { kind: 'thread'; thread: ThreadSummary; messages: StoredMessage[] }
@@ -1609,7 +1609,7 @@ export type PcToPhone =
   | { kind: 'login-request'; request: LoginRequestView }
   | { kind: 'info-request'; request: InfoRequestView }
   | { kind: 'info-done'; id: string }
-  /** A new phone asked to pair while this one holds the payment key: this phone decides (ADR 0077) */
+  /** A new phone asked to pair while this one holds the payment key: this phone decides (ADR 0079) */
   | { kind: 'device-change-request'; request: DeviceChangeView }
   /** The outcome of this phone's device-change answer or of a signed spending-cap change (one line for a toast) */
   | { kind: 'signed-result'; op: 'device-change' | 'spending-cap'; ok: boolean; message: string }

@@ -56,7 +56,7 @@ export type Overlay =
   | { kind: 'report-answer'; id: string }
   /** The "how it worked" sheet behind a work line (work-line.ts) */
   | { kind: 'work'; src: import('./work-line.js').SheetSrc }
-  /** A new phone asks to take over (ADR 0077) */
+  /** A new phone asks to take over (ADR 0079) */
   | { kind: 'device-change'; id: string }
   /** Settings > My info: view masked values, edit, delete */
   | { kind: 'profile' }
@@ -110,7 +110,7 @@ export const st: {
     /** My payment methods (undefined on an older PC: hides registration) */
     payMethods?: PayMethod[]
   }
-  /** New phones waiting for this phone's go-ahead (ADR 0077) */
+  /** New phones waiting for this phone's go-ahead (ADR 0079) */
   deviceChanges: DeviceChangeView[]
   /** Settings > Vault list (no passwords) */
   vault?: (VaultEntry & { name?: string })[]
