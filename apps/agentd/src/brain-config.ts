@@ -42,6 +42,11 @@ export interface BrainConfig {
   provider?: BrainProvider
   /** Opt in to experimental brains (today: 'codex'). Never on by default. */
   experimental?: boolean
+  /**
+   * 'claude' only: keep one resident program per conversation segment (ADR 0054). Default on; DOOL2_CLAUDE_RESIDENT=0
+   * goes back to a fresh program per round.
+   */
+  resident?: boolean
 }
 
 /** The model the pi brain requests when none is configured. The user overrides it with DOOL2_MODEL. */
@@ -72,6 +77,7 @@ export function brainConfigFromEnv(env: NodeJS.ProcessEnv = process.env): BrainC
       ? { provider: normalizeProvider(env.DOOL2_BRAIN_PROVIDER) }
       : {}),
     ...(isOn(env.DOOL2_BRAIN_EXPERIMENTAL) ? { experimental: true } : {}),
+    ...(isOff(env.DOOL2_CLAUDE_RESIDENT) ? { resident: false } : {}),
   }
 }
 
@@ -86,7 +92,10 @@ export function chooseBrain(config: BrainConfig = {}, deps: ChooseBrainDeps = {}
     case 'demo':
       return demoBrain(deps.demoUrl)
     case 'claude':
-      return createClaudeBrain(cliOptions(config, deps))
+      return createClaudeBrain({
+        ...cliOptions(config, deps),
+        ...(config.resident !== undefined ? { resident: config.resident } : {}),
+      })
     case 'codex':
       if (CODEX_BRAIN_EXPERIMENTAL && !config.experimental) {
         throw new Error(
@@ -161,6 +170,10 @@ function normalizeChoice(v: string | undefined): BrainChoice {
     default:
       return 'demo'
   }
+}
+
+function isOff(v: string | undefined): boolean {
+  return /^(0|false|no|off)$/i.test((v ?? '').trim())
 }
 
 function isOn(v: string | undefined): boolean {

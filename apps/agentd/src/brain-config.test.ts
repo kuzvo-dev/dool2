@@ -66,6 +66,16 @@ describe('chooseBrain: config -> Brain', () => {
     expect(brainConfigFromEnv({ DOOL2_BRAIN: 'codex' } as NodeJS.ProcessEnv)).toEqual({ brain: 'codex' })
   })
 
+  it('turns the resident Claude program off with DOOL2_CLAUDE_RESIDENT=0', () => {
+    expect(
+      brainConfigFromEnv({ DOOL2_BRAIN: 'claude', DOOL2_CLAUDE_RESIDENT: '0' } as NodeJS.ProcessEnv),
+    ).toEqual({
+      brain: 'claude',
+      resident: false,
+    })
+    expect(brainConfigFromEnv({ DOOL2_BRAIN: 'claude' } as NodeJS.ProcessEnv)).toEqual({ brain: 'claude' })
+  })
+
   it("'pi' with an API key builds the API-key adapter", () => {
     const brain = chooseBrain(
       { brain: 'pi', apiKey: 'sk-test' },

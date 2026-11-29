@@ -29,7 +29,7 @@ import {
   verifyConsent,
 } from '@dool2/approvals'
 import type { Brain } from '@dool2/brains'
-import type { ActionTier, AutonomyLevel, SpendingCap } from '@dool2/core'
+import type { ActionTier, AutonomyLevel, BrainMetric, SpendingCap } from '@dool2/core'
 import {
   type ActionClassifier,
   type ApprovalOutcome,
@@ -97,6 +97,8 @@ export type AgentdEvent =
       unsourced: string[]
       continues: number
     }
+  /** A latency the brain measured (ADR 0054): program ready, model request, first token. For the eval loop and logs. */
+  | { type: 'metric'; name: BrainMetric['name']; ms: number; mode: BrainMetric['mode']; warm?: boolean }
   | {
       type: 'gate'
       label: string
@@ -910,6 +912,8 @@ function toTranscriptEvent(item: TranscriptItem | StatusItem): AgentdEvent {
         afterTokens: item.afterTokens,
         folded: item.folded,
       }
+    case 'metric':
+      return { type: 'metric', ...item.metric }
     case 'turn_end':
       return { type: 'turn_end', stop: item.stop === 'tool' ? 'done' : item.stop }
   }

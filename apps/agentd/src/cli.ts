@@ -106,7 +106,12 @@ function makeAgentd(
     finishCheck: realBrain,
     ...(config.model ? { model: config.model } : {}),
   })
-  return { agentd, close: built.close, brainLabel: brain.label }
+  // Closing also ends what the brain keeps between turns (the resident Claude program and its tool server).
+  const close = async (): Promise<void> => {
+    await brain.close?.()
+    await built.close()
+  }
+  return { agentd, close, brainLabel: brain.label }
 }
 
 function printEvent(event: AgentdEvent): void {
