@@ -31,7 +31,15 @@ import {
   verifyConsent,
 } from '@dool2/approvals'
 import type { Brain } from '@dool2/brains'
-import type { ActionTier, AutonomyLevel, BrainMetric, SpendingCap } from '@dool2/core'
+import {
+  type ActionTier,
+  type AskAnswer,
+  type AskCard,
+  type AutonomyLevel,
+  type BrainMetric,
+  cleanAnswers,
+  type SpendingCap,
+} from '@dool2/core'
 import {
   type ActionClassifier,
   type ApprovalOutcome,
@@ -186,6 +194,13 @@ export type AgentdEvent =
       stop?: 'done' | 'error' | 'aborted'
       summary?: string
     }
+  /**
+   * A card for the person (ADR 0063): scope permissions, drafts to confirm, questions with options — answered together
+   * with answer(card.id, answers) (desktop, HTTP POST /answer, or the phone over the relay). The turn waits for it.
+   */
+  | { type: 'ask'; card: AskCard }
+  /** The person answered a card; the turn goes on. */
+  | { type: 'answer'; cardId: string; answers: AskAnswer[] }
   /** Lines of what Dool2 knows that were put in front of the request (ADR 0061), by id. */
   | { type: 'memory'; ids: string[] }
   | { type: 'turn_end'; stop: TurnResult['stop'] }
@@ -339,7 +354,12 @@ export interface AgentdOptions {
   onRecoveryCodeHash?: (hash: string | undefined) => void
   onDeviceForgotten?: () => void
   audit?: (entry: AuditEntry) => void
+  /** How long a card waits for the person before it closes (ADR 0063). Default 15 minutes. */
+  askTimeoutMs?: number
 }
+
+/** Default life of a card to the person: long enough to pick up the phone, short enough not to hang a turn. */
+export const DEFAULT_ASK_TIMEOUT_MS = 15 * 60_000
 
 /** A background task session (ADR 0062), as the task list shows it. */
 export interface BackgroundTask {
@@ -515,8 +535,12 @@ export class Agentd {
   readonly #audit: ((entry: AuditEntry) => void) | undefined
   readonly #forgetListeners = new Set<() => void>()
   readonly #stopListeners = new Set<(summary: StopSummary) => void>()
+  /** Cards waiting for the person (ADR 0063). */
+  readonly #asks = new Map<string, { card: AskCard; resolve: (a: AskAnswer[] | undefined) => void }>()
+  readonly #askTimeoutMs: number
 
   constructor(opts: AgentdOptions) {
+    this.#askTimeoutMs = opts.askTimeoutMs ?? DEFAULT_ASK_TIMEOUT_MS
     this.#recipes = opts.recipes
     this.#openTab = opts.openTab
     this.#subBrain = opts.subBrain
@@ -973,6 +997,55 @@ export class Agentd {
     return true
   }
 
+  // --- cards to the person (ADR 0063) ------------------------------------------------------------------------------
+
+  /** The cards waiting for an answer, oldest first. */
+  asks(): AskCard[] {
+    return [...this.#asks.values()].map((a) => a.card)
+  }
+
+  /**
+   * The person answered a card (desktop, HTTP, phone). Answers that do not fit their item are dropped; a card with no
+   * usable answer stays open. The waiting turn goes on with the answer.
+   */
+  answer(
+    cardId: string,
+    answers: readonly AskAnswer[],
+  ): { ok: true } | { ok: false; reason: 'unknown-card' | 'no-answer' } {
+    const open = this.#asks.get(cardId)
+    if (!open) return { ok: false, reason: 'unknown-card' }
+    const clean = cleanAnswers(open.card, answers)
+    if (clean.length === 0) return { ok: false, reason: 'no-answer' }
+    open.resolve(clean)
+    return { ok: true }
+  }
+
+  /** Close a card without an answer (the person dismissed it). */
+  dismissAsk(cardId: string): boolean {
+    const open = this.#asks.get(cardId)
+    if (!open) return false
+    open.resolve(undefined)
+    return true
+  }
+
+  /** Hold a card until it is answered, dismissed, timed out, or the turn stops. */
+  #openAsk(card: AskCard, signal: AbortSignal): Promise<AskAnswer[] | undefined> {
+    return new Promise((resolve) => {
+      const done = (a: AskAnswer[] | undefined): void => {
+        clearTimeout(timer)
+        signal.removeEventListener('abort', onAbort)
+        this.#asks.delete(card.id)
+        resolve(a)
+      }
+      const onAbort = (): void => done(undefined)
+      const timer = setTimeout(() => done(undefined), this.#askTimeoutMs)
+      timer.unref?.()
+      signal.addEventListener('abort', onAbort, { once: true })
+      this.#asks.set(card.id, { card, resolve: done })
+      if (signal.aborted) done(undefined)
+    })
+  }
+
   // --- background task sessions (ADR 0062) -------------------------------------------------------------------------
 
   /** Every background task session, newest first. */
@@ -1132,6 +1205,7 @@ export class Agentd {
             store: this.#memory,
             ...(this.#memoryRetriever ? { retriever: this.#memoryRetriever } : {}),
           },
+          asker: (card, signal) => this.#openAsk(card, signal),
           tasks: {
             ...(this.#openTab ? { openTab: this.#openTab } : {}),
             ...(this.#subBrain ? { brainFor: this.#subBrain } : {}),
@@ -1496,6 +1570,10 @@ function toTranscriptEvent(item: TranscriptItem | StatusItem): AgentdEvent {
     }
     case 'memory':
       return { type: 'memory', ids: item.ids }
+    case 'ask':
+      return { type: 'ask', card: item.card }
+    case 'answer':
+      return { type: 'answer', cardId: item.cardId, answers: item.answers }
     case 'task':
       return {
         type: 'task',

@@ -15,9 +15,10 @@
 // the look with a "coming soon" state rather than faking data.
 
 import type { AgentdEvent, HandoffChange, StopSummary } from '@dool2/agentd'
-import type { AutonomyLevel } from '@dool2/core'
+import { type AskAnswer, type AskCard, AskPicks, type AutonomyLevel } from '@dool2/core'
 import type { MemoryEntry } from '@dool2/engine'
 import type { Lang } from '@dool2/i18n'
+import { askItemView } from './ask.js'
 import {
   coverageText,
   type DraftActionResult,
@@ -62,6 +63,7 @@ interface Dool2Api {
   handoffInput(tabId: number, input: unknown): Promise<unknown>
   handoffDone(tabId: number): Promise<boolean>
   onHandoff(cb: (change: HandoffChange) => void): void
+  answer(id: string, answers: AskAnswer[]): Promise<{ ok: boolean; reason?: string }>
   memory(): Promise<MemoryEntry[]>
   forgetMemory(id: string): Promise<boolean>
   stop(): Promise<StopSummary>
@@ -470,6 +472,96 @@ function onStopped(summary: StopSummary): void {
     pending = []
     document.querySelector('.nextup')?.replaceWith(nextUpList())
   }
+}
+
+/** Open cards by id, so an `answer` event (from the phone, say) can close the card here too. */
+const askCards = new Map<string, HTMLElement>()
+
+/** A card Dool2 puts to the person (ADR 0063): every item on one card, answered together. */
+function askCard(card: AskCard): HTMLElement {
+  const picks = new AskPicks(card)
+  const box = el('article', 'card ask ask-card')
+  box.append(el('div', 'card-label', icon('chat'), t.ask.title(card.items.length)))
+  const send = el('button', 'btn sm', t.ask.send)
+  send.type = 'button'
+  const note = el('div', 'meta')
+  const refresh = (): void => {
+    send.disabled = !picks.complete
+  }
+  for (const item of card.items) {
+    const v = askItemView(item, t)
+    const block = el('section', `ask-item ask-${v.kind}`)
+    block.append(el('div', 'ask-kind', v.heading), el('div', 'row-t', v.text))
+    if (v.scope) block.append(el('div', 'meta mono', v.scope))
+    if (v.draftTitle) {
+      const draft = el('div', 'ask-draft')
+      draft.append(el('div', 'ask-draft-title', v.draftTitle))
+      for (const r of v.draftRows ?? [])
+        draft.append(el('div', 'ask-row', el('span', 'k', r.key), el('span', 'v', r.value)))
+      if (v.draftBody) draft.append(el('div', 'ask-body', v.draftBody))
+      block.append(draft)
+    }
+    const choices = el('div', 'ask-choices')
+    const pick = (label: string, on: () => void, value: string): HTMLButtonElement => {
+      const b = el('button', 'chip', label)
+      b.type = 'button'
+      b.dataset.value = value
+      b.addEventListener('click', () => {
+        on()
+        for (const c of choices.querySelectorAll('.chip')) c.classList.toggle('on', c === b)
+        refresh()
+      })
+      return b
+    }
+    if (v.kind === 'scope') {
+      choices.append(
+        pick(t.ask.allow, () => picks.setYes(v.id, true), 'yes'),
+        pick(t.ask.deny, () => picks.setYes(v.id, false), 'no'),
+      )
+    } else if (v.kind === 'confirm') {
+      choices.append(
+        pick(t.ask.go, () => picks.setYes(v.id, true), 'yes'),
+        pick(t.ask.stop, () => picks.setYes(v.id, false), 'no'),
+      )
+    } else {
+      for (const o of v.options ?? []) choices.append(pick(o, () => picks.choose(v.id, o), o))
+    }
+    block.append(choices)
+    if (v.free) {
+      const input = el('input', 'ask-text') as HTMLInputElement
+      input.placeholder = v.kind === 'confirm' ? t.ask.fixPlaceholder : t.ask.other
+      input.addEventListener('input', () => {
+        picks.write(v.id, input.value)
+        refresh()
+      })
+      block.append(input)
+    }
+    box.append(block)
+  }
+  send.addEventListener('click', () => {
+    if (!picks.complete) {
+      note.textContent = t.ask.needAll
+      return
+    }
+    send.disabled = true
+    void api.answer(card.id, picks.answers()).then((r) => {
+      if (r.ok) closeAsk(card.id, t.ask.answered)
+      else send.disabled = false
+    })
+  })
+  refresh()
+  box.append(el('div', 'draft-actions', send), note)
+  askCards.set(card.id, box)
+  return box
+}
+
+function closeAsk(id: string, text: string): void {
+  const box = askCards.get(id)
+  if (!box) return
+  askCards.delete(id)
+  box.classList.add('done')
+  for (const c of box.querySelectorAll('button, input')) (c as HTMLButtonElement).disabled = true
+  box.append(el('div', 'meta', text))
 }
 
 // ── Center views ───────────────────────────────────────
@@ -890,6 +982,17 @@ async function main(): Promise<void> {
       if (tab === 'me') void drafts.refresh().then(renderDrafts)
       return
     }
+    if (event.type === 'ask') {
+      workRow = undefined
+      threadEl.append(askCard(event.card))
+      scrollDown()
+      return
+    }
+    if (event.type === 'answer') {
+      closeAsk(event.cardId, t.ask.answered)
+      return
+    }
+    if (event.type === 'turn_end') for (const id of [...askCards.keys()]) closeAsk(id, t.ask.closed)
     const line = lineFor(event)
     if (line) addLine(line)
   })

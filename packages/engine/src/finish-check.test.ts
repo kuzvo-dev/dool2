@@ -215,7 +215,7 @@ describe('ask budget', () => {
     expect(results[0]).toContain('Not sent to the person yet')
     expect(results[0]).toContain('memory')
     expect(results[0]).not.toMatch(/\bstop\b|do not try/i)
-    expect(results[1]).toContain('Asked the user')
+    expect(results[1]).toContain('Asked the person')
   })
 
   it('allows asking when the contract has needs_person items', async () => {
@@ -237,7 +237,7 @@ describe('ask budget', () => {
       { message: 'book a table this weekend' },
     )
     const r = result.transcript.find((t) => t.kind === 'tool_result')
-    expect(r?.kind === 'tool_result' && r.result.content).toContain('Asked the user')
+    expect(r?.kind === 'tool_result' && r.result.content).toContain('Asked the person')
     // waiting on the person: no check
     const v = kinds(result.transcript)[0]
     expect(v?.kind === 'finish_check' && v.reason).toBe('waiting-on-person')

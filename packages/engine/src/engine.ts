@@ -19,16 +19,22 @@
 
 import type { ActionEnvelope } from '@dool2/approvals'
 import type { Brain } from '@dool2/brains'
-import type {
-  AutonomyLevel,
-  BrainMetric,
-  RunHandle,
-  TokenUsage,
-  ToolCall,
-  ToolHandler,
-  ToolResult,
-  TurnEvent,
-  TurnInput,
+import {
+  type AskAnswer,
+  type AskCard,
+  type AutonomyLevel,
+  answerWords,
+  askItemsFrom,
+  type BrainMetric,
+  cleanAnswers,
+  formatAnswers,
+  type RunHandle,
+  type TokenUsage,
+  type ToolCall,
+  type ToolHandler,
+  type ToolResult,
+  type TurnEvent,
+  type TurnInput,
 } from '@dool2/core'
 import type { HostBridges, SandboxLimits } from '@dool2/sandbox'
 import { type CacheRecord, CacheTracker } from './cache.js'
@@ -171,6 +177,12 @@ export interface EngineOptions {
    * write a pref; an explore sub-agent only reads, on the small model.
    */
   subAgent?: { kind: TaskKind; id: string }
+  /**
+   * Put a card to the person and wait for the answer (ADR 0063): the `ask`/`approve` call resolves with it, so the
+   * same turn goes on. Undefined → no answer (closed, timed out, or the turn stopped). Omitted → the question is only
+   * noted and the person answers in the next message.
+   */
+  asker?: (card: AskCard, signal: AbortSignal) => Promise<AskAnswer[] | undefined>
 }
 
 /** One entry in the turn transcript: the brain's events, the tool results, and gate notices, in order. */
@@ -203,6 +215,9 @@ export type TranscriptItem =
       goal: string
       stop?: 'done' | 'error' | 'aborted'
     }
+  /** A card put to the person (ADR 0063), and their answer. */
+  | { kind: 'ask'; card: AskCard }
+  | { kind: 'answer'; cardId: string; answers: AskAnswer[] }
   /** The ledger lines injected at turn start (ADR 0061), by id. */
   | { kind: 'memory'; ids: string[] }
   | { kind: 'turn_end'; stop: 'done' | 'tool' | 'error' | 'aborted' }
@@ -516,9 +531,44 @@ export async function runTurn(opts: EngineOptions, request: TurnRequest): Promis
     }
   }
 
+  // Cards to the person (ADR 0063): the call waits for the answer, which is the person's own words.
+  let askSeq = 0
+  const runAsk = async (call: ToolCall): Promise<ToolResult> => {
+    const tool = call.name === 'approve' ? 'approve' : 'ask'
+    const items = askItemsFrom(tool, call.args)
+    if (items.length === 0) {
+      return {
+        id: call.id,
+        content: 'Nothing was asked: ask needs { question } or { questions: [{ text }] }.',
+        isError: true,
+      }
+    }
+    const card: AskCard = { id: `ask-${call.id}-${++askSeq}`, items, createdAt: now() }
+    emit({ kind: 'ask', card })
+    const answers = opts.asker ? await opts.asker(card, controller.signal).catch(() => undefined) : undefined
+    if (!opts.asker) {
+      return {
+        id: call.id,
+        content: `Asked the person: ${items.map((i) => i.text).join(' / ')} — their answer comes in their next message.`,
+      }
+    }
+    if (!answers) {
+      return {
+        id: call.id,
+        content: controller.aborted
+          ? 'The turn was stopped before the person answered.'
+          : 'The person has not answered, and the card was closed. The work can go on with what does not depend on it, or ask again later.',
+      }
+    }
+    const clean = cleanAnswers(card, answers)
+    personWords.push(...answerWords(clean))
+    emit({ kind: 'answer', cardId: card.id, answers: clean })
+    return { id: call.id, content: formatAnswers(card, clean) }
+  }
+
   const runtime = createToolRuntime({
     bridges: opts.bridges,
-    ...(opts.subAgent ? {} : { task: runTask }),
+    ...(opts.subAgent ? {} : { task: runTask, ask: runAsk }),
     ...(opts.subAgent?.kind === 'explore' ? { restrict: exploreRestriction } : {}),
     ...(opts.memory
       ? {

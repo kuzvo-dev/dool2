@@ -16,6 +16,7 @@
 // A secret never reaches here: the card carries only public facts and masked display text. The controller holds a
 // DaemonHttpClient and a KeyStore; in demo/offline mode there is no client, and a seeded card drives the same screens.
 
+import type { AskAnswer, AskCard } from '@dool2/core'
 import type { ApprovalNeeded, KeyStore, RespondResult } from '@dool2/phone'
 import { DaemonHttpClient, pairDevice, RelayPhoneClient } from '@dool2/phone'
 import type { HandoffInputReq, PairingOffer, PairRpcHandoff, PairRpcStopped } from '@dool2/protocol/pair-rpc'
@@ -26,6 +27,9 @@ import { signPending } from './card.js'
 interface PhoneTransport {
   pending(): Promise<ApprovalNeeded[]>
   approve(hash: string, signature: string): Promise<RespondResult>
+  /** The cards waiting for the person's answer (ADR 0063). The relay client has them; the loopback client does not. */
+  asks?(): Promise<AskCard[]>
+  answer?(id: string, answers: AskAnswer[] | 'dismiss'): Promise<RespondResult>
 }
 
 /** What the user just did with a card, so the sheet can reflect "Approved" / "Declined" before it closes. */
@@ -61,6 +65,10 @@ export interface PhoneState {
   /** The card shown in the bottom sheet, or undefined when idle (home screen). */
   card?: PendingCard
   outcome?: Outcome
+  /** A card Dool2 put to the person (ADR 0063): questions, scope permissions, drafts to confirm. */
+  ask?: AskCard
+  /** The ask card was answered (shown briefly before it closes). */
+  answered?: boolean
   error?: string
   /** A tab Dool2 handed to the person now (the first one), shown as a "do this yourself" card. */
   handoff?: PairRpcHandoff
@@ -184,7 +192,38 @@ export class PhoneController {
   async refresh(): Promise<void> {
     if (!this.#client) return
     const cards = await this.#client.pending()
-    this.#set({ card: cards[0], outcome: undefined })
+    const asks = (await this.#client.asks?.().catch(() => [])) ?? []
+    this.#set({ card: cards[0], outcome: undefined, ask: asks[0], answered: undefined })
+  }
+
+  /** Show a seeded ask card (offline demo; what the ask smoke screenshot captures). */
+  showDemoAsk(card: AskCard): void {
+    this.#set({ mode: 'demo', connected: false, card: undefined, ask: card, answered: undefined })
+  }
+
+  /** Answer the open ask card; the turn waiting on the PC goes on with it. */
+  async answerAsk(answers: AskAnswer[]): Promise<boolean> {
+    const ask = this.#state.ask
+    if (!ask) return false
+    if (!this.#client?.answer) {
+      this.#set({ answered: true })
+      return true
+    }
+    this.#set({ busy: true, error: undefined })
+    const res = await this.#client.answer(ask.id, answers)
+    if (!res.ok) {
+      this.#set({ busy: false, error: res.reason ?? 'answer-failed' })
+      return false
+    }
+    this.#set({ busy: false, answered: true })
+    return true
+  }
+
+  /** Close the ask card (after an answer, or without answering: the PC is told it was dismissed). */
+  async closeAsk(): Promise<void> {
+    const ask = this.#state.ask
+    if (ask && !this.#state.answered) await this.#client?.answer?.(ask.id, 'dismiss').catch(() => undefined)
+    this.#set({ ask: undefined, answered: undefined })
   }
 
   /** Sign the current card with the device key and POST /approve. The daemon verifies and resumes the action. */

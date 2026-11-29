@@ -23,6 +23,8 @@
 //   POST /memory { kind, what, value, source?, nextCheckAt? } -> add/replace a line the person wrote
 //   POST /memory/watch { id, watch }  -> whether the proactive check looks after a done line
 //   DELETE /memory/<id>               -> delete a line
+//   GET  /asks                        -> the cards waiting for the person (ADR 0063)
+//   POST /answer { id, answers }      -> answer a card; the waiting turn goes on. { id, dismiss: true } closes it
 //   GET  /tasks                       -> background task sessions (ADR 0062): status and the report each ended with
 //   POST /tasks/cancel { id }         -> cancel a running background task
 //   POST /drafts/approve {id}         -> write the draft as a user-local skill and reload the library
@@ -130,6 +132,22 @@ async function handle(
   // The learn-by-watching review surface: the review-pending site-skill drafts + the library KPIs for the dashboard.
   if (req.method === 'GET' && path === '/drafts') {
     return void sendJson(res, 200, { drafts: opts.agentd.drafts(), coverage: opts.agentd.coverage() })
+  }
+
+  // Cards to the person (ADR 0063).
+  if (req.method === 'GET' && path === '/asks') {
+    return void sendJson(res, 200, { asks: opts.agentd.asks() })
+  }
+  if (req.method === 'POST' && path === '/answer') {
+    const body = await readJson(req)
+    if (typeof body.id !== 'string') return void sendJson(res, 400, { error: 'id is required' })
+    if (body.dismiss === true) {
+      const ok = opts.agentd.dismissAsk(body.id)
+      return void sendJson(res, ok ? 200 : 404, { ok })
+    }
+    if (!Array.isArray(body.answers)) return void sendJson(res, 400, { error: 'answers are required' })
+    const result = opts.agentd.answer(body.id, body.answers as Parameters<Agentd['answer']>[1])
+    return void sendJson(res, result.ok ? 200 : result.reason === 'unknown-card' ? 404 : 400, result)
   }
 
   // Background task sessions (ADR 0062).

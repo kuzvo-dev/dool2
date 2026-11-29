@@ -197,6 +197,24 @@ export interface PairRpcStopped {
   tasks: number
 }
 
+/** Read the cards waiting for the person's answer (ADR 0063). Needs the `pending` capability. */
+export interface AsksReq {
+  rid: string
+  t: 'asks'
+  token: string
+}
+
+/** Answer a card (or dismiss it). Answering is the person's own say, so it needs the `approve` capability. */
+export interface AnswerReq {
+  rid: string
+  t: 'answer'
+  token: string
+  id: string
+  /** The answers (@dool2/core AskAnswer[]). Typed loosely here so this module stays dependency-free. */
+  answers?: unknown[]
+  dismiss?: boolean
+}
+
 export type PairRpcRequest =
   | StopReq
   | PairReq
@@ -207,6 +225,8 @@ export type PairRpcRequest =
   | HandoffWatchReq
   | HandoffInputReq
   | HandoffDoneReq
+  | AsksReq
+  | AnswerReq
 
 /** One tab handed to the person, as it crosses the relay. `reason` is Dool2's own words for the step. */
 export interface PairRpcHandoff {
@@ -247,4 +267,8 @@ export type PairRpcResponse =
   | { rid: string; t: 'handoff-watch' | 'handoff-input' | 'handoff-done'; ok: boolean; reason?: string }
   | { rid: string; t: 'stop'; ok: true; stopped: PairRpcStopped }
   | { rid: string; t: 'stop'; ok: false; reason: string }
+  /** The open cards (@dool2/core AskCard[], typed loosely). */
+  | { rid: string; t: 'asks'; ok: true; cards: unknown[] }
+  | { rid: string; t: 'asks'; ok: false; reason: string }
+  | { rid: string; t: 'answer'; ok: boolean; reason?: string }
   | { rid: string; t: 'error'; reason: string }

@@ -253,3 +253,19 @@ describe('the big stop (ADR 0064)', () => {
     expect(c.state.stopped).toEqual({ turn: true, approvals: 0, handoffs: 1, requests: 0, tasks: 0 })
   })
 })
+
+describe('cards Dool2 puts to the person (ADR 0063)', () => {
+  it('shows a card, takes the answer, and closes it', async () => {
+    const c = new PhoneController({ keystore: new SpyKeyStore() })
+    c.showDemoAsk({
+      id: 'a1',
+      createdAt: 0,
+      items: [{ id: 'q1', kind: 'question', text: 'Which train?', options: ['08:00', '10:30'] }],
+    })
+    expect(c.state.ask?.id).toBe('a1')
+    expect(await c.answerAsk([{ itemId: 'q1', choice: '10:30' }])).toBe(true)
+    expect(c.state.answered).toBe(true)
+    await c.closeAsk()
+    expect(c.state.ask).toBeUndefined()
+  })
+})

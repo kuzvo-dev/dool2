@@ -305,6 +305,17 @@ export async function startRelayBridge(opts: RelayBridgeOptions): Promise<RelayB
         const ok = opts.agentd.handoff.done(Number(req.tabId), 'phone')
         return { rid: req.rid, t: 'handoff-done', ok, ...(ok ? {} : { reason: 'not-handed-over' }) }
       }
+      case 'asks': {
+        if (!can(req.token, 'pending')) return { rid: req.rid, t: 'asks', ok: false, reason: 'forbidden' }
+        return { rid: req.rid, t: 'asks', ok: true, cards: opts.agentd.asks() }
+      }
+      case 'answer': {
+        if (!can(req.token, 'approve')) return { rid: req.rid, t: 'answer', ok: false, reason: 'forbidden' }
+        if (req.dismiss === true)
+          return { rid: req.rid, t: 'answer', ok: opts.agentd.dismissAsk(String(req.id)) }
+        const r = opts.agentd.answer(String(req.id), (Array.isArray(req.answers) ? req.answers : []) as never)
+        return { rid: req.rid, t: 'answer', ok: r.ok, ...(r.ok ? {} : { reason: r.reason }) }
+      }
       case 'admin':
         // No token minted over the relay carries `admin`, so this is always refused. The scoped phone token cannot
         // drive a turn or change the level — those stay on the daemon's loopback HTTP, which the phone never touches.

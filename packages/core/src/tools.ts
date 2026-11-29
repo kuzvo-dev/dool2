@@ -95,7 +95,52 @@ export const TOOL_INPUT_SCHEMAS: Record<ToolName, ToolInputSchema> = {
   ask: {
     type: 'object',
     properties: {
-      question: { type: 'string', description: 'The question to put to the user.' },
+      question: { type: 'string', description: 'One question (or use questions for several on one card).' },
+      options: { type: 'array', items: { type: 'string' }, description: 'Choices for a single question.' },
+      questions: {
+        type: 'array',
+        description: 'Several things to ask at once, answered together on one card.',
+        items: {
+          type: 'object',
+          properties: {
+            kind: {
+              type: 'string',
+              enum: ['scope', 'confirm', 'question'],
+              description:
+                'scope: permission to reach somewhere. confirm: show a draft (message, email, payment) before doing it. question: a choice or fact only the person has.',
+            },
+            text: { type: 'string', description: 'The question, in the person’s language.' },
+            options: { type: 'array', items: { type: 'string' } },
+            allowOther: {
+              type: 'boolean',
+              description: 'Let the person write their own answer besides the options.',
+            },
+            scope: {
+              type: 'string',
+              description: 'scope: what the permission covers (site, what, read-only or not).',
+            },
+            draft: {
+              type: 'object',
+              description: 'confirm: what is about to happen. Masked values only (card ····1234).',
+              properties: {
+                kind: { type: 'string', enum: ['message', 'email', 'payment', 'other'] },
+                to: { type: 'string' },
+                subject: { type: 'string' },
+                body: { type: 'string' },
+                amountKrw: { type: 'number' },
+                details: {
+                  type: 'array',
+                  items: {
+                    type: 'object',
+                    properties: { key: { type: 'string' }, value: { type: 'string' } },
+                  },
+                },
+              },
+            },
+          },
+          required: ['text'],
+        },
+      },
       reason: {
         type: 'string',
         enum: ['needs_person', 'approval', 'identity', 'captcha'],
@@ -103,13 +148,20 @@ export const TOOL_INPUT_SCHEMAS: Record<ToolName, ToolInputSchema> = {
           'Why only the person can answer: a choice or fact that is theirs alone, approval of money/contact/deletion, an identity check, or a CAPTCHA.',
       },
     },
-    required: ['question'],
     additionalProperties: false,
   },
   approve: {
     type: 'object',
     properties: {
-      label: { type: 'string', description: 'What the user is approving, e.g. "Send 50,000 won".' },
+      label: {
+        type: 'string',
+        description: 'What the person is confirming, e.g. "Send this message to Mina".',
+      },
+      draft: {
+        type: 'object',
+        description:
+          'The draft shown on the card: kind (message/email/payment/other), to, subject, body, amountKrw, details.',
+      },
     },
     required: ['label'],
     additionalProperties: false,
@@ -200,9 +252,13 @@ export const TOOLS: ToolSpec[] = [
   {
     name: 'ask',
     description:
-      'Ask the person a question: { question, reason }. For what only they can give — reason "needs_person" (a choice that is theirs, a fact no account, mail, memory or file holds), "approval" (money, contact, deletion), "identity" or "captcha". Look in memory, the vault, connected services and pages first.',
+      'Ask the person on one card and get the answer back in this turn: a question with options, a scope permission, or a confirm card that shows a draft (message, email, payment) before it happens. Batch several in `questions`. For what only they can give — reason "needs_person" (a choice that is theirs, a fact no account, mail, memory or file holds), "approval" (money, contact, deletion), "identity" or "captcha". Look in memory, the vault, connected services and pages first.',
   },
-  { name: 'approve', description: 'Request a phone signature for a pay/contact/delete action.' },
+  {
+    name: 'approve',
+    description:
+      'Show the person a draft of an action (the message, email or payment) and wait for their go-ahead. The action itself still passes the gate when it runs.',
+  },
   {
     name: 'task',
     description:

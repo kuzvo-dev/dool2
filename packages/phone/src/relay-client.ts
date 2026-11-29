@@ -15,6 +15,7 @@
 // passed through here.
 
 import type { ActionEnvelope } from '@dool2/approvals'
+import type { AskAnswer, AskCard } from '@dool2/core'
 import { type DeviceKeys, type Envelope, generateDevice, linkKey, open, seal } from '@dool2/protocol/e2e'
 import { LinkClient, type LinkOptions } from '@dool2/protocol/link'
 import {
@@ -229,6 +230,28 @@ export class RelayPhoneClient implements DeviceRegistrar, ApprovalTransport {
       signature,
     }))
     if (res.t !== 'approve') return { ok: false, reason: 'bad-response' }
+    return { ok: res.ok, ...(res.reason !== undefined ? { reason: res.reason } : {}) }
+  }
+
+  /** The cards waiting for the person's answer (ADR 0063): questions, scope permissions, drafts to confirm. */
+  async asks(): Promise<AskCard[]> {
+    if (!this.#token) throw new Error('not paired')
+    const res = await this.#rpc((rid) => ({ rid, t: 'asks', token: this.#token as string }))
+    if (res.t !== 'asks' || !res.ok) throw new Error(`asks failed: ${res.t === 'asks' ? res.reason : res.t}`)
+    return res.cards as AskCard[]
+  }
+
+  /** Answer a card (or dismiss it); the turn waiting on the PC goes on. */
+  async answer(id: string, answers: AskAnswer[] | 'dismiss'): Promise<RespondResult> {
+    if (!this.#token) return { ok: false, reason: 'not-paired' }
+    const res = await this.#rpc((rid) => ({
+      rid,
+      t: 'answer',
+      token: this.#token as string,
+      id,
+      ...(answers === 'dismiss' ? { dismiss: true } : { answers }),
+    }))
+    if (res.t !== 'answer') return { ok: false, reason: 'bad-response' }
     return { ok: res.ok, ...(res.reason !== undefined ? { reason: res.reason } : {}) }
   }
 
