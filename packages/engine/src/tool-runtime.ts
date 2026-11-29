@@ -18,6 +18,7 @@ import {
 import {
   type HostBridges,
   type PageSnapshot,
+  type RunContext,
   Sandbox,
   type SandboxLimits,
   type SandboxResult,
@@ -114,11 +115,12 @@ export function createToolRuntime(opts: ToolRuntimeOptions): ToolRuntime {
     lastSnapshot = s
   })
 
-  // Pending approvals for the code call currently running. Reset per `code` tool call; the sandbox's onAction hook
-  // pushes into it and throws, so the acting bridge call never runs.
-  let pending: ApprovalOutcome[] = []
+  // Pending approvals per `code` tool call, keyed by the call id. A CLI brain can issue several MCP tool calls at once;
+  // each call's outcomes stay with that call, so one call's approval card never lands in (or is lost from) another's
+  // result. The sandbox's onAction hook pushes into the run's list and throws, so the acting bridge call never runs.
+  const pendingByCall = new Map<string, ApprovalOutcome[]>()
 
-  const onAction = async (action: GatedAction): Promise<void> => {
+  const onAction = async (action: GatedAction, run: RunContext): Promise<void> => {
     const refined = classify(action, { ...(lastSnapshot !== undefined ? { snapshot: lastSnapshot } : {}) })
     const ctx = {
       ...(refined.amountKrw !== undefined ? { amountKrw: refined.amountKrw } : {}),
@@ -159,7 +161,7 @@ export function createToolRuntime(opts: ToolRuntimeOptions): ToolRuntime {
       hash,
       ...amount,
     }
-    pending.push(outcome)
+    pendingByCall.get(run.id)?.push(outcome)
     approvals.push(outcome)
     // Throw so the acting bridge call does not run. The code snippet sees a rejection; the handler turns the pending
     // outcome into a readable tool result (never "stop" — a safety order is the one allowed exception).
@@ -200,8 +202,14 @@ export function createToolRuntime(opts: ToolRuntimeOptions): ToolRuntime {
     if (source === undefined) {
       return { id: call.id, content: 'code tool needs a { code: string } argument.', isError: true }
     }
-    pending = []
-    const result = await sandbox.run(source)
+    const pending: ApprovalOutcome[] = []
+    pendingByCall.set(call.id, pending)
+    let result: SandboxResult
+    try {
+      result = await sandbox.run(source, { id: call.id })
+    } finally {
+      pendingByCall.delete(call.id)
+    }
     if (pending.length > 0) {
       return { id: call.id, content: describeApprovals(pending) }
     }

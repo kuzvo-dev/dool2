@@ -142,3 +142,26 @@ describe('createToolRuntime handler — secrets', () => {
     }
   })
 })
+
+describe('createToolRuntime handler — parallel calls', () => {
+  it("keeps each parallel code call's approvals with that call", async () => {
+    const bridges = makeBridges()
+    const runtime = createToolRuntime({ bridges, level: 'ask' })
+    try {
+      const [gated, plain] = await Promise.all([
+        runtime.handle({
+          id: 'p1',
+          name: 'code',
+          args: { code: 'await page.snapshot(); await page.click("pay1")' },
+        }),
+        runtime.handle({ id: 'p2', name: 'code', args: { code: '"just reading"' } }),
+      ])
+      expect(gated.content).toMatch(/Needs the user's approval/)
+      expect(plain.content).toBe('just reading')
+      expect(plain.content).not.toMatch(/approval/)
+      expect(bridges.clicks).toEqual([])
+    } finally {
+      runtime.dispose()
+    }
+  })
+})
