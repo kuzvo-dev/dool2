@@ -307,6 +307,8 @@ describe('runTurn steering, follow-ups, abort', () => {
       },
       { message: 'go', onEvent: (i) => items.push(i.kind) },
     )
-    expect(items).toEqual(result.transcript.map((t) => t.kind))
+    // status items are live-only (one in-place line); everything else is the transcript, in order
+    expect(items[0]).toBe('status')
+    expect(items.filter((k) => k !== 'status')).toEqual(result.transcript.map((t) => t.kind))
   })
 })

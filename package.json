@@ -12,7 +12,7 @@
     "build": "turbo run build",
     "typecheck": "turbo run typecheck",
     "test": "turbo run test",
-    "lint": "biome check . && node scripts/check-hangul.mjs",
+    "lint": "biome check . && node scripts/check-hangul.mjs && node scripts/gen-prompts.mjs --check",
     "format": "biome check --write ."
   },
   "devDependencies": {
