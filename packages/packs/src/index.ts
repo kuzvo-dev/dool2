@@ -15,10 +15,14 @@
 
 export { buildPack, installablePack, readDirFiles } from './build.js'
 export {
+  type InstallOptions,
   type InstallResult,
   installPack,
+  OFFICIAL_PACK_PUBLIC_KEY,
   type PackInstaller,
+  type PackKey,
   type PlannedFile,
+  packKeys,
   planInstall,
 } from './install.js'
 export {
@@ -26,6 +30,7 @@ export {
   buildPackFromFiles,
   canonicalJson,
   compareVersions,
+  isSafePackPath,
   PACK_ALG,
   PACK_FORMAT,
   type PackFileEntry,
