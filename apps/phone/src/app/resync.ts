@@ -19,6 +19,7 @@ function resync() {
   hello()
   void send({ kind: 'conversation' })
   void send({ kind: 'connections' })
+  void send({ kind: 'life' })
   pollWork()
 }
 

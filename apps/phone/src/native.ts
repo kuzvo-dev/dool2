@@ -181,6 +181,57 @@ export function smsCodeCancel(): void {
   if (isNative()) void SmsCode.cancel().catch(() => {})
 }
 
+/** Saves a library file on the phone or sends it to another app (FileSavePlugin.java) */
+const FileSave = registerPlugin<{
+  save(o: {
+    name: string
+    mime: string
+    data: string
+  }): Promise<{ ok: boolean; where?: string; reason?: string }>
+  share(o: { name: string; mime: string; data: string }): Promise<{ ok: boolean }>
+}>('FileSave')
+
+/** Save: to Photos or Downloads in the app, a browser download on the web. Returns a one-line result */
+export async function saveFile(name: string, mime: string, data: string): Promise<string> {
+  if (!isNative()) {
+    const a = document.createElement('a')
+    a.href = `data:${mime};base64,${data}`
+    a.download = name
+    a.click()
+    return nativeText(lang).downloaded
+  }
+  try {
+    const r = await FileSave.save({ name, mime, data })
+    if (r.ok) return nativeText(lang).savedTo(r.where ?? nativeText(lang).phone)
+    if (r.reason === 'old-android') {
+      await FileSave.share({ name, mime, data })
+      return nativeText(lang).shareInstead
+    }
+    return nativeText(lang).saveFailed
+  } catch (e) {
+    // Older app (no plugin)
+    return nativeText(lang).saveFailedWith((e as Error).message || nativeText(lang).updateApp)
+  }
+}
+
+/** Send: the share sheet (messaging, mail, drive) */
+export async function shareFile(name: string, mime: string, data: string): Promise<string | undefined> {
+  if (!isNative()) {
+    const blob = await (await fetch(`data:${mime};base64,${data}`)).blob()
+    const file = new File([blob], name, { type: mime })
+    if (navigator.canShare?.({ files: [file] }))
+      await navigator.share({ files: [file] }).catch(() => undefined)
+    else return saveFile(name, mime, data)
+    return undefined
+  }
+  try {
+    await FileSave.share({ name, mime, data })
+    return undefined
+  } catch (e) {
+    return nativeText(lang).shareFailedWith((e as Error).message || nativeText(lang).updateApp)
+  }
+}
+
 /** Approval keys in the security chip (ADR 0043, ApproveKeyPlugin.java) */
 
 /** Approval keys in the security chip (ADR 0043, ApproveKeyPlugin.java) */

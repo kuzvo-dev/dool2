@@ -3,4 +3,8 @@
     <string name="auth_title">Confirm it is you</string>
     <string name="push_channel">Dool2 notifications</string>
     <string name="push_channel_desc">Approval requests, steps for you, finished tasks</string>
+    <string name="file_default_name">Dool2 file</string>
+    <string name="file_folder">Dool2</string>
+    <string name="file_where_pictures">Photos (Pictures/Dool2)</string>
+    <string name="file_where_downloads">Downloads (Download/Dool2)</string>
 </resources>

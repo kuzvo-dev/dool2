@@ -1,6 +1,8 @@
 // Phone app: drawing and closing overlays, the menu drawer and the message menu
+
 import { stripLinks } from '@dool2/protocol/rich'
 import { doori, h, type IconName, icon } from '../dom.js'
+import { goalSheet, itemSheet } from '../life-views.js'
 import { mdSheets } from '../locales/main-d-sheets.js'
 import { tReview } from '../locales/review.js'
 import { tSide } from '../locales/side-panel.js'
@@ -11,6 +13,7 @@ import { approvalSheet } from './approval-sheet.js'
 import { askSheet } from './ask-cards.js'
 import { mSet, st, type Tab } from './core.js'
 import { deviceChangeSheet } from './device-change.js'
+import { lifeAct, lifeCtx } from './lists.js'
 import { connectSheet, infoSheet, loginSheet } from './login-sheets.js'
 import { reportAnswerSheet } from './review.js'
 import { profileSheet, vaultSheet } from './settings.js'
@@ -69,9 +72,13 @@ export function renderOverlay() {
                               ? profileSheet()
                               : ov.kind === 'vault'
                                 ? vaultSheet()
-                                : isRowsOverlay(ov)
-                                  ? rowsSheet(ov)
-                                  : loginSheet(ov.id)
+                                : ov.kind === 'goal'
+                                  ? goalSheet(lifeCtx(), ov.id)
+                                  : ov.kind === 'item'
+                                    ? itemSheet(lifeCtx(), ov.id)
+                                    : isRowsOverlay(ov)
+                                      ? rowsSheet(ov)
+                                      : loginSheet(ov.id)
   // While open, this runs every time news arrives from the PC. If the shape is the same, leave it alone:
   // inserting anew replays the rise animation, so sheets and menus bounce two or three times and lose typed text and scroll
   const drawn = body.outerHTML
@@ -163,6 +170,11 @@ function drawerView() {
     { class: 'drawer app-drawer' },
     h('div', { class: 'drawer-title' }, doori('', 28), mSet.appName),
     navi('chat', 'chat', mSet.tabChat),
+    // Feed, Ideas, Goals and Library (ADR 0081)
+    navi('feed', 'feed', mSet.tabFeed),
+    navi('ideas', 'idea', mSet.tabIdeas),
+    navi('goals', 'goal', mSet.tabGoals),
+    navi('library', 'library', mSet.tabLibrary),
     // The Dool2 panel: upcoming, memory, done, approvals (ADR 0082)
     h(
       'button',
@@ -228,6 +240,20 @@ function msgSheet(id: string) {
   if (!m) return sheet
   sheet.append(
     h('p', { class: 'msg-quote', text: plain(m.text, 140) }),
+    // Keep the answer in the Library (ADR 0081)
+    h(
+      'button',
+      {
+        class: 'set-row',
+        onclick: () => {
+          lifeAct({ action: 'library-save', title: plain(m.text, 30), body: m.text })
+          openOverlay(undefined)
+          toast(mdSheets.savedToLibrary)
+        },
+      },
+      h('span', { class: 'tile sm amber' }, icon('bookmark', 'i')),
+      h('span', { class: 'row-t', text: mdSheets.saveToLibrary }),
+    ),
     h(
       'button',
       {

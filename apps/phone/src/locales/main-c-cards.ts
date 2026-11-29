@@ -26,6 +26,7 @@ export const mainCCards = messages({
     qGo: '진행할까요?',
     // made image and cards
     close: '닫기',
+    originalOnPc: (path: string) => `원본은 PC ${path}에 있어요`,
     view: '보기',
     // tell card
     // connect card
@@ -77,6 +78,7 @@ export const mainCCards = messages({
     qPc: (label: string) => `Do "${label}"?`,
     qGo: 'Go ahead?',
     close: 'Close',
+    originalOnPc: (path: string) => `The original is on your PC at ${path}`,
     view: 'View',
     connectCard: 'Connect card',
     connectNotFound: (service: string) => `Couldn't find the ${service} connect card`,

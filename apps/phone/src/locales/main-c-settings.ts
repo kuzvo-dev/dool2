@@ -6,6 +6,10 @@ export const mainCSettings = messages({
     back: '뒤로',
     // drawer
     tabChat: '대화',
+    tabFeed: '피드',
+    tabIdeas: '아이디어',
+    tabGoals: '목표',
+    tabLibrary: '보관함',
     appName: '두리',
     settings: '설정',
     connections: '연결',
@@ -119,6 +123,10 @@ export const mainCSettings = messages({
   en: {
     back: 'Back',
     tabChat: 'Chat',
+    tabFeed: 'Feed',
+    tabIdeas: 'Ideas',
+    tabGoals: 'Goals',
+    tabLibrary: 'Library',
     appName: 'Dool2',
     settings: 'Settings',
     connections: 'Connections',
