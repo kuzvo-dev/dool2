@@ -10,7 +10,7 @@
 // request carries that scoped token, which can do nothing admin. The daemon's own loopback HTTP guard (http.ts) is
 // untouched and stays strict — the phone never touches it.
 
-import { randomBytes } from 'node:crypto'
+import { randomBytes, randomInt, timingSafeEqual } from 'node:crypto'
 import type { PairInvite } from '@dool2/protocol'
 import {
   b64u,
@@ -39,6 +39,14 @@ import { LegacyPhoneLink } from './legacy-phone.js'
 /** Default life of a pairing code once the bridge starts offering it: long enough to scan, short enough to matter. */
 const DEFAULT_PAIRING_TTL_MS = 10 * 60_000
 
+/** Wrong codes tolerated before the current pairing code is dead (a fresh one is issued with the next offer). */
+const MAX_CODE_FAILURES = 5
+
+/** A fresh 6-digit pairing code from the OS CSPRNG. */
+export function newPairingCode(): string {
+  return String(randomInt(0, 1_000_000)).padStart(6, '0')
+}
+
 /** The shared end-to-end key type, taken from linkKey so we never name a DOM/global CryptoKey directly. */
 type LinkKey = Awaited<ReturnType<typeof linkKey>>
 
@@ -47,8 +55,11 @@ export interface RelayBridgeOptions {
   agentd: Agentd
   /** The relay base URL (http(s)://…). The daemon opens an OUTBOUND WebSocket to it; no inbound port is needed. */
   relayUrl: string
-  /** The short pairing code the desktop shows the user. Single-use: spent on the first successful pair. */
-  pairingCode: string
+  /**
+   * The first short pairing code the desktop shows the user. One-time: spent on the first successful pair, dead after
+   * `pairingTtlMs` or five wrong codes; then offer()/pairingCode() issue a fresh random one. Omit to have one generated.
+   */
+  pairingCode?: string
   /** How long the code stays valid after the bridge starts. Default 10 minutes. */
   pairingTtlMs?: number
   /** The relay identity keypair. Generated (extractable, keychain-style) when omitted. */
@@ -89,10 +100,13 @@ export interface RelayBridge {
   readonly room: string
   /** The daemon's X25519 public key (base64url) the phone needs to derive the shared key. */
   readonly boxPub: string
-  /** Build the QR/offer the desktop shows: relay + room + boxPub + the current pairing code. */
+  /** Build the QR/offer the desktop shows: relay + room + boxPub + the current pairing code (call pairingCode() first
+   *  to roll a spent/expired/locked code over to a fresh one). */
   offer(): PairingOffer
   /** The offer as the phone-app URL the QR encodes (`<appBaseUrl>/#d2p=…`). */
   offerUrl(appBaseUrl: string): string
+  /** The pairing code to show now (a fresh one once the previous was spent, expired or locked by wrong tries). */
+  pairingCode(): string
   /** Whether a phone has paired (a device key is registered on the daemon). */
   paired(): boolean
   /** The v1 PairInvite the shipped phone app pairs from (v1-compat path). */
@@ -117,10 +131,19 @@ export async function startRelayBridge(opts: RelayBridgeOptions): Promise<RelayB
   const mintToken = opts.mintToken ?? (() => randomBytes(32).toString('hex'))
   const keys = opts.keys ?? (await generateDevice(true))
 
-  const codeState = {
-    code: opts.pairingCode,
-    expiresAt: now() + (opts.pairingTtlMs ?? DEFAULT_PAIRING_TTL_MS),
+  const ttl = opts.pairingTtlMs ?? DEFAULT_PAIRING_TTL_MS
+  let codeState = {
+    code: opts.pairingCode ?? newPairingCode(),
+    expiresAt: now() + ttl,
     used: false,
+    failures: 0,
+  }
+  const codeLive = (): boolean =>
+    !codeState.used && codeState.failures < MAX_CODE_FAILURES && now() <= codeState.expiresAt
+  /** The code to show: the current one while it can still pair, else a fresh one. */
+  const currentCode = (): string => {
+    if (!codeLive()) codeState = { code: newPairingCode(), expiresAt: now() + ttl, used: false, failures: 0 }
+    return codeState.code
   }
   /** Scoped tokens the bridge has minted. token -> what it may do + which device it is for. */
   const tokens = new Map<string, TokenGrant>()
@@ -223,7 +246,11 @@ export async function startRelayBridge(opts: RelayBridgeOptions): Promise<RelayB
     if (req.publicKeyPem.includes('PRIVATE')) return fail('public-key-only')
     if (codeState.used) return fail('code-used')
     if (now() > codeState.expiresAt) return fail('code-expired')
-    if (req.code !== codeState.code) return fail('bad-code')
+    if (codeState.failures >= MAX_CODE_FAILURES) return fail('code-locked')
+    if (!safeEqualStr(String(req.code), codeState.code)) {
+      codeState.failures += 1
+      return fail('bad-code')
+    }
 
     const registered = opts.agentd.registerDevice(req.publicKeyPem, req.proof)
     if (!registered.ok) return fail(registered.reason)
@@ -253,6 +280,7 @@ export async function startRelayBridge(opts: RelayBridgeOptions): Promise<RelayB
     boxPub: keys.boxPub,
     offer,
     offerUrl: (appBaseUrl: string) => pairingUrl(appBaseUrl, offer()),
+    pairingCode: currentCode,
     paired: () => opts.agentd.hasDevice(),
     legacyInvite: () => legacy.invite(),
     legacyInviteToken: () => legacy.inviteToken(),
@@ -267,4 +295,11 @@ function toRpcCard(card: ApprovalCard): PairRpcCard {
     envelope: card.envelope,
     ...(card.expiresAt !== undefined ? { expiresAt: card.expiresAt } : {}),
   }
+}
+
+/** Constant-time compare of two short strings (lengths may differ). */
+function safeEqualStr(a: string, b: string): boolean {
+  const x = Buffer.from(a)
+  const y = Buffer.from(b)
+  return x.length === y.length && timingSafeEqual(x, y)
 }

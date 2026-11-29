@@ -150,6 +150,33 @@ describe('phone <-> daemon over the relay', () => {
     expect(harness.bridge.paired()).toBe(false)
   })
 
+  it('the code is one-time and dies after 5 wrong tries; a fresh code is issued for the next pairing', async () => {
+    harness = await setup()
+    const keystore = new InMemoryKeyStore()
+    for (let i = 0; i < 5; i++) {
+      const wrong = makePhone(harness, { code: String(100000 + i) })
+      expect((await pairDevice(wrong, keystore, { deviceId: wrong.deviceId })).response.reason).toContain(
+        'bad-code',
+      )
+    }
+    const late = makePhone(harness, { code: CODE })
+    const locked = await pairDevice(late, keystore, { deviceId: late.deviceId })
+    expect(locked.response.ok).toBe(false)
+    expect(locked.response.reason).toContain('code-locked')
+    expect(harness.bridge.paired()).toBe(false)
+
+    // The next code shown is fresh (6 digits, not the locked one) and pairs once.
+    const fresh = harness.bridge.pairingCode()
+    expect(fresh).toMatch(/^\d{6}$/)
+    expect(fresh).not.toBe(CODE)
+    const ok = makePhone(harness)
+    expect((await pairDevice(ok, keystore, { deviceId: ok.deviceId })).response.ok).toBe(true)
+    const again = makePhone(harness, { code: fresh })
+    expect((await pairDevice(again, keystore, { deviceId: again.deviceId })).response.reason).toContain(
+      'code-used',
+    )
+  })
+
   it('the scoped token can approve but not call admin endpoints', async () => {
     harness = await setup()
     const keystore = new InMemoryKeyStore()

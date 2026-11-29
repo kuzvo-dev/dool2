@@ -4,6 +4,7 @@
 // user opens the "watch Dool2's browser" pane. A real brain (Claude Code / Codex / the pi fork) is injected later; now a
 // scripted demo brain (demo.ts) makes the app runnable offline, which is also what the smoke screenshot captures.
 
+import { randomInt } from 'node:crypto'
 import { mkdir, writeFile } from 'node:fs/promises'
 import { homedir } from 'node:os'
 import { dirname, join } from 'node:path'
@@ -26,16 +27,19 @@ const BUILTIN_BROWSER = process.env.DOOL2_BUILTIN_BROWSER === '1'
 /** The tab the smoke run should capture (DOOL2_SMOKE_VIEW=me screenshots the phone-pairing screen). Empty = the chat. */
 const SMOKE_VIEW = process.env.DOOL2_SMOKE_VIEW ?? ''
 
-/** A short code the phone enters to pair, generated once per launch (not a secret on its own — the loopback token is
- *  the actual authorization). Shown on the pairing screen so the phone and PC confirm they mean the same session. */
-const PAIRING_CODE = SMOKE
-  ? '428 155'
-  : String(Math.floor(100_000 + Math.random() * 900_000)).replace(/(\d{3})(\d{3})/, '$1 $2')
+/** The first short code the phone enters to pair, from the OS CSPRNG. One-time, 10 minutes, five tries: the relay
+ *  bridge spends it on the first pairing and then issues fresh ones (shown via relayBridge.pairingCode()). */
+const PAIRING_CODE = SMOKE ? '428 155' : spacedCode(String(randomInt(0, 1_000_000)).padStart(6, '0'))
 /** The code without the display space — what the phone actually sends and the relay bridge checks. */
 const PAIRING_DIGITS = PAIRING_CODE.replace(/\D/g, '')
 /** The relay to reach phones through. Set DOOL2_RELAY to a reachable relay to turn the QR into a working one; without
  *  it the screen shows the code and (in smoke) a sample QR, but no live relay connection is opened. */
 const RELAY_URL = process.env.DOOL2_RELAY ?? ''
+
+/** A 6-digit code as the pairing screen shows it: two groups of three. */
+function spacedCode(digits: string): string {
+  return digits.replace(/(\d{3})(\d{3})/, '$1 $2')
+}
 
 function uiLang(): Lang {
   const first = app.getPreferredSystemLanguages()[0]?.toLowerCase() ?? ''
@@ -189,6 +193,8 @@ function registerIpc(): void {
   // (from the outbound relay bridge); in the smoke run a sample offer stands in so the screenshot shows a QR offline.
   ipcMain.handle('dool2:pairing', async () => {
     const paired = relayBridge?.paired() ?? session?.agentd.hasDevice() ?? false
+    // Read the code first: it rolls a spent, expired or locked code over, so the QR below carries the same one.
+    const code = relayBridge ? spacedCode(relayBridge.pairingCode()) : PAIRING_CODE
     const offerUrl = pairingOfferUrl()
     const qrSvg = offerUrl ? await qrSvgFor(offerUrl) : undefined
     // The v1-compat QR for the ALREADY-INSTALLED phone app: the bare base64url(JSON) PairInvite its scanner reads (no
@@ -196,7 +202,7 @@ function registerIpc(): void {
     const legacyToken = legacyInviteToken()
     const legacyQrSvg = legacyToken ? await qrSvgFor(legacyToken) : undefined
     return {
-      code: PAIRING_CODE,
+      code,
       paired,
       ...(offerUrl ? { offerUrl } : {}),
       ...(qrSvg ? { qrSvg } : {}),

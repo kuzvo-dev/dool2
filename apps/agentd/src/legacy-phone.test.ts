@@ -188,16 +188,21 @@ interface Harness {
   phone: V1Phone
 }
 
-async function setup(brain: Brain = clickBrain('e2')): Promise<Harness> {
+async function setup(
+  brain: Brain = clickBrain('e2'),
+  extra: Partial<ConstructorParameters<typeof Agentd>[0]> = {},
+  now?: () => number,
+): Promise<Harness> {
   const pc = await generateDevice(true)
   const bridges = payBridges()
-  const agentd = new Agentd({ brain, bridges, level: 'ask' })
+  const agentd = new Agentd({ brain, bridges, level: 'ask', ...extra })
   const link = new LegacyPhoneLink({
     keys: pc,
     agentd,
     secret: SECRET,
     relayUrl: 'https://relay.example.com',
     pcName: 'Dool2 PC',
+    ...(now ? { now } : {}),
     send: (env) => phone.outbox.push(env),
   })
   const phone = new V1Phone(link, pc.id, pc.boxPub)
@@ -292,8 +297,8 @@ describe('v1-compat phone link', () => {
     expect(h.agentd.isApproved(hash)).toBe(true)
   })
 
-  it('verifies the Ed25519 pairing-key fallback when no chip keys are registered', async () => {
-    await h.phone.pair() // no registerApproveKeys → the pairing key is the only approval key
+  it('a phone with no chip keys cannot approve a payment with its software pairing key', async () => {
+    await h.phone.pair() // no registerApproveKeys -> only the software pairing key
     const res = await h.agentd.send('pay for the order')
     const card = res.approvalsNeeded[0]
     if (!card) throw new Error('expected a pending pay approval')
@@ -302,10 +307,69 @@ describe('v1-compat phone link', () => {
       (m): m is Extract<PcToPhone, { kind: 'approval' }> => m.kind === 'approval',
     )
     if (!announced) throw new Error('expected an announced approval view')
-    const view = announced.approval
-    // key omitted → the daemon verifies the Ed25519 pairing-key text signature.
-    await h.phone.decide(view, 'approve', await h.phone.signEd25519(view, 'approve'))
-    expect(h.agentd.isApproved(card.hash)).toBe(true)
+    await h.phone.decide(
+      announced.approval,
+      'approve',
+      await h.phone.signEd25519(announced.approval, 'approve'),
+    )
+    expect(h.agentd.isApproved(card.hash)).toBe(false)
+  })
+
+  it('verifies the Ed25519 pairing-key fallback for a non-payment approval when no chip keys are registered', async () => {
+    const c = await setup(clickBrain('e2'), { classify: () => ({ tier: 'contact' }) })
+    await c.phone.pair()
+    const res = await c.agentd.send('send the message')
+    const card = res.approvalsNeeded[0]
+    if (!card) throw new Error('expected a pending contact approval')
+    await c.link.announceApproval(card)
+    const announced = (await c.phone.received()).find(
+      (m): m is Extract<PcToPhone, { kind: 'approval' }> => m.kind === 'approval',
+    )
+    if (!announced) throw new Error('expected an announced approval view')
+    expect(announced.approval.kind).not.toBe('money')
+    await c.phone.decide(
+      announced.approval,
+      'approve',
+      await c.phone.signEd25519(announced.approval, 'approve'),
+    )
+    expect(c.agentd.isApproved(card.hash)).toBe(true)
+  })
+})
+
+describe('v1 pairing secret is one-time', () => {
+  it('is spent by the first pairing; the next invite carries a fresh secret', async () => {
+    const h = await setup()
+    expect(h.link.invite().s).toBe(SECRET)
+    await h.phone.pair()
+    expect(h.link.paired()).toBe(true)
+    const next = h.link.invite().s
+    expect(next).not.toBe(SECRET)
+    expect(Buffer.from(next, 'base64url').length).toBe(24)
+  })
+
+  it('a reused secret pairs nobody', async () => {
+    const h = await setup()
+    await h.phone.pair()
+    const other = new V1Phone(h.link, h.link.invite().pc, h.link.invite().k)
+    await other.init()
+    await other.pair(SECRET)
+    expect(h.phone.outbox.some((env) => env.to === other.keys.id)).toBe(false)
+  })
+
+  it('expires after 10 minutes', async () => {
+    let clock = 1_000_000
+    const h = await setup(clickBrain('e2'), {}, () => clock)
+    clock += 10 * 60_000 + 1
+    await h.phone.pair()
+    expect(h.link.paired()).toBe(false)
+  })
+
+  it('dies after 5 wrong secrets, even if the right one comes next', async () => {
+    const h = await setup()
+    for (let i = 0; i < 5; i++) await h.phone.pair(`wrong-${i}`)
+    await h.phone.pair(SECRET)
+    expect(h.link.paired()).toBe(false)
+    expect(h.link.invite().s).not.toBe(SECRET)
   })
 })
 
