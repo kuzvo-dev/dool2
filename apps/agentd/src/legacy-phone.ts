@@ -326,6 +326,13 @@ export class LegacyPhoneLink {
     const b = Buffer.from(this.#secret)
     if (a.length !== b.length || !timingSafeEqual(a, b)) return
     if ((await deviceId(msg.signPub)) !== env.from) return
+    // A different key than the one already paired would replace the key that signs payments. The shipped v1 app cannot
+    // send a device-change proof, so a second/replacement phone is refused here; re-pairing the same phone is fine.
+    const registered = this.#agentd.registerDevice(msg.signPub)
+    if (!registered.ok) {
+      this.#log(`v1 pairing refused: ${registered.reason}`)
+      return
+    }
 
     const phone: LegacyPhone = {
       id: env.from,
@@ -333,10 +340,9 @@ export class LegacyPhoneLink {
       boxPub: env.pub,
       signPub: msg.signPub,
     }
+    // The raw Ed25519 device key was registered with the daemon above (converted to SPKI PEM there) so hasDevice() is
+    // true and the v2 paths stay uniform. The v1 phone's own approvals ride its secure-chip keys, verified here.
     this.#phones.set(phone.id, phone)
-    // Register the raw Ed25519 device key with the daemon (converted to SPKI PEM there) so hasDevice() is true and the
-    // v2 paths stay uniform. The v1 phone's own approvals ride its secure-chip keys, verified here, not this key.
-    this.#agentd.registerDevice(msg.signPub)
     this.#log(`v1 phone paired: ${phone.name} (${phone.id.slice(0, 8)}…)`)
     await this.#send2(phone, { kind: 'paired', pcName: this.#pcName })
     await this.#sendState(phone)

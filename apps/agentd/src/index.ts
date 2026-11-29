@@ -11,11 +11,13 @@ export {
   type CapUpdateResult,
   envelopeHash,
   type FullAutoConsent,
+  type RegisterDeviceResult,
   type Reviewer,
   type ReviewInput,
   type ReviewVerdict,
   type SendOptions,
   type SendResult,
+  type SetCapResult,
   type SetLevelResult,
   type SignedCapUpdate,
 } from './agentd.js'
@@ -30,6 +32,14 @@ export {
   demoBrain,
 } from './brain-config.js'
 export { type BuildBridgesOptions, type BuiltBridges, buildHostBridges } from './bridges.js'
+export {
+  type DeviceChangeEnvelope,
+  type DeviceChangeProof,
+  deviceKeyHash,
+  newDeviceChangeEnvelope,
+  signDeviceChange,
+  verifyDeviceChange,
+} from './device-change.js'
 export { type HttpServerOptions, type RunningHttpServer, startHttpServer } from './http.js'
 export {
   keywordsFromMessage,

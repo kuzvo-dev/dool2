@@ -225,7 +225,8 @@ export async function startRelayBridge(opts: RelayBridgeOptions): Promise<RelayB
     if (now() > codeState.expiresAt) return fail('code-expired')
     if (req.code !== codeState.code) return fail('bad-code')
 
-    opts.agentd.registerDevice(req.publicKeyPem)
+    const registered = opts.agentd.registerDevice(req.publicKeyPem, req.proof)
+    if (!registered.ok) return fail(registered.reason)
     codeState.used = true
     const token = mintToken()
     tokens.set(token, { caps: new Set(PHONE_SCOPE), device: req.deviceId })

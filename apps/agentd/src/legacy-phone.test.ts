@@ -237,6 +237,18 @@ describe('v1-compat phone link', () => {
     expect(msgs.map((m) => m.kind)).toContain('state')
   })
 
+  it('refuses a second v1 phone once one is paired (it cannot prove the paired key agreed)', async () => {
+    await h.phone.pair()
+    const second = new V1Phone(h.link, h.link.invite().pc, h.link.invite().k)
+    await second.init()
+    await second.pair()
+    // the link (whose sends all land in the first phone's outbox) never answered the second phone
+    expect(h.phone.outbox.some((env) => env.to === second.keys.id)).toBe(false)
+    // the first phone is still the one paired; it can re-pair itself
+    await h.phone.pair()
+    expect(h.link.paired()).toBe(true)
+  })
+
   it('rejects a wrong pairing secret (no device registered)', async () => {
     // The phone echoes a secret that does not match the invite's.
     await h.phone.pair('a-wrong-secret')

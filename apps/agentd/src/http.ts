@@ -3,10 +3,11 @@
 // drive it. Endpoints:
 //
 //   GET  /health                      -> { ok: true }                      (no token)
-//   POST /pair { deviceId, publicKeyPem, label?, pairedAt } -> PairResponse. Registers the phone's device PUBLIC key so
-//                                               later approvals can be verified. Transfers only the public key; a body
-//                                               carrying a private key is refused. This is the network half of
-//                                               @dool2/phone pairDevice (DeviceRegistrar).
+//   POST /pair { deviceId, publicKeyPem, label?, pairedAt, proof? } -> PairResponse. Registers the phone's device
+//                                               PUBLIC key so later approvals can be verified. Transfers only the public
+//                                               key; a body carrying a private key is refused. Once a phone is paired, a
+//                                               different key needs `proof`, signed by the paired key (device-change.ts).
+//                                               This is the network half of @dool2/phone pairDevice (DeviceRegistrar).
 //   POST /message { message, url?, level?, approved? }  -> SSE stream of turn events, one `data:` JSON object per
 //                                               event, then a final `event: result` with the SendResult summary.
 //                                               `approved` is the envelope hashes already signed via /approve, so the
@@ -88,10 +89,10 @@ async function handle(
   if (!tokenOk(req, opts.token)) return void sendJson(res, 401, { error: 'unauthorized' })
 
   // Pairing (ADR 0043/0047): the phone registers its device PUBLIC key so the daemon can verify later signatures. The
-  // body is a @dool2/phone PairRequest; only the public key is used. The token + Host/Origin checks above already gate
-  // this like every other endpoint (a first-registration pairing code is not part of the pairing module's shapes, so
-  // the loopback bearer token is the authorization). A private key in the body is refused outright — pairing is
-  // public-key only.
+  // body is a @dool2/phone PairRequest; only the public key is used. The token + Host/Origin checks above gate the
+  // FIRST registration. After that the token is not enough: Agentd.registerDevice refuses a different key unless the
+  // body carries a device-change proof signed by the paired key. A private key in the body is refused outright —
+  // pairing is public-key only.
   if (req.method === 'POST' && path === '/pair') {
     const body = await readJson(req)
     const publicKeyPem = typeof body.publicKeyPem === 'string' ? body.publicKeyPem : undefined
@@ -101,9 +102,14 @@ async function handle(
     if (publicKeyPem.includes('PRIVATE')) {
       return void sendJson(res, 400, { ok: false, reason: 'pairing transfers only the public key' })
     }
-    opts.agentd.registerDevice(publicKeyPem)
+    const proof =
+      body.proof && typeof body.proof === 'object'
+        ? (body.proof as Parameters<Agentd['registerDevice']>[1])
+        : undefined
     const deviceId = typeof body.deviceId === 'string' ? body.deviceId : '(unnamed)'
-    log(`paired device ${deviceId}`)
+    const result = opts.agentd.registerDevice(publicKeyPem, proof)
+    log(`pair device ${deviceId} -> ${result.ok ? (result.replaced ? 'replaced' : 'ok') : result.reason}`)
+    if (!result.ok) return void sendJson(res, 403, result)
     return void sendJson(res, 200, { ok: true })
   }
 
@@ -143,7 +149,8 @@ async function handle(
     return void sendJson(res, 200, opts.agentd.spending())
   }
 
-  // Spending cap: onboarding sets it unsigned ({ cap }); a later change requires a phone-signed update ({ update }).
+  // Spending cap: onboarding sets it unsigned ({ cap }), and lowering it later needs no signature either; raising it
+  // (or changing its period) after a phone paired requires a phone-signed update ({ update }).
   if (req.method === 'POST' && path === '/spending-cap') {
     const body = await readJson(req)
     if (body.update && typeof body.update === 'object') {
@@ -155,7 +162,12 @@ async function handle(
     if (!cap || typeof cap.amountKrw !== 'number' || (cap.period !== 'day' && cap.period !== 'month')) {
       return void sendJson(res, 400, { error: 'cap { amountKrw: number, period: day|month } is required' })
     }
-    opts.agentd.setSpendingCap({ amountKrw: cap.amountKrw, period: cap.period })
+    if (!Number.isFinite(cap.amountKrw) || cap.amountKrw < 0) {
+      return void sendJson(res, 400, { error: 'cap.amountKrw must be a non-negative number' })
+    }
+    const set = opts.agentd.setSpendingCap({ amountKrw: cap.amountKrw, period: cap.period })
+    log(`setSpendingCap -> ${set.ok ? 'ok' : set.reason}`)
+    if (!set.ok) return void sendJson(res, 403, set)
     return void sendJson(res, 200, { ok: true, ...opts.agentd.spending() })
   }
 

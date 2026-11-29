@@ -99,6 +99,12 @@ export interface PairReq {
   /** The device public key (SPKI Ed25519 PEM) the daemon stores and verifies approvals against. */
   publicKeyPem: string
   label?: string
+  /**
+   * Needed once a phone is already paired and this is a DIFFERENT key: a device change signed by the paired phone's
+   * key over the new key (`{ envelope: { newKeyHash, nonce, createdAt }, signature }`, see @dool2/agentd
+   * device-change.ts). The daemon refuses to replace the paired key without it.
+   */
+  proof?: { envelope: { newKeyHash: string; nonce: string; createdAt: number }; signature: string }
 }
 
 /** Read the cards awaiting a signature. Needs a scoped token with the `pending` capability. */
