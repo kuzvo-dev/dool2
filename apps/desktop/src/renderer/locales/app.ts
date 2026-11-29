@@ -39,6 +39,25 @@ export interface ReviewText {
   discarded: (name: string) => string
 }
 
+/** Copy for "what Dool2 knows" (ADR 0061), the memory list folded under 나의 두리. */
+export interface MemoryText {
+  title: string
+  intro: string
+  empty: string
+  kinds: Record<'fact' | 'done' | 'pref', string>
+  /** The meta line under a row: where from, as-of, when seen. */
+  from: (source: string) => string
+  asOf: (day: string) => string
+  seen: (day: string) => string
+  said: (day: string) => string
+  nextCheck: (day: string) => string
+  ended: string
+  watching: string
+  notWatching: string
+  remove: string
+  removed: (what: string) => string
+}
+
 export interface AppText {
   /** Brand + nav. */
   brandSmall: string
@@ -76,6 +95,8 @@ export interface AppText {
   levels: Record<'ask' | 'auto' | 'full', { name: string; desc: string }>
   /** The review panel (folded under 나의 두리). */
   review: ReviewText
+  /** What Dool2 knows (ADR 0061), folded under 나의 두리. */
+  memory: MemoryText
   /** The "폰 연결" pairing screen (ADR 0047): pair a phone to approve payments/sends. */
   pair: {
     title: string
@@ -139,6 +160,23 @@ const KO: AppText = {
     ask: { name: '허락받기', desc: '일마다 먼저 물어보고 나서 해요.' },
     auto: { name: '자동', desc: '웬만한 일은 알아서 하고, 돈 드는 일만 물어봐요.' },
     full: { name: '완전 자동', desc: '정해 둔 한도 안에서 끝까지 알아서 해요. 폰 승인이 필요해요.' },
+  },
+  memory: {
+    title: '두리가 아는 것',
+    intro:
+      '로그인해서 본 내용, 두리가 해 둔 일, 내가 말한 바람이에요. 이 컴퓨터에만 있어요. 지우면 다시 쓰지 않아요.',
+    empty: '아직 기억한 게 없어요.',
+    kinds: { fact: '본 내용', done: '해 둔 일', pref: '내가 한 말' },
+    from: (source) => `${source}에서`,
+    asOf: (day) => `${day} 기준`,
+    seen: (day) => `${day}에 봤어요`,
+    said: (day) => `${day}에 말했어요`,
+    nextCheck: (day) => `${day}에 다시 볼게요`,
+    ended: '끝났어요',
+    watching: '챙기는 중',
+    notWatching: '안 챙겨요',
+    remove: '지우기',
+    removed: (what) => `'${what}'을(를) 지웠어요.`,
   },
   review: {
     title: '새 스킬 초안 검수',
@@ -227,6 +265,23 @@ const EN: AppText = {
     ask: { name: 'Ask first', desc: 'Checks with you before each task.' },
     auto: { name: 'Auto', desc: 'Handles the everyday things, asks only when money is involved.' },
     full: { name: 'Full auto', desc: 'Finishes on its own within a set limit. Needs phone approval.' },
+  },
+  memory: {
+    title: 'What Dool2 knows',
+    intro:
+      'What Dool2 saw after logging in, what it did for you, and what you told it. It stays on this computer. Delete a line and Dool2 will not use it again.',
+    empty: 'Nothing remembered yet.',
+    kinds: { fact: 'Seen', done: 'Done for you', pref: 'Your words' },
+    from: (source) => `from ${source}`,
+    asOf: (day) => `as of ${day}`,
+    seen: (day) => `seen ${day}`,
+    said: (day) => `you said it ${day}`,
+    nextCheck: (day) => `next look ${day}`,
+    ended: 'ended',
+    watching: 'Looking after it',
+    notWatching: 'Not looking after it',
+    remove: 'Delete',
+    removed: (what) => `Deleted '${what}'.`,
   },
   review: {
     title: 'Review new site-skill drafts',

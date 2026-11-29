@@ -27,6 +27,7 @@ import { demoBrain } from './demo.js'
 import { demoDraftsSnapshot } from './locales/drafts-demo.js'
 import { demoHandoff } from './locales/handoff-demo.js'
 import { mainText } from './locales/main.js'
+import { demoMemory } from './locales/memory-demo.js'
 import { createSession, type Session } from './session.js'
 
 const here = dirname(fileURLToPath(import.meta.url))
@@ -321,6 +322,16 @@ function registerIpc(): void {
   // agentd (and the HTTP daemon's POST routes) so an approved draft is written out as an active local skill and a
   // discarded one is dropped. Until then these are no-ops that report `wired: false`; the renderer still removes the
   // card optimistically so the panel stays usable. This never mutates agentd.
+  // What Dool2 knows (ADR 0061): the same ledger the `memory` tool uses. The smoke run shows demo lines.
+  let smokeMemory = SMOKE ? demoMemory(uiLang()) : []
+  ipcMain.handle('dool2:memory', () => (SMOKE ? smokeMemory : (session?.agentd.memory() ?? [])))
+  ipcMain.handle('dool2:forget-memory', (_e, id: string) => {
+    if (SMOKE) {
+      smokeMemory = smokeMemory.filter((e) => e.id !== id)
+      return true
+    }
+    return session?.agentd.forget(String(id)) ?? false
+  })
   ipcMain.handle('dool2:approve-draft', (_e, _id: string) => ({ ok: true, wired: false }))
   ipcMain.handle('dool2:discard-draft', (_e, _id: string) => ({ ok: true, wired: false }))
 }
@@ -340,7 +351,11 @@ async function smoke(w: BrowserWindow): Promise<void> {
   await mkdir(out, { recursive: true })
   const img = await w.webContents.capturePage()
   const name =
-    SMOKE_VIEW === 'me' ? 'smoke-pair.png' : SMOKE_VIEW === 'handoff' ? 'smoke-handoff.png' : 'smoke.png'
+    SMOKE_VIEW === 'me'
+      ? 'smoke-pair.png'
+      : SMOKE_VIEW === 'handoff' || SMOKE_VIEW === 'memory'
+        ? `smoke-${SMOKE_VIEW}.png`
+        : 'smoke.png'
   await writeFile(join(out, name), img.toPNG())
   console.log(`DOOL2_SMOKE ${ready}`)
   await session?.close()

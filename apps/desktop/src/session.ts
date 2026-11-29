@@ -89,6 +89,7 @@ export function createSession(opts: SessionOptions): Session {
     brain: opts.brain,
     bridges,
     level: opts.level ?? 'ask',
+    ...(store ? { memory: store.memoryStore() } : {}),
     ...(deviceKey ? { devicePublicKeyPem: deviceKey } : {}),
     ...(store ? { onDeviceKey: (pem: string) => store.saveDeviceKey(pem) } : {}),
   })
