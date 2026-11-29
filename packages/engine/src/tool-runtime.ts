@@ -33,7 +33,12 @@ import {
   type TargetDescription,
 } from '@dool2/sandbox'
 import { maskSecretsInText } from '@dool2/vault'
-import { type ActionClassifier, defaultClassify, type SafeWritePolicy } from './classify.js'
+import {
+  type ActionClassifier,
+  defaultClassify,
+  type RefinedAction,
+  type SafeWritePolicy,
+} from './classify.js'
 import { isSubmitKey } from './effects.js'
 import { type MemoryToolContext, runMemoryTool } from './memory.js'
 
@@ -102,6 +107,13 @@ export interface ToolRuntimeOptions {
    * check for prefs). Omitted → the `memory` tool says no ledger is attached.
    */
   memory?: Omit<MemoryToolContext, 'now'>
+  /**
+   * A narrower rule on top of the gate (an explore sub-agent's read-only scope, ADR 0062): a reason refuses the action
+   * before the gate weighs it; the code sees a rejection that says why.
+   */
+  restrict?: (action: GatedAction, refined: RefinedAction) => string | undefined
+  /** Runs a `task` call (sub-agents, ADR 0062). Omitted → the tool says sub-agents are not available here. */
+  task?: ToolHandler
 }
 
 /** The page node an acting call targeted, as the latest snapshot named it, and the page it was on. */
@@ -234,6 +246,17 @@ export function createToolRuntime(opts: ToolRuntimeOptions): ToolRuntime {
       ...(opts.isSafeWrite !== undefined ? { isSafeWrite: opts.isSafeWrite } : {}),
     })
     if (action.target?.kind === 'page-ref' && action.target.method === 'type') focusRef = action.target.ref
+    const refused = opts.restrict?.(action, refined)
+    if (refused !== undefined) {
+      gateDecisions.push({
+        label: action.label,
+        tier: refined.tier,
+        decision: 'block',
+        reason: `restricted: ${refused}`,
+        allowed: false,
+      })
+      throw new Error(`Refused "${action.label}": ${refused}.`)
+    }
     const ctx = {
       ...(refined.amountKrw !== undefined ? { amountKrw: refined.amountKrw } : {}),
       ...(refined.merchantKnown !== undefined ? { merchantKnown: refined.merchantKnown } : {}),
@@ -368,7 +391,13 @@ export function createToolRuntime(opts: ToolRuntimeOptions): ToolRuntime {
           content: `Requested a phone signature for: ${fieldOf(call.args, 'label') ?? stringify(call.args)}`,
         }
       case 'task':
-        return { id: call.id, content: `Noted task: ${fieldOf(call.args, 'title') ?? stringify(call.args)}` }
+        if (opts.task) return opts.task(call)
+        return {
+          id: call.id,
+          content:
+            'Sub-agents are not available here, so nothing was started. The work can be done directly with the code tool.',
+          isError: true,
+        }
       case 'memory': {
         if (!opts.memory) {
           return {

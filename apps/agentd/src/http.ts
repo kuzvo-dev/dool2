@@ -21,6 +21,8 @@
 //   POST /memory { kind, what, value, source?, nextCheckAt? } -> add/replace a line the person wrote
 //   POST /memory/watch { id, watch }  -> whether the proactive check looks after a done line
 //   DELETE /memory/<id>               -> delete a line
+//   GET  /tasks                       -> background task sessions (ADR 0062): status and the report each ended with
+//   POST /tasks/cancel { id }         -> cancel a running background task
 //
 // Streaming uses Server-Sent Events: each AgentdEvent is written as it is emitted, so a client (the desktop app, or a
 // phone watching) sees text and tool calls live. Secrets never appear in any event or response.
@@ -124,6 +126,17 @@ async function handle(
   // The learn-by-watching review surface: the review-pending site-skill drafts + the library KPIs for the dashboard.
   if (req.method === 'GET' && path === '/drafts') {
     return void sendJson(res, 200, { drafts: opts.agentd.drafts(), coverage: opts.agentd.coverage() })
+  }
+
+  // Background task sessions (ADR 0062).
+  if (req.method === 'GET' && path === '/tasks') {
+    return void sendJson(res, 200, { tasks: opts.agentd.tasks() })
+  }
+  if (req.method === 'POST' && path === '/tasks/cancel') {
+    const body = await readJson(req)
+    if (typeof body.id !== 'string') return void sendJson(res, 400, { error: 'id is required' })
+    const ok = opts.agentd.cancelTask(body.id)
+    return void sendJson(res, ok ? 200 : 404, { ok })
   }
 
   // What Dool2 knows (ADR 0061): the memory screen and the `memory` tool share this ledger.

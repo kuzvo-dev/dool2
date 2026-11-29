@@ -8,6 +8,7 @@ export {
   type AgentdOptions,
   type ApprovalCard,
   type ApproveResult,
+  type BackgroundTask,
   type CapUpdateResult,
   envelopeHash,
   type FullAutoConsent,

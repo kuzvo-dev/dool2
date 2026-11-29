@@ -38,18 +38,24 @@ import {
   createSideJobs,
   defaultClassify,
   type EngineSkill,
+  formatSubResult,
   type GateDecisionLog,
   InMemoryMemoryStore,
   type MemoryEntry,
   type MemoryRetriever,
   type MemoryStore,
   type MemoryWrite,
+  type Message,
   type ProgressPhase,
   type RecipeEvent,
   type RefinedAction,
   RunController,
   runTurn,
   type StatusItem,
+  subAgentBrief,
+  type TaskKind,
+  type TaskSpec,
+  type TaskTab,
   type TranscriptItem,
   type TurnResult,
 } from '@dool2/engine'
@@ -154,6 +160,19 @@ export type AgentdEvent =
       reason: string
       why: HandoffWhy
       outcome?: HandoffEnd['outcome']
+    }
+  /**
+   * A sub-agent started or ended (ADR 0062). `background` tasks run as their own task session; their end arrives
+   * through `onBackground` with the summary, and the summary also rides into the next turn as an agent report.
+   */
+  | {
+      type: 'task'
+      id: string
+      kind: TaskKind
+      phase: 'start' | 'end' | 'background'
+      goal: string
+      stop?: 'done' | 'error' | 'aborted'
+      summary?: string
     }
   /** Lines of what Dool2 knows that were put in front of the request (ADR 0061), by id. */
   | { type: 'memory'; ids: string[] }
@@ -283,6 +302,24 @@ export interface AgentdOptions {
   memory?: MemoryStore
   /** Replaces the local keyword ranking (an embedding engine). */
   memoryRetriever?: MemoryRetriever
+  /** A hidden tab of its own for each sub-agent (ADR 0062). Omitted → sub-agents share the session's bridges. */
+  openTab?: () => Promise<TaskTab>
+  /** The brain a sub-agent runs on (a resident brain should hand out a fresh one). Omitted → the session's brain. */
+  subBrain?: (kind: TaskKind) => Brain
+  /** Events of background task sessions, which outlive the turn that started them (ADR 0062). */
+  onBackground?: (event: AgentdEvent) => void
+}
+
+/** A background task session (ADR 0062), as the task list shows it. */
+export interface BackgroundTask {
+  id: string
+  kind: TaskKind
+  goal: string
+  status: 'running' | 'done' | 'error' | 'aborted'
+  startedAt: number
+  endedAt?: number
+  /** The report it ended with (tagged as from another agent). */
+  summary?: string
 }
 
 /** The phone-signed one-time consent that unlocks full-auto: the exact envelope the phone signed plus its signature. */
@@ -395,9 +432,20 @@ export class Agentd {
   readonly #handoff: HandoffController
   readonly #memory: MemoryStore
   readonly #memoryRetriever: MemoryRetriever | undefined
+  readonly #openTab: AgentdOptions['openTab']
+  readonly #subBrain: AgentdOptions['subBrain']
+  readonly #onBackground: (event: AgentdEvent) => void
+  /** Background task sessions (ADR 0062) and their controllers. */
+  readonly #tasks = new Map<string, BackgroundTask & { controller: RunController; done: Promise<void> }>()
+  /** Reports of finished background tasks, put in front of the next request. */
+  readonly #reports: string[] = []
+  #taskSeq = 0
 
   constructor(opts: AgentdOptions) {
     this.#recipes = opts.recipes
+    this.#openTab = opts.openTab
+    this.#subBrain = opts.subBrain
+    this.#onBackground = opts.onBackground ?? (() => {})
     this.#memory = opts.memory ?? new InMemoryMemoryStore()
     this.#memoryRetriever = opts.memoryRetriever
     this.#brain = opts.brain
@@ -677,6 +725,97 @@ export class Agentd {
     return true
   }
 
+  // --- background task sessions (ADR 0062) -------------------------------------------------------------------------
+
+  /** Every background task session, newest first. */
+  tasks(): BackgroundTask[] {
+    return [...this.#tasks.values()]
+      .map(({ controller: _c, done: _d, ...t }) => t)
+      .sort((a, b) => b.startedAt - a.startedAt)
+  }
+
+  /** Cancel a running background task. */
+  cancelTask(id: string): boolean {
+    const t = this.#tasks.get(id)
+    if (!t || t.status !== 'running') return false
+    t.controller.abort()
+    return true
+  }
+
+  /** Wait for a background task to end (tests, shutdown). */
+  async taskDone(id: string): Promise<void> {
+    await this.#tasks.get(id)?.done
+  }
+
+  /** Start a background task session: a sub-agent turn of its own that does not hold up the conversation. */
+  #startBackground(spec: TaskSpec, context: readonly Message[], level: AutonomyLevel): string {
+    const id = `bg${++this.#taskSeq}`
+    const controller = new RunController()
+    const startedAt = this.#now()
+    const emit = this.#onBackground
+    const run = async (): Promise<void> => {
+      const tab = await this.#openTab?.().catch(() => undefined)
+      let stop: 'done' | 'error' | 'aborted' = 'error'
+      let summary = ''
+      try {
+        const result = await runTurn(
+          {
+            brain: this.#subBrain?.(spec.kind) ?? this.#brain,
+            bridges: tab?.bridges ?? this.#bridges,
+            skills: this.#skills,
+            level,
+            classify: this.#classify ?? this.#daemonClassify(undefined),
+            sideJobs: this.#sideJobs,
+            finishCheck: false,
+            subAgent: { kind: spec.kind, id },
+            memory: { store: this.#memory },
+            ...(this.#model !== undefined ? { model: this.#model } : {}),
+          },
+          {
+            message: subAgentBrief(spec.kind, spec.goal),
+            ...(spec.kind === 'work' ? { fork: context } : {}),
+            controller,
+          },
+        )
+        stop = result.stop
+        const texts = result.transcript.filter((t) => t.kind === 'text') as { text: string }[]
+        const approvals = result.approvals.filter((a) => a.status === 'approvalNeeded')
+        for (const outcome of approvals)
+          emit({ type: 'approvalNeeded', card: this.#registerApproval(outcome) })
+        summary = formatSubResult(id, spec.kind, {
+          summary: texts.at(-1)?.text ?? '',
+          stop,
+          approvalsNeeded: approvals.map((a) => a.label),
+          questions: [],
+        })
+      } catch (err) {
+        summary = formatSubResult(id, spec.kind, {
+          summary: `It failed: ${err instanceof Error ? err.message : String(err)}`,
+          stop: 'error',
+          approvalsNeeded: [],
+          questions: [],
+        })
+      } finally {
+        await tab?.close().catch(() => {})
+      }
+      const task = this.#tasks.get(id)
+      if (task) Object.assign(task, { status: stop, endedAt: this.#now(), summary })
+      this.#reports.push(summary)
+      emit({ type: 'task', id, kind: spec.kind, phase: 'end', goal: spec.goal, stop, summary })
+    }
+    const done = run()
+    this.#tasks.set(id, {
+      id,
+      kind: spec.kind,
+      goal: spec.goal,
+      status: 'running',
+      startedAt,
+      controller,
+      done,
+    })
+    return id
+  }
+
   /**
    * Run one turn. The engine drives the brain, the code hand, and the gate; Agentd then turns each `approvalNeeded`
    * into a signable ActionEnvelope + PendingApproval and streams every event through `onEvent`.
@@ -715,6 +854,8 @@ export class Agentd {
 
     const controller = new RunController()
     this.#run = controller
+    // Reports of background tasks that finished since the last turn (ADR 0062), tagged as from another agent.
+    const reports = this.#reports.splice(0)
     let result: TurnResult
     try {
       result = await runTurn(
@@ -731,6 +872,12 @@ export class Agentd {
             store: this.#memory,
             ...(this.#memoryRetriever ? { retriever: this.#memoryRetriever } : {}),
           },
+          tasks: {
+            ...(this.#openTab ? { openTab: this.#openTab } : {}),
+            ...(this.#subBrain ? { brainFor: this.#subBrain } : {}),
+            background: (spec, context) => this.#startBackground(spec, context, level),
+            cancel: (id) => this.cancelTask(id),
+          },
           ...(this.#model !== undefined ? { model: this.#model } : {}),
           ...(approvedForTurn.length > 0 ? { approved: approvedForTurn } : {}),
           ...(this.#approvalTtlMs !== undefined ? { approvalTtlMs: this.#approvalTtlMs } : {}),
@@ -740,6 +887,7 @@ export class Agentd {
           message,
           ...(opts.url !== undefined ? { url: opts.url } : {}),
           ...(opts.history !== undefined ? { history: opts.history } : {}),
+          ...(reports.length > 0 ? { agentReports: reports } : {}),
           controller,
           // Stream each item as it happens, so a client shows live progress instead of a dump at turn end.
           onEvent: (item) => emit(toTranscriptEvent(item)),
@@ -1075,6 +1223,15 @@ function toTranscriptEvent(item: TranscriptItem | StatusItem): AgentdEvent {
     }
     case 'memory':
       return { type: 'memory', ids: item.ids }
+    case 'task':
+      return {
+        type: 'task',
+        id: item.id,
+        kind: item.taskKind,
+        phase: item.phase,
+        goal: item.goal,
+        ...(item.stop !== undefined ? { stop: item.stop } : {}),
+      }
     case 'turn_end':
       return { type: 'turn_end', stop: item.stop === 'tool' ? 'done' : item.stop }
   }

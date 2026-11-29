@@ -31,7 +31,14 @@ export type {
   TurnRequest,
   TurnResult,
 } from './engine.js'
-export { defaultIsSequentialTool, Engine, runBatch, runTurn, steeringNote } from './engine.js'
+export {
+  agentReportBlock,
+  defaultIsSequentialTool,
+  Engine,
+  runBatch,
+  runTurn,
+  steeringNote,
+} from './engine.js'
 export type { FinishCheckOptions, FinishVerdict, TaskContract } from './finish-check.js'
 export {
   ASK_REASONS,
@@ -93,6 +100,17 @@ export { scriptedBrain } from './scripted-brain.js'
 export type { SideJobOptions, SideJobRequest, SideJobs } from './side-jobs.js'
 export { createSideJobs, parseJsonObject } from './side-jobs.js'
 export { skillExtrasSection, skillPrelude, withSkillRisk } from './skill-hand.js'
+export type { SubRunResult, TaskHost, TaskKind, TaskSpec, TaskTab } from './subagents.js'
+export {
+  exploreRestriction,
+  formatSubResult,
+  fromAgentTag,
+  MAX_SUMMARY,
+  parseTaskArgs,
+  siteKey,
+  subAgentBrief,
+  TaskSlots,
+} from './subagents.js'
 export type {
   ApprovalOutcome,
   CodeRun,
