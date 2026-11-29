@@ -124,7 +124,7 @@ export function goBack(): boolean {
     render()
     return true
   }
-  if (st.screen.name === 'remote') {
+  if (st.screen.name === 'remote' || st.screen.name === 'side') {
     st.screen = { name: 'app' }
     render()
     return true

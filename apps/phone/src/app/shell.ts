@@ -20,6 +20,7 @@ import { introView, pairingView, unsupportedView } from './pairing.js'
 import { pullToRefresh } from './resync.js'
 import { consented, consentView, demoBar } from './review.js'
 import { settingsView } from './settings.js'
+import { sideOverlay, sideView } from './threads.js'
 import { fps, pollConnect, pollWork, remote, remoteFrom } from './work.js'
 
 // ── Toast ──
@@ -84,6 +85,14 @@ export function render() {
   if (s.name === 'app' && !consented()) {
     shell = undefined
     app.replaceChildren(consentView())
+    return
+  }
+  if (s.name === 'side') {
+    // A separate chat (ADR 0082): its own screen with the sheets it can ask for
+    shell = undefined
+    const t = h('div', { class: 'toast float-toast', text: st.toast ?? '' })
+    t.hidden = !st.toast
+    app.replaceChildren(sideView(s.id), ...sideOverlay(), t)
     return
   }
   if (s.name !== 'app') {

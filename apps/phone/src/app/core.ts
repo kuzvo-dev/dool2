@@ -6,6 +6,7 @@ import type {
   DeviceChangeView,
   InfoRequestView,
   LoginRequestView,
+  PanelView,
   PcHealth,
   PcToPhone,
   PhoneToPc,
@@ -40,6 +41,8 @@ export type Screen =
   | { name: 'pairing'; code: string; pcName: string; rejected?: boolean }
   | { name: 'app' }
   | { name: 'remote'; tabId: number; connectId?: string }
+  /** A separate chat (ADR 0082) */
+  | { name: 'side'; id: string }
 export type Overlay =
   | { kind: 'drawer' }
   | { kind: 'approval'; id: string }
@@ -61,6 +64,8 @@ export type Overlay =
   | { kind: 'ask'; id: string }
   /** A new phone asks to take over (ADR 0079) */
   | { kind: 'device-change'; id: string }
+  /** The Dool2 panel: upcoming, memory, done, approvals (ADR 0082) */
+  | { kind: 'agent' }
   /** Settings > My info: view masked values, edit, delete */
   | { kind: 'profile' }
   /** Settings > Vault: view saved logins (after phone lock check), edit, delete (ADR 0026) */
@@ -155,7 +160,25 @@ export const st: {
   draft: string
   toast?: string
   screenShot?: Shot
+  /** The separate chat open now (ADR 0082) */
+  side?: {
+    id: string
+    title: string
+    messages: StoredMessage[]
+    live: string
+    steps: string[]
+    busy: boolean
+    draft: string
+  }
+  /** The drawer shows every separate chat, not only the latest few */
+  sideAll?: boolean
+  /** A new separate chat was asked for: open it when the PC answers */
+  sideWanted?: boolean
+  /** The Dool2 panel's lists, as the PC last sent them */
+  panel?: PanelView
+  agentSeg: 'upcoming' | 'memory' | 'activity' | 'approvals'
 } = {
+  agentSeg: 'upcoming',
   online: false,
   pcSilent: false,
   screen: { name: 'intro' },
@@ -236,6 +259,13 @@ export const PC_OPERATIONS: ReadonlySet<string> = new Set([
   'spending-cap',
   'device-change',
   'app-push',
+  // Separate chats and the Dool2 panel (ADR 0082)
+  'thread',
+  'side-new',
+  'side-delete',
+  'task',
+  'panel',
+  'memory-remove',
 ])
 
 /** The first message once the relay is ready (and again after every turn): the PC answers with its state */
