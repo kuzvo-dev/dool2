@@ -17,6 +17,7 @@ import { deviceVars } from './device-change.js'
 import { openPending, syncAppPush } from './push.js'
 import { resyncVars } from './resync.js'
 import { openOverlay, remoteUi, render, renderSoon, shellVars, toast } from './shell.js'
+import { isSideThread, onSideStream, openSide } from './threads.js'
 import {
   fps,
   frameTimes,
@@ -209,12 +210,37 @@ export async function handle(msg: PcToPhone) {
       }
       break
     case 'stream':
+      // Progress of a separate chat goes to its own screen, the rest to the main chat (ADR 0082)
+      if (isSideThread(msg.threadId)) {
+        onSideStream(msg.threadId, msg.event)
+        break
+      }
       onStream(msg.event)
+      break
+    case 'thread': {
+      const t = msg.thread
+      if (st.sideWanted && t.side && !msg.messages.length) {
+        st.sideWanted = false
+        openSide(t.id, t.title)
+      }
+      if (st.side?.id === t.id) {
+        st.side.title = t.title
+        st.side.messages = msg.messages
+        st.side.busy = Boolean(t.busy)
+      }
+      break
+    }
+    case 'panel':
+      st.panel = msg.panel
       break
     case 'approval':
       st.approvals.set(msg.approval.id, msg.approval)
       // The v2 PC puts no approval card in the chat: a new one opens as a sheet (the bar above the composer reopens it)
-      if (msg.approval.status === 'pending' && !st.overlay && st.screen.name === 'app')
+      if (
+        msg.approval.status === 'pending' &&
+        !st.overlay &&
+        (st.screen.name === 'app' || st.screen.name === 'side')
+      )
         openOverlay({ kind: 'approval', id: msg.approval.id })
       break
     case 'vault':

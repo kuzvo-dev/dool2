@@ -3,7 +3,9 @@ import { stripLinks } from '@dool2/protocol/rich'
 import { doori, h, type IconName, icon } from '../dom.js'
 import { mdSheets } from '../locales/main-d-sheets.js'
 import { tReview } from '../locales/review.js'
+import { tSide } from '../locales/side-panel.js'
 import { drawCheck, riseIn, springTo } from '../motion.js'
+import { agentPanel } from './agent-panel.js'
 import { payPicker, shipPicker } from './approval-cards.js'
 import { approvalSheet } from './approval-sheet.js'
 import { askSheet } from './ask-cards.js'
@@ -13,6 +15,7 @@ import { connectSheet, infoSheet, loginSheet } from './login-sheets.js'
 import { reportAnswerSheet } from './review.js'
 import { profileSheet, vaultSheet } from './settings.js'
 import { openOverlay, reducedMotion, setTab, shell, toast, typingIn } from './shell.js'
+import { newSide, sideMenu } from './threads.js'
 import { workSheet } from './work-line.js'
 
 // ── Overlays: menu drawer, approval sheet, login sheet ──
@@ -39,31 +42,33 @@ export function renderOverlay() {
   const body =
     ov.kind === 'drawer'
       ? drawerView()
-      : ov.kind === 'approval'
-        ? approvalSheet(ov.id)
-        : ov.kind === 'pick-ship'
-          ? shipPicker(ov.id, ov.back)
-          : ov.kind === 'pick-pay'
-            ? payPicker(ov.id, ov.back)
-            : ov.kind === 'connect'
-              ? connectSheet(ov.id)
-              : ov.kind === 'msg'
-                ? msgSheet(ov.id)
-                : ov.kind === 'report-answer'
-                  ? reportAnswerSheet(ov.id)
-                  : ov.kind === 'work'
-                    ? workSheet(ov.src)
-                    : ov.kind === 'ask'
-                      ? askSheet(ov.id)
-                      : ov.kind === 'device-change'
-                        ? deviceChangeSheet(ov.id)
-                        : ov.kind === 'info'
-                          ? infoSheet(ov.id)
-                          : ov.kind === 'profile'
-                            ? profileSheet()
-                            : ov.kind === 'vault'
-                              ? vaultSheet()
-                              : loginSheet(ov.id)
+      : ov.kind === 'agent'
+        ? agentPanel()
+        : ov.kind === 'approval'
+          ? approvalSheet(ov.id)
+          : ov.kind === 'pick-ship'
+            ? shipPicker(ov.id, ov.back)
+            : ov.kind === 'pick-pay'
+              ? payPicker(ov.id, ov.back)
+              : ov.kind === 'connect'
+                ? connectSheet(ov.id)
+                : ov.kind === 'msg'
+                  ? msgSheet(ov.id)
+                  : ov.kind === 'report-answer'
+                    ? reportAnswerSheet(ov.id)
+                    : ov.kind === 'work'
+                      ? workSheet(ov.src)
+                      : ov.kind === 'ask'
+                        ? askSheet(ov.id)
+                        : ov.kind === 'device-change'
+                          ? deviceChangeSheet(ov.id)
+                          : ov.kind === 'info'
+                            ? infoSheet(ov.id)
+                            : ov.kind === 'profile'
+                              ? profileSheet()
+                              : ov.kind === 'vault'
+                                ? vaultSheet()
+                                : loginSheet(ov.id)
   // While open, this runs every time news arrives from the PC. If the shape is the same, leave it alone:
   // inserting anew replays the rise animation, so sheets and menus bounce two or three times and lose typed text and scroll
   const drawn = body.outerHTML
@@ -154,6 +159,27 @@ function drawerView() {
     { class: 'drawer app-drawer' },
     h('div', { class: 'drawer-title' }, doori('', 28), mSet.appName),
     navi('chat', 'chat', mSet.tabChat),
+    // The Dool2 panel: upcoming, memory, done, approvals (ADR 0082)
+    h(
+      'button',
+      { class: 'navi', onclick: () => openOverlay({ kind: 'agent' }) },
+      icon('brain', 'i md'),
+      h(
+        'span',
+        { class: 'row-text' },
+        h('span', { text: tSide.panel }),
+        h('span', { class: 'meta', text: tSide.panelSub }),
+      ),
+    ),
+    // Separate chats (ADR 0082)
+    h(
+      'div',
+      { class: 'drawer-sec side-head' },
+      h('span', { class: 'over', text: tSide.sideChats }),
+      h('button', { class: 'fbtn small', label: tSide.newChat, onclick: newSide }, icon('pencil')),
+    ),
+    ...sideMenu(),
+    h('p', { class: 'over drawer-sec', text: mSet.settings }),
     navi('settings', 'gear', mSet.settings),
     h(
       'div',
