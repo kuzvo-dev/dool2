@@ -59,6 +59,43 @@ jobs:
       - run: pnpm eval:redteam
         timeout-minutes: 2
 
+  browser-it:
+    # Drives Dool2's own downloaded Chromium (ADR 0046) end to end: @dool2/browser's CdpBrowserCaller and the
+    # page-bridge adapter on top of it, against pages from a local server. The pinned build is cached by its manifest
+    name: Real browser test (built-in Chromium)
+    runs-on: ubuntu-latest
+    timeout-minutes: 12
+    env:
+      ELECTRON_SKIP_BINARY_DOWNLOAD: "1"
+      DOOL2_BUILTIN_IT: "1"
+      DOOL2_BRIDGE_IT: "1"
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
+        with:
+          node-version-file: .nvmrc
+      - run: corepack enable
+      - run: pnpm install --frozen-lockfile
+        timeout-minutes: 6
+      - run: pnpm turbo run build --filter=@dool2/page-bridge...
+        timeout-minutes: 6
+      - run: echo "DOOL2_IT_DATA_DIR=$HOME/.cache/dool2-builtin-it" >> "$GITHUB_ENV"
+      # Ubuntu 24.04 runners block unprivileged user namespaces (AppArmor), which Chromium's sandbox needs; without
+      # this the browser exits at start ("The browser closed its DevTools pipe")
+      - run: sudo sysctl -w kernel.apparmor_restrict_unprivileged_userns=0
+      - name: Cache the pinned Chromium build
+        uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: ~/.cache/dool2-builtin-it/chromium
+          key: dool2-chromium-${{ runner.os }}-${{ hashFiles('packages/browser/src/chromium-manifest.ts') }}
+      - name: Built-in browser tests
+        timeout-minutes: 8
+        run: xvfb-run -a pnpm --filter @dool2/browser exec vitest run src/cdp-caller.it.test.ts
+      - name: Page bridge tests
+        if: ${{ !cancelled() }}
+        timeout-minutes: 4
+        run: xvfb-run -a pnpm --filter @dool2/page-bridge exec vitest run
+
   dco:
     name: DCO sign-off check
     if: github.event_name == 'pull_request'
