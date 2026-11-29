@@ -105,6 +105,7 @@ const SCHEMA = `
   );
   CREATE TABLE IF NOT EXISTS routines (id TEXT PRIMARY KEY, data TEXT NOT NULL);
   CREATE TABLE IF NOT EXISTS side_threads (id TEXT PRIMARY KEY, data TEXT NOT NULL);
+  CREATE TABLE IF NOT EXISTS life (list TEXT NOT NULL, id TEXT NOT NULL, at INTEGER NOT NULL, data TEXT NOT NULL, PRIMARY KEY (list, id));
   CREATE TABLE IF NOT EXISTS memory (
     id TEXT PRIMARY KEY,
     kind TEXT NOT NULL,
@@ -227,6 +228,48 @@ export class DaemonStore {
         'INSERT INTO kv (key, value) VALUES (?, ?) ON CONFLICT(key) DO UPDATE SET value = excluded.value',
       )
       .run(`setting:${name}`, JSON.stringify(value))
+  }
+
+  // --- the store app's feed and library notes (phone-life.ts, ADR 0081) ----------------------------------------------
+
+  lifeRows(list: 'feed' | 'library'): { id: string; at: number; data: string }[] {
+    return this.#db.prepare('SELECT id, at, data FROM life WHERE list = ? ORDER BY at DESC').all(list) as {
+      id: string
+      at: number
+      data: string
+    }[]
+  }
+
+  saveLifeRow(list: 'feed' | 'library', id: string, at: number, data: string): void {
+    this.#db
+      .prepare(
+        'INSERT INTO life (list, id, at, data) VALUES (?, ?, ?, ?) ON CONFLICT(list, id) DO UPDATE SET at = excluded.at, data = excluded.data',
+      )
+      .run(list, id, at, data)
+  }
+
+  deleteLifeRow(list: 'feed' | 'library', id: string): void {
+    this.#db.prepare('DELETE FROM life WHERE list = ? AND id = ?').run(list, id)
+  }
+
+  /** A small non-secret setting the phone screens keep (feed marks, ideas, identity). */
+  lifeSetting(key: string): string | undefined {
+    const row = this.#db.prepare('SELECT value FROM kv WHERE key = ?').get(`life:${key}`) as
+      | { value: string }
+      | undefined
+    return row?.value
+  }
+
+  saveLifeSetting(key: string, value: string | undefined): void {
+    if (value === undefined) {
+      this.#db.prepare('DELETE FROM kv WHERE key = ?').run(`life:${key}`)
+      return
+    }
+    this.#db
+      .prepare(
+        'INSERT INTO kv (key, value) VALUES (?, ?) ON CONFLICT(key) DO UPDATE SET value = excluded.value',
+      )
+      .run(`life:${key}`, value)
   }
 
   // --- v1 paired phones + connected marks (LegacyPhoneLink) --------------------------------------------------------

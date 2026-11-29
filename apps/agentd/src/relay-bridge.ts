@@ -104,6 +104,8 @@ export interface RelayBridgeOptions {
   reportDir?: string
   /** This PC app's version, written into a problem report. */
   appVersion?: string
+  /** The store app's Feed / Ideas / Goals / Library tabs (phone-life.ts, ADR 0081). */
+  life?: ConstructorParameters<typeof LegacyPhoneLink>[0]['life']
 }
 
 export interface RelayBridge {
@@ -198,6 +200,7 @@ export async function startRelayBridge(opts: RelayBridgeOptions): Promise<RelayB
     ...(opts.connections ? { connections: opts.connections } : {}),
     ...(opts.reportDir ? { reportDir: opts.reportDir } : {}),
     ...(opts.appVersion ? { appVersion: opts.appVersion } : {}),
+    ...(opts.life ? { life: opts.life } : {}),
     ...(opts.log ? { log: opts.log } : {}),
     ...(opts.now ? { now: opts.now } : {}),
   })

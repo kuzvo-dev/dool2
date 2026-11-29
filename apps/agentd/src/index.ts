@@ -104,6 +104,15 @@ export {
   packFeedUrl,
   packOptionsFromEnv,
 } from './pack-update.js'
+export {
+  InMemoryLifeStore,
+  LifeActionError,
+  type LifeStore,
+  PhoneLife,
+  type PhoneLifeOptions,
+  rruleToSchedule,
+  scheduleToRRule,
+} from './phone-life.js'
 export { MAX_RECIPES, RecipeBook, type RecipeBookOptions, type RecipeSaved } from './recipes.js'
 export { type RelayBridge, type RelayBridgeOptions, startRelayBridge } from './relay-bridge.js'
 export {
