@@ -27,6 +27,32 @@ export type SpawnCli = (
   opts: { env?: NodeJS.ProcessEnv; stdin?: string; signal?: AbortSignal; cwd?: string },
 ) => CliProcess
 
+/**
+ * A CLI child that stays up across messages (a resident session): stdin stays open, so each message — and each
+ * control request — is written to it as one line while stdout is read line by line. Injected in tests.
+ */
+export interface CliStreamProcess {
+  /** stdout read as NDJSON: one trimmed, non-empty line at a time. One reader for the life of the program. */
+  lines: AsyncIterator<string>
+  /** Write one line (a newline is added). False when stdin is already closed (the program is ending). */
+  write(line: string): boolean
+  /** Close stdin, so the CLI finishes on its own. */
+  end(): void
+  /** Stop the child now. */
+  kill(): void
+  /** Whether the child is still running. */
+  readonly alive: boolean
+  /** Resolves when the child ends. */
+  exit: Promise<CliExit>
+}
+
+/** How to start a resident CLI child. The default (spawn.ts) uses node:child_process; tests pass a scripted fake. */
+export type SpawnCliStream = (
+  command: string,
+  args: string[],
+  opts: { env?: NodeJS.ProcessEnv; cwd?: string },
+) => CliStreamProcess
+
 /** Finds a binary on disk without running it (offline-safe). The default (spawn.ts) searches PATH + install dirs. */
 export type WhichFn = (name: string) => Promise<string | undefined>
 
@@ -49,6 +75,11 @@ export interface MakeParserOptions {
    * can run the tool and re-invoke (the legacy path).
    */
   toolsViaMcp?: boolean
+  /**
+   * Emit latency metrics (TurnEvent kind 'metric', mode 'per_round') measured from the parser's creation, which is
+   * right before the program is spawned. `now` is the clock in ms.
+   */
+  measure?: { now: () => number }
 }
 
 /** Options common to both CLI brains. `spawn`/`which` are injected so tests never touch a real CLI. */
@@ -59,6 +90,11 @@ export interface CliBrainBaseOptions {
   model?: string
   /** Injected process spawner; defaults to the real one. */
   spawn?: SpawnCli
+  /**
+   * Injected spawner for a resident program (stdin kept open). Defaults to the real one, except when only `spawn` is
+   * injected: then the brain runs per round, so a test that fakes `spawn` never starts a real CLI.
+   */
+  spawnStream?: SpawnCliStream
   /** Injected binary finder; defaults to the real one. */
   which?: WhichFn
   /**

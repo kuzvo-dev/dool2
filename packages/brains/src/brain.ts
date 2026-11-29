@@ -17,4 +17,9 @@ export interface Brain {
    * The adapter never sees secrets and never decides what may act — that is the gate's job.
    */
   run(input: TurnInput, handle: RunHandle): AsyncIterable<TurnEvent>
+  /**
+   * End anything the brain keeps between turns (a resident CLI program and its tool server). Optional: stateless
+   * brains have nothing to end. The daemon calls it when it stops; the brain may still run turns afterwards.
+   */
+  close?(): Promise<void>
 }

@@ -8,7 +8,7 @@
 // run() again. A plain answer ends at the `result` line with stop 'done'.
 
 import type { CliExit, CliStreamParser, MakeParserOptions } from '@dool2/brain-cli-util'
-import type { TokenUsage, ToolCall, ToolName, TurnEvent } from '@dool2/core'
+import type { BrainMetric, TokenUsage, ToolCall, ToolName, TurnEvent } from '@dool2/core'
 
 type Json = Record<string, unknown>
 const isObj = (v: unknown): v is Json => typeof v === 'object' && v !== null
@@ -19,13 +19,57 @@ class ClaudeParser implements CliStreamParser {
   private toolCalls = 0
   /** When tools are serviced by an attached MCP server, a tool-use does not end the turn — the CLI keeps running. */
   private readonly toolsViaMcp: boolean
+  private readonly now: (() => number) | undefined
+  private readonly t0: number
+  private readonly seen = new Set<string>()
 
   constructor(opts?: MakeParserOptions) {
     this.toolsViaMcp = opts?.toolsViaMcp === true
+    this.now = opts?.measure?.now
+    this.t0 = this.now?.() ?? 0
+  }
+
+  /** A per-round latency, measured from the spawn, once per name. */
+  private metric(name: BrainMetric['name']): TurnEvent[] {
+    if (!this.now || this.seen.has(name)) return []
+    this.seen.add(name)
+    return [
+      {
+        kind: 'metric',
+        metric: {
+          name,
+          ms: Math.round(this.now() - this.t0),
+          mode: 'per_round',
+          ...(name === 'ready' ? {} : { warm: false }),
+        },
+      },
+    ]
   }
 
   push(line: unknown): TurnEvent[] {
     if (!isObj(line)) return []
+    if (this.now) {
+      const timing = this.timing(line)
+      if (timing) return [...this.metric(timing), ...this.route(line)]
+    }
+    return this.route(line)
+  }
+
+  /** Which latency this line marks: the program's init (ready), its model request, or the first streamed block. */
+  private timing(line: Json): BrainMetric['name'] | undefined {
+    if (line.type === 'system' && line.subtype === 'init') return 'ready'
+    if (line.type === 'system' && line.subtype === 'status' && line.status === 'requesting') return 'request'
+    if (line.type === 'assistant') return 'first_token'
+    if (
+      line.type === 'stream_event' &&
+      isObj(line.event) &&
+      (line.event.type === 'content_block_start' || line.event.type === 'content_block_delta')
+    )
+      return 'first_token'
+    return undefined
+  }
+
+  private route(line: Json): TurnEvent[] {
     switch (line.type) {
       case 'stream_event':
         return this.onStreamEvent(line)

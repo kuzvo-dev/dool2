@@ -23,6 +23,25 @@ export type TurnEvent =
       /** Why an 'error' stop happened, when the brain knows (e.g. the provider's rate limit or an exhausted quota). */
       reason?: TurnErrorReason
     }
+  /**
+   * A timing the brain measured, for the eval loop and the activity log (never shown as chat). Brains that do not
+   * measure never emit it, and a turn loop that does not know it may skip it.
+   */
+  | { kind: 'metric'; metric: BrainMetric }
+
+/**
+ * One latency a brain measured. `ready`: the program started → it was ready to take a message (once per program
+ * start). `first_token`: the message was handed over → the first streamed text, thinking or tool block. `request`: the
+ * message was handed over → the program began the model request (its own overhead, without the model's latency).
+ */
+export interface BrainMetric {
+  name: 'ready' | 'first_token' | 'request'
+  ms: number
+  /** `resident`: one program kept per conversation segment. `per_round`: a fresh program for every round. */
+  mode: 'resident' | 'per_round'
+  /** On `first_token` / `request`: the program was already running and ready when the message was handed over. */
+  warm?: boolean
+}
 
 /** A known cause of a turn ending in error, so the daemon can tell the user what happened without retrying. */
 export type TurnErrorReason = 'rate_limit' | 'quota' | 'auth' | 'network' | 'provider'
@@ -105,4 +124,11 @@ export interface RunHandle {
    * run the tool (API-key, scripted).
    */
   tools?: ToolHandler
+  /**
+   * Offered by the turn loop to a brain that can hand a mid-turn message to the model itself (a resident CLI writes it
+   * to the running program as a user line, so the model reads it at its next step). The brain registers a `deliver`
+   * function while it runs and clears it (undefined) when its run ends; `deliver` returns false when it could not take
+   * the message, and the loop then keeps it for its own steering path. Absent: steering rides on the loop's own path.
+   */
+  takeSteering?(deliver: ((text: string) => boolean) | undefined): void
 }
