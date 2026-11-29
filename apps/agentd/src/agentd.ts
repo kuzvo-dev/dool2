@@ -119,7 +119,11 @@ export interface SendOptions {
    * single-message turn, as before. The phone chat (legacy-phone.ts) supplies this from its running conversation.
    */
   history?: { role: 'user' | 'assistant'; content: string }[]
-  /** Override the session autonomy level for this one turn. */
+  /**
+   * Run this one turn at a STRICTER level than the session's (e.g. `ask` while the session is at `auto`). It can only
+   * lower: a level above the session level is clamped down to it, so a client cannot reach `auto`/`full` for a turn
+   * without going through setLevel() and, for full-auto, its phone-signed consent (ADR 0047).
+   */
   level?: AutonomyLevel
   /**
    * Resume after a phone signature (ADR 0047): the envelope hashes already approved via approve(). Each one lets the
@@ -410,7 +414,8 @@ export class Agentd {
    */
   async send(message: string, opts: SendOptions = {}): Promise<SendResult> {
     const emit = opts.onEvent ?? (() => {})
-    const level = opts.level ?? this.#level
+    // A per-turn level may only make this turn stricter; never more autonomous than the session (ADR 0047).
+    const level = opts.level ? clampAutonomy(opts.level, this.#level) : this.#level
 
     // The resume set for this turn: only hashes the daemon has actually verified + recorded as approved count, so a
     // client cannot pre-approve an action by passing an arbitrary hash. The engine then rebuilds each gated action's

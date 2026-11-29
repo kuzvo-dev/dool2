@@ -207,8 +207,8 @@ function registerIpc(): void {
   ipcMain.handle('dool2:send', async (_e, text: string) => {
     if (!session || !win) return
     const w = win
+    // No per-turn level: the turn runs at the daemon's own level, which setLevel() gates (ADR 0047).
     await session.agentd.send(text, {
-      level,
       onEvent: (event) => {
         // Push each new approval card to a paired v1-compat phone too, so the already-installed app can sign it.
         if (event.type === 'approvalNeeded') relayBridge?.announceLegacyApproval(event.card)
@@ -218,8 +218,10 @@ function registerIpc(): void {
   })
 
   ipcMain.handle('dool2:set-level', (_e, next: AutonomyLevel) => {
-    level = next
-    session?.agentd.setLevel(next)
+    // Mirror the level the daemon actually took: full-auto without a phone-signed consent is refused there, and the
+    // local copy must not pretend otherwise.
+    const result = session?.agentd.setLevel(next)
+    level = result ? result.level : level
   })
 
   // The approval cards still awaiting a phone signature (same data the HTTP daemon serves at GET /pending). The
