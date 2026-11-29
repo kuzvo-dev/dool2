@@ -82,6 +82,7 @@ export function createSession(opts: SessionOptions): Session {
   let caller: CdpBrowserCaller | undefined
   let bridges: HostBridges
   let vault: InMemoryVault | undefined
+  let openTab: ReturnType<typeof buildHostBridges>['openTab']
   // The skill library (built-in + installed pack + approved local skills), re-read every turn by the daemon.
   const dirs = opts.dataDir ? skillDirs(opts.dataDir) : undefined
   const library = dirs ? openSkillLibrary(dirs) : undefined
@@ -115,6 +116,7 @@ export function createSession(opts: SessionOptions): Session {
     })
     if (built.newRecorder) learn.setFactory(built.newRecorder)
     bridges = built.bridges
+    openTab = built.openTab
   } else {
     bridges = makeFakeBridges()
   }
@@ -125,6 +127,8 @@ export function createSession(opts: SessionOptions): Session {
     brain: opts.brain,
     bridges,
     level: opts.level ?? 'ask',
+    // Each sub-agent works in a hidden tab of its own (ADR 0070).
+    ...(openTab ? { openTab } : {}),
     ...(store ? { memory: store.memoryStore() } : {}),
     learn,
     ...(opts.finishCheck ? { finishCheck: opts.finishCheck } : {}),

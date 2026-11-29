@@ -570,6 +570,15 @@ describe('CdpBrowserCaller', () => {
     expect(list.tabs.find((t) => t.tabId === 1)?.active).toBe(false)
   })
 
+  it('a background open leaves the active tab where it was (a sub-agent tab)', async () => {
+    const { c } = caller((i) => new FakePage(`T${i}`, { url: `https://t.test/${i}`, title: `T${i}` }))
+    const first = (await c.call('open', { url: 'https://t.test/0' })) as { tabId: number }
+    const bg = (await c.call('open', { url: 'https://t.test/1', background: true })) as { tabId: number }
+    const list = (await c.call('tabs')) as { tabs: { tabId: number; active: boolean }[] }
+    expect(list.tabs.find((t) => t.tabId === first.tabId)?.active).toBe(true)
+    expect(list.tabs.find((t) => t.tabId === bg.tabId)?.active).toBe(false)
+  })
+
   it('focus is a no-op that returns an empty object', async () => {
     const { c } = caller((i) => new FakePage(`T${i}`, { url: 'https://f.test/', title: 'f' }))
     const { tabId } = (await c.call('open', { url: 'https://f.test/' })) as { tabId: number }

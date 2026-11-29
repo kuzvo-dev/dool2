@@ -35,10 +35,17 @@ export interface TaskSpec {
   background?: boolean
 }
 
+/** What a sub-agent's tab is for: the host scopes the tab to it (read-only for explore, ADR 0070). */
+export interface TabRequest {
+  id: string
+  kind: TaskKind
+  site?: string
+}
+
 /** The host side of sub-agents: tabs, the brain to use, and the background task sessions. */
 export interface TaskHost {
   /** A new hidden tab for a sub-agent. Omitted → sub-agents use the parent's bridges. */
-  openTab?: () => Promise<TaskTab>
+  openTab?: (req: TabRequest) => Promise<TaskTab>
   /** The brain a sub-agent runs on. Omitted → the parent's brain (a resident brain should hand out a fresh one). */
   brainFor?: (kind: TaskKind) => Brain
   /**
