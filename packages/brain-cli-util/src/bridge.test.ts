@@ -114,6 +114,15 @@ describe('createCliBrain ready()', () => {
     expect(await brain.ready()).toBe(true)
   })
 
+  it('hands a sub-agent an instance of its own (ADR 0072)', async () => {
+    const brain = createCliBrain(spec, { which: foundWhich, loginProbe: async () => true })
+    const sub = brain.subAgent?.({ kind: 'explore' })
+    expect(sub).toBeDefined()
+    expect(sub).not.toBe(brain)
+    expect(sub?.id).toBe(brain.id)
+    expect(await sub?.ready()).toBe(true)
+  })
+
   it('is false when which does not find the binary', async () => {
     const brain = createCliBrain(spec, { which: missingWhich, loginProbe: async () => true })
     expect(await brain.ready()).toBe(false)

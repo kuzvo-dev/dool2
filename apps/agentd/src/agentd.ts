@@ -1100,12 +1100,13 @@ export class Agentd {
         kind: spec.kind,
         ...(spec.site ? { site: spec.site } : {}),
       }).catch(() => undefined)
+      const brain = this.#subBrain?.(spec.kind) ?? this.#brain.subAgent?.({ kind: spec.kind }) ?? this.#brain
       let stop: 'done' | 'error' | 'aborted' = 'error'
       let summary = ''
       try {
         const result = await runTurn(
           {
-            brain: this.#subBrain?.(spec.kind) ?? this.#brain,
+            brain,
             bridges: tab?.bridges ?? this.#bridges,
             skills: currentSkills(this.#skills),
             level,
@@ -1142,6 +1143,7 @@ export class Agentd {
         })
       } finally {
         await tab?.close().catch(() => {})
+        if (brain !== this.#brain) await brain.close?.().catch(() => {})
       }
       const task = this.#tasks.get(id)
       if (task) Object.assign(task, { status: stop, endedAt: this.#now(), summary })

@@ -49,6 +49,8 @@ export function createPiBrain(opts: PiBrainOptions): Brain {
   return {
     id: 'pi',
     label: 'Pi (API key)',
+    // Each request stands alone; a sub-agent still gets an instance of its own (ADR 0072).
+    subAgent: () => createPiBrain(opts),
 
     async ready(): Promise<boolean> {
       // Offline-safe: a present, non-empty key is enough. No network probe, so startup never blocks or spends quota.

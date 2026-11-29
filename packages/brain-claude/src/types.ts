@@ -11,4 +11,16 @@ export interface ClaudeBrainOptions extends CliBrainBaseOptions {
   idleMs?: number
   /** Clock for the latency metrics (ms); injected in tests. */
   now?: () => number
+  /**
+   * Start as a copy of another resident program's conversation (a `work` sub-agent, ADR 0072): its CLI session id and
+   * the user messages it took. The first program starts with `--resume <sessionId> --fork-session`, so the parent's
+   * cached prefix is reused and only the new messages go in. Set by `subAgent()`, not by hand.
+   */
+  forkFrom?: ClaudeForkPoint
+}
+
+/** Where a resident program's conversation stands, for a fork. */
+export interface ClaudeForkPoint {
+  sessionId: string
+  seen: readonly string[]
 }

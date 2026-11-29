@@ -23,7 +23,7 @@ import {
 import type { RunHandle, TurnEvent, TurnInput } from '@dool2/core'
 import { buildClaudeArgs } from './args.js'
 import { ClaudeSession } from './session.js'
-import type { ClaudeBrainOptions } from './types.js'
+import type { ClaudeBrainOptions, ClaudeForkPoint } from './types.js'
 
 /** How far back the last message the program took may sit (steering lines the daemon's history may not carry). */
 const MATCH_WINDOW = 4
@@ -56,11 +56,15 @@ export class ResidentClaude {
   #key: string | undefined
   #seen: string[] = []
   #argsInput: TurnInput | undefined
+  /** A fork not taken yet (the first run continues it), and the session id the first program forks from. */
+  #fork: ClaudeForkPoint | undefined
+  #forkFrom: string | undefined
 
   constructor(
     bin: string,
     private readonly opts: ClaudeBrainOptions,
   ) {
+    this.#fork = opts.forkFrom
     const connector = opts.mcpConnector || defaultMcpConnector
     this.#session = new ClaudeSession({
       bin,
@@ -74,6 +78,8 @@ export class ResidentClaude {
         // Echo each stdin line back when the CLI takes it, so a mid-turn message is known to be read (session.ts).
         '--replay-user-messages',
         ...(resumeId ? ['--resume', resumeId] : []),
+        // A sub-agent's copy: a new CLI session from the parent's, which the parent keeps (ADR 0072).
+        ...(resumeId && resumeId === this.#forkFrom ? ['--fork-session'] : []),
         ...(binding ? claudeMcpArgs(binding) : []),
       ],
     })
@@ -83,9 +89,24 @@ export class ResidentClaude {
     return this.#session.busy
   }
 
+  /** Where this program's conversation stands, for a sub-agent's fork. Undefined before its first session id. */
+  forkPoint(): ClaudeForkPoint | undefined {
+    const sessionId = this.#session.sessionId
+    return sessionId ? { sessionId, seen: [...this.#seen] } : undefined
+  }
+
   async *run(input: TurnInput, handle: RunHandle): AsyncGenerator<TurnEvent> {
     const users = input.messages.filter((m) => m.role === 'user').map((m) => m.content)
     const key = flagsKey(input, this.opts)
+    const fork = this.#fork
+    if (fork) {
+      // The first run of a fork: continue the parent's conversation as a copy (same flags, so no restart).
+      this.#fork = undefined
+      this.#forkFrom = fork.sessionId
+      this.#session.sessionId = fork.sessionId
+      this.#seen = [...fork.seen]
+      this.#key = key
+    }
     const unseen = unseenMessages(this.#seen, users)
     let text: string
     if (unseen) {
