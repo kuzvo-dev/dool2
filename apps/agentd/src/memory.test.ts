@@ -60,7 +60,7 @@ describe('memory ledger in the daemon store', () => {
     const brain = scriptedBrain([[{ kind: 'turn_end', stop: 'done' }]])
     const run = brain.run.bind(brain)
     brain.run = (input, handle) => {
-      firstMessage = String(input.messages.at(-1)?.content)
+      firstMessage = input.messages.map((m) => m.content).join('\n\n')
       return run(input, handle)
     }
     const next = new Agentd({ brain, bridges: makeFakeBridges(), memory: reopened.memoryStore() })
