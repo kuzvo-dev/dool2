@@ -13,6 +13,7 @@ import { hostOf } from './approval-cards.js'
 import { ask, keepConv } from './ask.js'
 import { tAsk } from './ask-cards.js'
 import { dayAtTop, syncChat } from './chat.js'
+import { connectView } from './connect-page.js'
 import { app, mark, type Overlay, type Screen, send, st, type Tab, tShell } from './core.js'
 import { pendingApprovals, pendingLogins } from './decide.js'
 import { renderOverlay } from './overlays.js'
@@ -316,7 +317,7 @@ export function autosize(t: HTMLTextAreaElement) {
   if (h0 && Math.abs(h1 - h0) > 1) springTo(t, [{ height: `${h0}px` }, { height: `${h1}px` }], 'field')
 }
 
-const TAB_ORDER: Tab[] = ['chat', 'settings']
+const TAB_ORDER: Tab[] = ['chat', 'connect', 'settings']
 
 export function setTab(tab: Tab) {
   const from = TAB_ORDER.indexOf(st.tab)
@@ -325,6 +326,7 @@ export function setTab(tab: Tab) {
   st.tab = tab
   st.overlay = undefined
   if (tab === 'chat') shellVars.stickToBottom = true
+  if (tab === 'connect') st.connectDetail = undefined
   render()
   const page = shell?.page
   if (!page) return
@@ -531,7 +533,7 @@ function renderPage() {
       })
     return
   }
-  const view = settingsView()
+  const view = st.tab === 'connect' ? connectView() : settingsView()
   // Do not touch it if the shape is unchanged. Re-inserting the whole tab on every news item from the PC
   // makes the picture flicker and drops the cursor and keyboard of text typed in the search box
   const drawn = `${st.tab}\n${view.outerHTML}`
@@ -546,6 +548,12 @@ function renderPage() {
 
 /** Shape of the tab screen drawn last (the chat tab syncs only changed messages separately) */
 let pageDrawn = ''
+
+/** When a tab screen redraws part of itself (search): remember the current shape (so the next news does not re-insert it whole) */
+export function pageSettled() {
+  const view = shell?.page.firstElementChild
+  if (view && st.tab !== 'chat') pageDrawn = `${st.tab}\n${view.outerHTML}`
+}
 
 /**
  * Before re-rendering: if the user is typing inside, remember the text and cursor and give them back to the new field.
