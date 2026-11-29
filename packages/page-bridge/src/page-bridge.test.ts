@@ -132,6 +132,28 @@ describe('createPageBridge', () => {
     expect(caller.calls.some((c) => c.cmd === 'fetch')).toBe(false)
   })
 
+  it('describe asks the caller for the live element (or the focused one) and is never gated', async () => {
+    const actions: GatedAction[] = []
+    const caller = fakeCaller({
+      describe: {
+        found: true,
+        tag: 'button',
+        name: '결제하기',
+        form: { action: 'https://x.kr/pay', extra: 1 },
+        value: 'x',
+      },
+    })
+    const page = createPageBridge(caller, { tabId: 7, onAction: (a) => void actions.push(a) })
+    const d = await page.describe?.('e3')
+    expect(d).toEqual({ found: true, tag: 'button', name: '결제하기', form: { action: 'https://x.kr/pay' } })
+    await page.describe?.()
+    expect(caller.calls.filter((c) => c.cmd === 'describe').map((c) => c.args)).toEqual([
+      { tabId: 7, ref: 'e3' },
+      { tabId: 7 },
+    ])
+    expect(actions).toEqual([])
+  })
+
   it('an onAction that throws stops the action before the caller runs', async () => {
     const caller = fakeCaller()
     const page = createPageBridge(caller, {
