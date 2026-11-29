@@ -550,9 +550,14 @@ describe('v1-compat phone chat', () => {
     await h.phone.registerApproveKeys()
     // The app sends the message through `ask`; the pay action pauses for a signature.
     await h.phone.ask('pay for the order')
-    const announced = (await h.phone.received()).find(
-      (m): m is Extract<PcToPhone, { kind: 'approval' }> => m.kind === 'approval',
-    )
+    // The card is announced from the turn's event stream (not awaited by ask), so give it a few ticks to land.
+    let announced: Extract<PcToPhone, { kind: 'approval' }> | undefined
+    for (let i = 0; i < 50 && !announced; i++) {
+      announced = (await h.phone.received()).find(
+        (m): m is Extract<PcToPhone, { kind: 'approval' }> => m.kind === 'approval',
+      )
+      if (!announced) await new Promise((r) => setTimeout(r, 5))
+    }
     if (!announced) throw new Error('expected an announced approval view')
     const view = announced.approval
     expect(view.kind).toBe('money')
