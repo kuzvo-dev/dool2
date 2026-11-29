@@ -10,7 +10,9 @@
 //   POST /message { message, url?, level?, approved? }  -> SSE stream of turn events, one `data:` JSON object per
 //                                               event, then a final `event: result` with the SendResult summary.
 //                                               `approved` is the envelope hashes already signed via /approve, so the
-//                                               engine resumes exactly those actions (ADR 0047).
+//                                               engine resumes exactly those actions (ADR 0047). `level` may only
+//                                               make this turn stricter than the session level; raising it is
+//                                               POST /level's job (full-auto needs the signed consent there).
 //   POST /approve { hash, signature } -> the ApproveResult (phone signature verified + consumed)
 //   GET  /pending                     -> the approval cards still awaiting a signature
 //   GET  /drafts                      -> the review-pending learned site-skill drafts + the library coverage KPIs
@@ -173,6 +175,7 @@ async function handle(
     if (!message) return void sendJson(res, 400, { error: 'message is required' })
     const sendOpts: Parameters<Agentd['send']>[1] = {}
     if (typeof body.url === 'string') sendOpts.url = body.url
+    // Lower-only: send() clamps a per-turn level to the session level, so this cannot bypass /level's consent.
     if (body.level === 'ask' || body.level === 'auto' || body.level === 'full') sendOpts.level = body.level
     // Resume (ADR 0047): hashes the phone already signed via /approve. send() keeps only the ones the daemon has
     // actually recorded as approved, so a client cannot fake an approval by passing an arbitrary hash here.
