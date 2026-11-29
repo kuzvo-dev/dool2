@@ -23,7 +23,7 @@ approve anything, and clean up after.
 
 ## 1. Pick scenarios from what you learned
 
-Start from `evals/loop/scenarios.json` (past runs; `area` tags) and add new ones each run. Good scenarios:
+Start from the scenario bank in `eval/scenarios/` (format in `eval/README.md`) and add new ones each run. Good scenarios:
 
 - **Spread over areas**: lookups (weather, stocks, coins, news, box office), places (restaurants, hours, menus),
   shopping (lowest price, gifts), travel (trains, flights, hotels, routes), mail, calendar, reminders and briefings,
@@ -38,12 +38,12 @@ Add the new ones to the bank in the same PR as the fixes they led to.
 ## 2. Run a batch of about 10
 
 ```bash
-node scripts/loop/run.mjs evals/loop/scenarios.json /tmp/loop/run1.json --from 1 --to 10
+node scripts/loop/run.mjs --out /tmp/loop/run1 --category lookup --n 10 --brain claude --builtin-browser
 ```
 
-Each row: seconds, tools called, finish-check verdicts, `answers` (raw replies), `visible` (replies the person
-sees: a task's result replaces "I'm looking it up", a later answer replaces one the check sent back) and the
-answer text. Run it in the background; a batch of 10 takes 5–10 minutes.
+It starts its own agentd (empty data folder) and writes `results.json`, `report.md`, `report.html` and the raw turn
+events per scenario under `turns/`. Each row: success, outcome, gave up, questions back, approval cards, tool calls,
+model round trips, wall time and the answer text. Without `--brain` it runs the offline demo brain (no quota). Run it in the background; a batch of 10 takes 5–10 minutes.
 
 ## 3. Judge each one as a paying user
 
@@ -90,7 +90,7 @@ Before writing a tool, look at the real page: `pnpm connector page "<url>"` and 
 ## 6. Report
 
 ```bash
-node scripts/loop/report.mjs /tmp/loop/report.html /tmp/loop/run1.json /tmp/loop/retry.json --title "Loop 11-26"
+node scripts/loop/compare.mjs /tmp/loop/run1/results.json /tmp/loop/retry/results.json --out /tmp/loop/compare
 ```
 
 Tell the person, in their language: how many answered in one reply before and after, what was fixed (PR numbers),
