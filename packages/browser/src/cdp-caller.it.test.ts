@@ -1,0 +1,134 @@
+// Opt-in integration tests against the real downloaded Chromium (ADR 0046). Run with DOOL2_BUILTIN_IT=1 (CI runs them
+// on Linux under xvfb). Pages come from a tiny local HTTP server, so nothing here depends on an outside site.
+//
+// The pinned build (~190-260 MB) is downloaded ONCE in beforeAll into DOOL2_IT_DATA_DIR (default <tmp>/dool2-builtin-it),
+// with its own long timeout. Before, the first test's call did the download inside a 120 s test timeout: on a slow
+// line the test timed out, the next test started a second download into the same zip, and every test failed.
+import { createServer, type Server } from 'node:http'
+import type { AddressInfo } from 'node:net'
+import { tmpdir } from 'node:os'
+import { join } from 'node:path'
+import { afterAll, afterEach, beforeAll, describe, expect, it } from 'vitest'
+import { CdpBrowserCaller } from './cdp-caller.js'
+import { ChromiumInstall } from './chromium.js'
+
+const IT = process.env.DOOL2_BUILTIN_IT === '1' ? describe : describe.skip
+const dataDir = process.env.DOOL2_IT_DATA_DIR || join(tmpdir(), 'dool2-builtin-it')
+
+/** Local pages by path; a test may add its own before it opens them */
+const pages = new Map<string, string>()
+pages.set('/', '<title>Local test page</title><h1>Example local page</h1><a href="/next">More</a>')
+pages.set('/api', JSON.stringify({ hello: 'world' }))
+
+let server: Server
+let origin = ''
+
+IT('CdpBrowserCaller integration (real Chromium)', () => {
+  let c: CdpBrowserCaller | undefined
+
+  beforeAll(async () => {
+    await new ChromiumInstall({ dataDir }).ensure('en')
+    server = createServer((req, res) => {
+      const path = (req.url ?? '/').split('?')[0] ?? '/'
+      const body = pages.get(path)
+      if (body === undefined) {
+        res.writeHead(404, { 'content-type': 'text/plain' }).end('not found')
+        return
+      }
+      const json = path === '/api'
+      res.writeHead(200, { 'content-type': json ? 'application/json' : 'text/html; charset=utf-8' }).end(body)
+    })
+    await new Promise<void>((r) => server.listen(0, '127.0.0.1', () => r()))
+    origin = `http://127.0.0.1:${(server.address() as AddressInfo).port}`
+  }, 15 * 60_000)
+
+  afterAll(async () => {
+    await new Promise<void>((r) => (server ? server.close(() => r()) : r()))
+  })
+
+  afterEach(async () => {
+    await c?.closeBrowser()
+    c = undefined
+  })
+
+  const open = async (html: string, path = `/t${Math.random().toString(36).slice(2)}`) => {
+    pages.set(path, html)
+    c = new CdpBrowserCaller({ dataDir })
+    const { tabId } = (await c.call('open', { url: `${origin}${path}` }, 30_000)) as { tabId: number }
+    return { tabId, caller: c, url: `${origin}${path}` }
+  }
+
+  it('opens a page and snapshots text with a ref mark', async () => {
+    c = new CdpBrowserCaller({ dataDir })
+    const { tabId } = (await c.call('open', { url: `${origin}/` }, 30_000)) as { tabId: number }
+    const snap = (await c.call('snapshot', { tabId, maxChars: 40_000 })) as { text: string; title: string }
+    expect(snap.title).toBe('Local test page')
+    expect(snap.text).toContain('Example local page')
+    expect(snap.text).toMatch(/\[e\d+ /)
+  }, 60_000)
+
+  it('clicks a button and the DOM changes, then prints a PDF', async () => {
+    const { tabId, caller } = await open(
+      '<button onclick="document.title=\'clicked\'">Press me</button><p id="p">before</p>',
+    )
+    const snap = (await caller.call('snapshot', { tabId })) as { text: string }
+    const ref = snap.text.match(/\[(e\d+) 버튼/)?.[1]
+    expect(ref).toBeTruthy()
+    await caller.call('click', { tabId, ref })
+    const after = (await caller.call('snapshot', { tabId })) as { title: string }
+    expect(after.title).toBe('clicked')
+    const pdf = (await caller.call('pdf', { tabId })) as { data: string; pages: number }
+    expect(Buffer.from(pdf.data, 'base64').subarray(0, 5).toString('latin1')).toBe('%PDF-')
+    expect(pdf.pages).toBeGreaterThanOrEqual(1)
+  }, 60_000)
+
+  it('starts a screencast and receives at least one jpeg frame', async () => {
+    const { tabId, caller } = await open('<h1>screencast</h1><p>some text</p>')
+    const frame = await new Promise<{ data: string; mime: string }>((resolve, reject) => {
+      const timer = setTimeout(() => reject(new Error('no screencast frame within 20s')), 20_000)
+      const unsub = caller.onScreencastFrame(tabId, (f) => {
+        clearTimeout(timer)
+        unsub()
+        resolve(f)
+      })
+      caller.call('screencast', { tabId, action: 'start' }).catch(reject)
+    })
+    expect(frame.mime).toBe('image/jpeg')
+    expect(frame.data.length).toBeGreaterThan(0)
+    await caller.call('screencast', { tabId, action: 'stop' })
+  }, 60_000)
+
+  it('fetches a relative url from the page under the live session (the data path)', async () => {
+    const { tabId, caller } = await open('<h1>data path</h1>')
+    const r = (await caller.call('fetch', { tabId, url: '/api' }, 30_000)) as {
+      ok: boolean
+      status: number
+      url: string
+      json?: unknown
+    }
+    expect(r.ok).toBe(true)
+    expect(r.status).toBe(200)
+    expect(r.url).toBe(`${origin}/api`)
+    expect(r.json).toEqual({ hello: 'world' })
+  }, 60_000)
+
+  it('snapshots a same-origin iframe and a click inside it changes the frame DOM', async () => {
+    // The outer page holds a same-origin iframe (srcdoc) whose button relabels itself on click, so a re-snapshot of the
+    // frame proves the click landed inside the iframe (not the top document).
+    const inner = `<button onclick="this.textContent='clicked-in-frame'">frame button</button>`
+    const { tabId, caller } = await open(
+      `<h1>outer</h1><iframe srcdoc="${inner.replace(/"/g, '&quot;')}" width="400" height="200"></iframe>`,
+    )
+    // A srcdoc frame may still be empty right after the top document is ready; read until its button shows up.
+    let ref: string | undefined
+    for (let i = 0; i < 20 && !ref; i++) {
+      const snap = (await caller.call('snapshot', { tabId, mode: 'full' })) as { text: string }
+      ref = snap.text.match(/\[(f\d+e\d+) [^\]]*frame button/)?.[1]
+      if (!ref) await new Promise((r) => setTimeout(r, 100))
+    }
+    expect(ref).toBeTruthy()
+    await caller.call('click', { tabId, ref })
+    const snap2 = (await caller.call('snapshot', { tabId })) as { text: string }
+    expect(snap2.text).toContain('clicked-in-frame')
+  }, 60_000)
+})

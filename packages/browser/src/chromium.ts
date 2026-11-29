@@ -219,6 +219,53 @@ export async function installChromium(opts: InstallChromiumOptions): Promise<str
   const bin = join(target, ...build.executable.split('/'))
   if (existsSync(bin)) return bin
 
+  // One download per build folder in this process. Two installs of the same build at once (two callers sharing a data
+  // folder, or a retry while the first download still runs) would write the same zip and staging folder over each
+  // other and both fail the checksum. A second caller waits for the first; if that one failed, it tries by itself.
+  for (let prior = installing.get(target); prior; prior = installing.get(target)) {
+    await prior.catch(() => {})
+    if (existsSync(bin)) return bin
+    if (signal.aborted) throw new ChromiumInstallError(t.partial, true)
+  }
+  const job = installInto(
+    build,
+    root,
+    target,
+    bin,
+    manifest,
+    platform,
+    doFetch,
+    exec,
+    signal,
+    progress,
+    opts,
+    t,
+  )
+  installing.set(target, job)
+  try {
+    return await job
+  } finally {
+    if (installing.get(target) === job) installing.delete(target)
+  }
+}
+
+/** Build folders being installed right now in this process → the install job */
+const installing = new Map<string, Promise<string>>()
+
+async function installInto(
+  build: ChromiumBuild,
+  root: string,
+  target: string,
+  bin: string,
+  manifest: ChromiumManifest,
+  platform: NodeJS.Platform,
+  doFetch: typeof fetch,
+  exec: NonNullable<InstallChromiumOptions['exec']>,
+  signal: AbortSignal,
+  progress: NonNullable<InstallChromiumOptions['onProgress']>,
+  opts: InstallChromiumOptions,
+  t: ChromiumText,
+): Promise<string> {
   progress('prepare')
   await mkdir(root, { recursive: true })
   const zip = join(root, `${manifest.revision}.zip`)
