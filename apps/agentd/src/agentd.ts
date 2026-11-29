@@ -38,9 +38,11 @@ import {
   defaultClassify,
   type EngineSkill,
   type GateDecisionLog,
+  type ProgressPhase,
   type RefinedAction,
   RunController,
   runTurn,
+  type StatusItem,
   type TranscriptItem,
   type TurnResult,
 } from '@dool2/engine'
@@ -79,6 +81,11 @@ export type AgentdEvent =
     }
   /** The working context was compacted before a round (ADR 0050). */
   | { type: 'compaction'; mode: string; beforeTokens: number; afterTokens: number; folded: number }
+  /**
+   * What Dool2 is doing now, for one status line the client updates in place (ADR 0053): thinking, checking (the
+   * finish check is judging), continuing (it found something left), compacting. The client words it.
+   */
+  | { type: 'status'; phase: ProgressPhase }
   /** The task contract the small model made from the request (ADR 0052). */
   | { type: 'contract'; goal: string; doneWhen: string[]; needsPerson: string[]; risky: boolean }
   /** A finish-check verdict (ADR 0052). `continue` means Dool2 found something left and keeps working. */
@@ -847,8 +854,10 @@ function toCardFromPending(pending: PendingApproval): ApprovalCard {
   }
 }
 
-function toTranscriptEvent(item: TranscriptItem): AgentdEvent {
+function toTranscriptEvent(item: TranscriptItem | StatusItem): AgentdEvent {
   switch (item.kind) {
+    case 'status':
+      return { type: 'status', phase: item.phase }
     case 'text':
       return { type: 'text', text: item.text }
     case 'thinking':
