@@ -1,10 +1,13 @@
 // Phone app: the sign-in sheets (credentials, what the page asks, login, connect)
+import { type SocialProvider, socialLabel } from '@dool2/protocol/connect'
 import { hyphenate } from '@dool2/protocol/rich'
+import { brandMark, SOCIAL_CTA } from '../brands.js'
 import { h, icon, withLogo } from '../dom.js'
+import { lang } from '../lang.js'
 import { mdCred } from '../locales/main-d-cred.js'
 import { otpBoxes } from '../motion.js'
 import { haptic } from '../native.js'
-import { DIGITS_RE, PAY_SECRET_RE } from '../region/kr/main-d.js'
+import { DIGITS_RE, ID_PASSWORD_LOGIN_RE, PAY_SECRET_RE } from '../region/kr/main-d.js'
 import { cardIdFor, hostOf } from './approval-cards.js'
 import { send, st } from './core.js'
 import { resumeTasks } from './resume.js'
@@ -19,6 +22,10 @@ interface CredTarget {
   submit(user: string, password: string): void
   /** Id of the connection card whose logo to show */
   logo?: string
+  /** One-tap sign-in buttons (ADR 0084): the provider's own screen is handed to the person on the remote screen */
+  social?: { provider: SocialProvider; onclick(): void }[]
+  /** Only one-tap sign-in works here (no ID/password login): the ID field is hidden */
+  socialOnly?: boolean
   /** "First time, please sign me up" button (asks Dool2 to create an account) */
   signup?: () => void
   /** "I don't know my account, please find it" button (Dool2 recovers the ID or resets the password) */
@@ -99,7 +106,22 @@ function credSheet(t: CredTarget) {
 /** ID and password (plus the find-account / sign-up links) */
 function credBody(t: CredTarget, form: HTMLElement) {
   return [
-    form,
+    ...(t.social?.length
+      ? [
+          h(
+            'div',
+            { class: 'social-list' },
+            ...t.social.map((x) => {
+              const b = h('button', { class: `btn-social ${x.provider}`, onclick: x.onclick })
+              b.type = 'button'
+              b.append(brandMark(x.provider), h('span', { text: SOCIAL_CTA[x.provider] }))
+              return b
+            }),
+          ),
+          ...(t.socialOnly ? [] : [h('p', { class: 'social-or' }, h('span', { text: mdCred.orWithId }))]),
+        ]
+      : []),
+    ...(t.socialOnly && t.social?.length ? [] : [form]),
     // Find account | Sign up: a one-line link like on most sign-in screens (two big buttons felt busy, per user feedback)
     ...(t.forgot || t.signup
       ? [
@@ -568,7 +590,32 @@ export function loginSheet(id: string) {
       st.tab = 'chat'
       toast(mdCred.signupToast(r.site))
     },
+    // For sites with a connection card, offer its one-tap sign-ins too (same choices as the connect sheet)
+    ...socialChoices(cardIdFor(r.origin)),
   })
+}
+
+/**
+ * The one-tap sign-in buttons of a connection card (ADR 0084). Pressing one asks the PC to open the provider's sign-in
+ * screen; the PC hands that tab over and the phone opens it on the remote screen (connect-opened).
+ */
+function socialChoices(cardId: string | undefined): Pick<CredTarget, 'social' | 'socialOnly'> {
+  const it = cardId ? st.services?.find((x) => x.card.id === cardId) : undefined
+  if (!it?.card.social?.length) return {}
+  const id = it.card.id
+  return {
+    socialOnly: !ID_PASSWORD_LOGIN_RE.test(it.card.login ?? ''),
+    social: it.card.social.map((provider) => ({
+      provider,
+      onclick: () => {
+        void send({ kind: 'connect-social', id, provider })
+        st.overlay = undefined
+        st.connecting.add(id)
+        toast(mdCred.socialOpening(socialLabel(provider, lang), it.card.name))
+        render()
+      },
+    })),
+  }
 }
 
 /**
@@ -618,5 +665,6 @@ export function connectSheet(id: string) {
       st.tab = 'chat'
       toast(mdCred.signupToast(it.card.name))
     },
+    ...socialChoices(id),
   })
 }
