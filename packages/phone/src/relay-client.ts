@@ -23,6 +23,8 @@ import {
   HANDOFF_FRAME_KIND,
   type HandoffFrameMsg,
   type HandoffInputReq,
+  NOTE_KIND,
+  type NoteMsg,
   type PairingOffer,
   type PairRpcHandoff,
   type PairRpcRequest,
@@ -77,6 +79,8 @@ export class RelayPhoneClient implements DeviceRegistrar, ApprovalTransport {
   #scope: Capability[] = []
   /** tabId -> the viewer of that handed-over tab's live frames (one per tab). */
   readonly #frameListeners = new Map<number, (frame: HandoffFrameMsg) => void>()
+  /** Who hears proactive notes the PC pushes (a routine's or the proactive check's result, ADR 0075). */
+  readonly #noteListeners = new Set<(note: NoteMsg) => void>()
 
   constructor(opts: RelayPhoneClientOptions) {
     this.#offer = opts.offer
@@ -134,6 +138,16 @@ export class RelayPhoneClient implements DeviceRegistrar, ApprovalTransport {
   }
 
   async #onEnvelope(env: Envelope): Promise<void> {
+    if (env.kind === NOTE_KIND && this.#key) {
+      let msg: NoteMsg
+      try {
+        msg = await open<NoteMsg>(this.#key, env)
+      } catch {
+        return
+      }
+      if (msg?.t === 'note' && typeof msg.text === 'string') for (const l of this.#noteListeners) l(msg)
+      return
+    }
     if (env.kind === HANDOFF_FRAME_KIND && this.#key) {
       let msg: HandoffFrameMsg
       try {
@@ -231,6 +245,12 @@ export class RelayPhoneClient implements DeviceRegistrar, ApprovalTransport {
     }))
     if (res.t !== 'approve') return { ok: false, reason: 'bad-response' }
     return { ok: res.ok, ...(res.reason !== undefined ? { reason: res.reason } : {}) }
+  }
+
+  /** Hear the notes the PC pushes (a routine's or the proactive check's result). Returns a function that stops. */
+  onNote(listener: (note: NoteMsg) => void): () => void {
+    this.#noteListeners.add(listener)
+    return () => this.#noteListeners.delete(listener)
   }
 
   /** The cards waiting for the person's answer (ADR 0063): questions, scope permissions, drafts to confirm. */

@@ -488,6 +488,18 @@ describe('v1-compat phone chat', () => {
     expect(msgs.map((m) => m.kind)).toContain('health')
   })
 
+  it('a proactive note lands in the conversation as an assistant message (ADR 0075)', async () => {
+    const h = await setup(textBrain('Hi.'))
+    await h.link.announceNote('nobody paired yet') // no phone: nothing kept
+    await h.phone.pair()
+    await h.link.announceNote('The parcel arrives today.')
+    const msgs = await h.phone.received()
+    const saved = streams(msgs).filter((e) => e.type === 'saved')
+    expect(saved.map((e) => (e.type === 'saved' ? [e.message.role, e.message.text] : []))).toEqual([
+      ['assistant', 'The parcel arrives today.'],
+    ])
+  })
+
   it('an ask runs a turn and streams the assistant answer, then a final idle state', async () => {
     const h = await setup(textBrain('Here is your answer.'))
     await h.phone.pair()

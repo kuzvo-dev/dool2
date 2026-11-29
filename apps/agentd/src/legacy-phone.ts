@@ -420,6 +420,16 @@ export class LegacyPhoneLink {
   }
 
   /** Build an ApprovalView for a card and push it to every paired phone as a v1 `approval` message (ADR 0012). */
+  /**
+   * A proactive note (a routine's or the proactive check's result, ADR 0075) lands in the installed app's conversation
+   * as an assistant message, the one way that app shows Dool2 speaking first. No-op when no phone has paired.
+   */
+  async announceNote(text: string): Promise<void> {
+    if (this.#phones.size === 0 || !text.trim()) return
+    const message = this.#addMessage('assistant', text.trim())
+    await this.#broadcastStream({ type: 'saved', message })
+  }
+
   async announceApproval(card: ApprovalCard): Promise<void> {
     const view = this.#viewFor(card)
     await Promise.all(

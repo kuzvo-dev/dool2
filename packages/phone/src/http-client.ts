@@ -13,6 +13,7 @@
 // token, the device public key, signatures, and the public facts of a turn — nothing a password/card/PIN hides behind.
 
 import { randomUUID } from 'node:crypto'
+import type { AskAnswer, AskCard } from '@dool2/core'
 import type { ApprovalNeeded } from './approval-card.js'
 import type { DeviceRegistrar, PairRequest } from './pairing.js'
 import type { ApprovalTransport, RespondResult } from './sign.js'
@@ -137,6 +138,27 @@ export class DaemonHttpClient implements DeviceRegistrar, ApprovalTransport {
     const body = (await res.json().catch(() => ({}))) as { ok?: boolean; reason?: string }
     const ok = res.ok && body.ok === true
     return { ok, ...(body.reason !== undefined ? { reason: body.reason } : {}) }
+  }
+
+  /** GET /asks: the cards waiting for the person's answer (ADR 0063), as the relay client's asks(). */
+  async asks(): Promise<AskCard[]> {
+    const res = await this.#fetch(`${this.#baseUrl}/asks`, { headers: this.#headers() })
+    if (!res.ok) throw new Error(`asks failed: ${res.status}`)
+    const body = (await res.json()) as { asks?: AskCard[] }
+    return body.asks ?? []
+  }
+
+  /** POST /answer: answer a card (or dismiss it); the turn waiting on the PC goes on. */
+  async answer(id: string, answers: AskAnswer[] | 'dismiss'): Promise<RespondResult> {
+    const res = await this.#fetch(`${this.#baseUrl}/answer`, {
+      method: 'POST',
+      headers: this.#headers(),
+      body: JSON.stringify(answers === 'dismiss' ? { id, dismiss: true } : { id, answers }),
+    })
+    const body = (await res.json().catch(() => ({}))) as { ok?: boolean; reason?: string; error?: string }
+    const ok = res.ok && body.ok === true
+    const reason = body.reason ?? body.error ?? (ok ? undefined : `http-${res.status}`)
+    return { ok, ...(reason !== undefined ? { reason } : {}) }
   }
 
   /**

@@ -169,3 +169,55 @@ describe('phone <-> daemon over real HTTP (loopback)', () => {
     expect(result.reason).toBe('no-device-key')
   })
 })
+
+describe('cards that ask the person over local HTTP (ADR 0063)', () => {
+  it('lists the card, answers it, and the waiting turn goes on; dismiss and unknown ids say so', async () => {
+    const asking: Brain = {
+      id: 'pi',
+      label: 'ask',
+      async ready() {
+        return true
+      },
+      async *run(input) {
+        const tool = input.messages.find((m) => m.role === 'tool')
+        if (tool) {
+          yield { kind: 'text', text: String(tool.content) }
+          yield { kind: 'turn_end', stop: 'done' }
+          return
+        }
+        yield {
+          kind: 'tool_call',
+          call: {
+            id: 'a1',
+            name: 'ask',
+            args: {
+              reason: 'needs_person',
+              questions: [{ text: 'Which seat?', options: ['Window', 'Aisle'] }],
+            },
+          },
+        }
+        yield { kind: 'turn_end', stop: 'tool' }
+      },
+    }
+    const agentd = new Agentd({ brain: asking, bridges: makeFakeBridges() })
+    running = await startHttpServer({ agentd, token: TOKEN })
+    const client = new DaemonHttpClient({ baseUrl: running.url, token: TOKEN })
+    const turn = agentd.send('book the train')
+    let cards: Awaited<ReturnType<typeof client.asks>> = []
+    for (let i = 0; i < 50 && cards.length === 0; i++) {
+      cards = await client.asks()
+      if (cards.length === 0) await new Promise((r) => setTimeout(r, 10))
+    }
+    expect(cards[0]?.items[0]?.text).toBe('Which seat?')
+    expect((await client.answer('nope', [])).ok).toBe(false)
+    const ok = await client.answer(cards[0]?.id ?? '', [
+      { itemId: cards[0]?.items[0]?.id ?? '', choice: 'Window' },
+    ])
+    expect(ok.ok).toBe(true)
+    const result = await turn
+    const said = result.transcript.flatMap((t) => (t.kind === 'text' ? [t.text] : [])).join('')
+    expect(said).toContain('Which seat? → Window')
+    expect(await client.asks()).toHaveLength(0)
+    expect((await client.answer(cards[0]?.id ?? '', 'dismiss')).ok).toBe(false)
+  })
+})

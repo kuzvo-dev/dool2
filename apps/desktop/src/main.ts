@@ -586,6 +586,13 @@ function startProactive(): void {
     checkOn: () => store?.proactiveCheckOn() ?? true,
     notify: (note) => {
       if (win && !win.isDestroyed()) win.webContents.send('dool2:event', { type: 'text', text: note.text })
+      // And to the person's phone over the relay (ADR 0075): the paired v2 app and the installed app's conversation.
+      relayBridge?.notify({
+        source: note.source,
+        text: note.text,
+        at: note.at,
+        ...(note.routineId !== undefined ? { routineId: note.routineId } : {}),
+      })
     },
   })
   proactive.start()

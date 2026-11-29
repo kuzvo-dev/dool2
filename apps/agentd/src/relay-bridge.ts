@@ -26,6 +26,8 @@ import {
   type Capability,
   HANDOFF_FRAME_KIND,
   type HandoffFrameMsg,
+  NOTE_KIND,
+  type NoteMsg,
   PAIRING_OFFER_VERSION,
   type PairingOffer,
   type PairRpcCard,
@@ -120,6 +122,11 @@ export interface RelayBridge {
   legacyInviteToken(): string
   /** Push a new approval card to any paired v1 phone (as a v1 `approval` message). No-op when none have paired. */
   announceLegacyApproval(card: ApprovalCard): void
+  /**
+   * Push a proactive note (a routine's or the proactive check's result, ADR 0075) to every phone paired in this run
+   * (v2) and into the installed app's conversation (v1). Never to a device that only tried to pair.
+   */
+  notify(note: Omit<NoteMsg, 't'>): void
   /** Tear down the relay connection. */
   close(): void
 }
@@ -152,6 +159,8 @@ export async function startRelayBridge(opts: RelayBridgeOptions): Promise<RelayB
   }
   /** Scoped tokens the bridge has minted. token -> what it may do + which device it is for. */
   const tokens = new Map<string, TokenGrant>()
+  /** Relay ids of phones that paired with a code in this run: the only ones proactive notes go to. */
+  const notifyTo = new Set<string>()
   /** Per-phone shared link key, cached by the phone's relay device id. */
   const linkKeys = new Map<string, LinkKey>()
   /** Per-target send sequence number (monotonic, stops replays of our replies). */
@@ -263,8 +272,11 @@ export async function startRelayBridge(opts: RelayBridgeOptions): Promise<RelayB
 
   async function dispatch(req: PairRpcRequest, from: string): Promise<PairRpcResponse> {
     switch (req.t) {
-      case 'pair':
-        return doPair(req)
+      case 'pair': {
+        const r = doPair(req)
+        if (r.t === 'paired' && r.ok) notifyTo.add(from)
+        return r
+      }
       case 'pending': {
         if (!can(req.token, 'pending')) return { rid: req.rid, t: 'pending', ok: false, reason: 'forbidden' }
         return { rid: req.rid, t: 'pending', ok: true, cards: opts.agentd.pending().map(toRpcCard) }
@@ -355,6 +367,7 @@ export async function startRelayBridge(opts: RelayBridgeOptions): Promise<RelayB
   // Lost-phone recovery (ADR 0065): a forgotten phone's scoped tokens and live views die with it.
   opts.agentd.onDeviceForgotten(() => {
     tokens.clear()
+    notifyTo.clear()
     for (const stop of watches.values()) stop()
     watches.clear()
   })
@@ -379,6 +392,17 @@ export async function startRelayBridge(opts: RelayBridgeOptions): Promise<RelayB
     legacyInvite: () => legacy.invite(),
     legacyInviteToken: () => legacy.inviteToken(),
     announceLegacyApproval: (card: ApprovalCard) => legacy.announceApproval(card),
+    notify: (note) => {
+      const msg: NoteMsg = { t: 'note', ...note }
+      for (const to of notifyTo) {
+        const k = linkKeys.get(to)
+        if (!k) continue
+        void seal(k, { v: 1, from: keys.id, to, kind: NOTE_KIND, seq: nextSeq(to) }, msg)
+          .then((env) => client.send(env))
+          .catch(() => {})
+      }
+      void legacy.announceNote(note.text)
+    },
     close: () => {
       for (const stop of watches.values()) stop()
       watches.clear()

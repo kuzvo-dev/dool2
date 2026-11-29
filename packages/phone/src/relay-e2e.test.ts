@@ -292,6 +292,28 @@ describe('phone <-> daemon over the relay', () => {
   })
 })
 
+describe('proactive notes pushed to the phone (ADR 0075)', () => {
+  it('a paired phone hears a routine result; a device that only tried to pair hears nothing', async () => {
+    harness = await setup()
+    const paired = makePhone(harness)
+    await pairDevice(paired, new InMemoryKeyStore(), { deviceId: paired.deviceId })
+    const stranger = makePhone(harness, { code: '000000' })
+    const tried = await pairDevice(stranger, new InMemoryKeyStore(), { deviceId: stranger.deviceId }).catch(
+      () => undefined,
+    )
+    expect(tried?.response.ok ?? false).toBe(false)
+    const heard: string[] = []
+    const overheard: string[] = []
+    paired.onNote((n) => heard.push(`${n.source}:${n.text}`))
+    stranger.onNote((n) => overheard.push(n.text))
+    harness.bridge.notify({ source: 'routine', text: 'The parcel arrives today.', at: 1, routineId: 'r1' })
+    for (let i = 0; i < 50 && heard.length === 0; i++) await new Promise((r) => setTimeout(r, 10))
+    expect(heard).toEqual(['routine:The parcel arrives today.'])
+    await new Promise((r) => setTimeout(r, 30))
+    expect(overheard).toEqual([])
+  })
+})
+
 describe('a handed-over tab over the relay (ADR 0056)', () => {
   it('a paired phone lists the hand-off, gets pushed frames, sends input to that tab, and Done ends it', async () => {
     const calls: { cmd: string; args?: Record<string, unknown> }[] = []

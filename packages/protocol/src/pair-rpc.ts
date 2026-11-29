@@ -39,6 +39,21 @@ export const PHONE_SCOPE: readonly Capability[] = ['pending', 'approve', 'handof
 export const HANDOFF_FRAME_KIND = 'screen'
 
 /**
+ * The envelope kind that carries a proactive note (a routine's or the proactive check's result, ADR 0069/0075) to a
+ * paired phone. The relay queues it like RPC, so a phone that is offline gets it when it comes back.
+ */
+export const NOTE_KIND = 'dool2-note'
+
+/** A note pushed to a paired phone (no rid: not a reply). `text` is Dool2's own words for the person. */
+export interface NoteMsg {
+  t: 'note'
+  source: 'check' | 'routine'
+  text: string
+  at: number
+  routineId?: string
+}
+
+/**
  * The pairing offer the desktop puts in the QR (and shows the 6-digit code beside, as a fallback). It is NOT secret
  * on its own — it carries no token and no private key — but the `code` is single-use and short-lived, so a scan only
  * pairs while the screen is showing it.
