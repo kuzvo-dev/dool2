@@ -25,6 +25,15 @@ rule for what reaches the model.
   hand-offs are the same as for any other request.
 - A photo sent while a turn runs waits for its own turn (a mid-turn message carries text only).
 
+### The fields-only view of a handed-over tab
+- `form` / `form-fill` are `paired` operations that work only for a tab handed to the person now (ADR 0056); for any
+  other tab the phone gets an error and nothing is read or typed.
+- `form` lists the tab's text, password, phone, email and number fields by their label (aria-label / title /
+  placeholder), never by their value, and its buttons. Checkboxes, radio buttons and dropdowns stay on the screen view,
+  because showing their state would mean reading the page's values.
+- `form-fill` types each value into exactly a field `form` listed for that tab (the old text is replaced) and presses a
+  button only when `form` listed it. The values go phone -> tab; they are not logged, kept, or shown to Dool2.
+
 ## Consequences
 
 - The person can ask about a receipt, a parcel label or a screen they photographed.
