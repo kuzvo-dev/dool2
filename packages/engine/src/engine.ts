@@ -21,6 +21,7 @@ import type { Brain } from '@dool2/brains'
 import type {
   AutonomyLevel,
   RunHandle,
+  TokenUsage,
   ToolCall,
   ToolHandler,
   ToolResult,
@@ -28,8 +29,11 @@ import type {
   TurnInput,
 } from '@dool2/core'
 import type { HostBridges, SandboxLimits } from '@dool2/sandbox'
+import { type CacheRecord, CacheTracker } from './cache.js'
 import { type ActionClassifier, defaultClassify } from './classify.js'
+import { type CompactionInfo, type ContextOptions, contextHooks, estimateTokens } from './context.js'
 import { composeHooks, type LoopContext, type LoopHooks, type Message } from './hooks.js'
+import { profileFor } from './models.js'
 import { assembleSystemPrompt, type EngineSkill, type InjectedSkill } from './prompt.js'
 import { RunController } from './run-controller.js'
 import { skillPrelude, withSkillRisk } from './skill-hand.js'
@@ -89,6 +93,17 @@ export interface EngineOptions {
    * page and sandbox scope) and `approve` (approval state).
    */
   isSequentialTool?: (call: ToolCall) => boolean
+  /** The model the brain runs (when known), for the model profile (context window). */
+  model?: string
+  /** Instructions pinned for the conversation segment: part of the cached prefix (ADR 0050). */
+  pinned?: string
+  /**
+   * Context management (ADR 0050). On by default with the model profile's window; pass a summarizer to fold the older
+   * part of a long turn into a summary instead of dropping it. `false` turns it off.
+   */
+  context?: (Partial<ContextOptions> & { contextWindow?: number }) | false
+  /** Prompt-cache accounting across turns. The daemon keeps one per session; omitted → one per turn. */
+  cache?: CacheTracker
 }
 
 /** One entry in the turn transcript: the brain's events, the tool results, and gate notices, in order. */
@@ -100,6 +115,10 @@ export type TranscriptItem =
   | { kind: 'notice'; text: string }
   /** A message the person sent while the turn ran, injected mid-turn. */
   | { kind: 'steer'; text: string }
+  /** What one brain request cost and how much came from the prompt cache (ADR 0050). */
+  | ({ kind: 'usage'; round: number; usage?: TokenUsage } & CacheRecord)
+  /** The working context was compacted before a round (ADR 0050). */
+  | ({ kind: 'compaction'; round: number } & CompactionInfo)
   | { kind: 'turn_end'; stop: 'done' | 'tool' | 'error' | 'aborted' }
 
 /** The result of one turn. */
@@ -121,6 +140,8 @@ export interface TurnResult {
    * from its approved set afterwards, so a signature clears exactly one run of the action across the whole session.
    */
   consumedApprovals: string[]
+  /** Per brain request: token usage and the prompt-cache hit rate / miss cause (ADR 0050). */
+  usage: Extract<TranscriptItem, { kind: 'usage' }>[]
   /** How the turn ended. */
   stop: 'done' | 'error' | 'aborted'
 }
@@ -169,10 +190,13 @@ export async function runTurn(opts: EngineOptions, request: TurnRequest): Promis
   const isSequential = opts.isSequentialTool ?? defaultIsSequentialTool
   const controller = request.controller ?? new RunController()
 
-  const { system, injected, matched } = assembleSystemPrompt(
+  const { system, injected, matched, parts } = assembleSystemPrompt(
     { ...(request.url !== undefined ? { url: request.url } : {}), message: request.message },
     opts.skills ?? [],
+    opts.pinned !== undefined ? { pinned: opts.pinned } : {},
   )
+  const cache = opts.cache ?? new CacheTracker()
+  const usageLog: Extract<TranscriptItem, { kind: 'usage' }>[] = []
 
   const transcript: TranscriptItem[] = []
   const emit = (item: TranscriptItem): void => {
@@ -184,12 +208,25 @@ export async function runTurn(opts: EngineOptions, request: TurnRequest): Promis
     }
   }
 
-  // The engine's own hook (steering and follow-ups from the controller) first, then the caller's.
+  // The engine's own hooks (steering and follow-ups from the controller; context management) first, then the caller's.
+  let round = 0
+  const contextOpts = opts.context === false ? undefined : (opts.context ?? {})
   const hooks = composeHooks(
     {
       getSteeringMessages: () => controller.drainSteering(),
       getFollowUpMessages: () => controller.drainFollowUps(),
     },
+    contextOpts
+      ? contextHooks({
+          ...contextOpts,
+          contextWindow: contextOpts.contextWindow ?? profileFor(opts.brain.id, opts.model).contextWindow,
+          fixedTokens: contextOpts.fixedTokens ?? estimateTokens(system) + 2_000,
+          onCompact: (info) => {
+            emit({ kind: 'compaction', round, ...info })
+            contextOpts.onCompact?.(info)
+          },
+        })
+      : undefined,
     opts.hooks,
   )
 
@@ -213,7 +250,6 @@ export async function runTurn(opts: EngineOptions, request: TurnRequest): Promis
   // turn. The brain never sees tool JSON or secrets here — history is only the visible chat text.
   let messages: Message[] = [...(request.history ?? []), { role: 'user', content: request.message }]
   const evidence: { call: ToolCall; result: ToolResult }[] = []
-  let round = 0
   const ctx = (): LoopContext => ({ round, messages, request: request.message, signal: controller.signal })
 
   /** One tool call through the hooks and the runtime. Never throws: a failure becomes an error result. */
@@ -260,6 +296,7 @@ export async function runTurn(opts: EngineOptions, request: TurnRequest): Promis
       const settings = await hooks.prepareNextTurn?.(ctx())
       let input: TurnInput = {
         system,
+        systemParts: parts,
         messages: [...messages],
         ...(settings?.model !== undefined ? { model: settings.model } : {}),
         ...(settings?.effort !== undefined ? { effort: settings.effort } : {}),
@@ -284,11 +321,16 @@ export async function runTurn(opts: EngineOptions, request: TurnRequest): Promis
       const pending: ToolCall[] = []
       let roundText = ''
       let roundStop: 'done' | 'tool' | 'error' | 'aborted' = 'done'
+      let roundUsage: TokenUsage | undefined
 
       for await (const event of abortable(opts.brain.run(input, handle), controller.signal)) {
         if (event.kind === 'text' || event.kind === 'thinking') {
           emit({ kind: event.kind, text: event.text })
           if (event.kind === 'text') roundText += event.text
+          continue
+        }
+        if (event.kind === 'usage') {
+          roundUsage = addUsage(roundUsage, event.usage)
           continue
         }
         if (event.kind === 'turn_end') {
@@ -308,6 +350,15 @@ export async function runTurn(opts: EngineOptions, request: TurnRequest): Promis
           content: roundText,
           ...(pending.length > 0 ? { toolCalls: [...pending] } : {}),
         })
+      const usageItem: Extract<TranscriptItem, { kind: 'usage' }> = {
+        kind: 'usage',
+        round,
+        ...(roundUsage ? { usage: roundUsage } : {}),
+        ...cache.record(input, roundUsage),
+      }
+      usageLog.push(usageItem)
+      // Into the live stream only when the brain reported usage; result.usage always has every request.
+      if (roundUsage) emit(usageItem)
 
       if (controller.aborted || roundStop === 'aborted') {
         stop = 'aborted'
@@ -374,6 +425,7 @@ export async function runTurn(opts: EngineOptions, request: TurnRequest): Promis
     approvals: runtime.approvals,
     notices: runtime.notices,
     consumedApprovals: runtime.consumedApprovals,
+    usage: usageLog,
     stop,
   }
 }
@@ -419,5 +471,16 @@ async function* abortable(events: AsyncIterable<TurnEvent>, signal: AbortSignal)
     }
   } finally {
     if (!finished) void Promise.resolve(iter.return?.()).catch(() => {})
+  }
+}
+
+/** Sum usage reports within one round (a CLI that runs several requests in one run reports each). */
+function addUsage(a: TokenUsage | undefined, b: TokenUsage): TokenUsage {
+  if (!a) return { ...b }
+  return {
+    input: a.input + b.input,
+    output: a.output + b.output,
+    cacheRead: (a.cacheRead ?? 0) + (b.cacheRead ?? 0),
+    cacheWrite: (a.cacheWrite ?? 0) + (b.cacheWrite ?? 0),
   }
 }

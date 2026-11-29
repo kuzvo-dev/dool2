@@ -3,6 +3,8 @@
 // The v2 turn loop (the integration spine): classify/engine/prompt/scripted-brain, which compose a brain, the few
 // tools, the code hand, the skill resolver, the vault summaries, and the autonomy gate into one runnable turn.
 // The loop is shaped by hooks (ADR 0049); everything is injected.
+export type { CacheRecord, MissCause } from './cache.js'
+export { CacheTracker, hitRate, prefixHash } from './cache.js'
 export type {
   ActionClassifier,
   ClassifyContext,
@@ -11,6 +13,14 @@ export type {
   TargetFacts,
 } from './classify.js'
 export { defaultClassify } from './classify.js'
+export type { CompactionInfo, ContextOptions } from './context.js'
+export {
+  clearedNote,
+  clearToolOutputs,
+  contextHooks,
+  estimateTokens,
+  SUMMARY_INSTRUCTIONS,
+} from './context.js'
 export { effectOf, isSubmitKey, maxTier, parseAmountKrw } from './effects.js'
 export type { EngineOptions, TranscriptItem, TurnRequest, TurnResult } from './engine.js'
 export { defaultIsSequentialTool, Engine, runBatch, runTurn, steeringNote } from './engine.js'
@@ -24,7 +34,9 @@ export type {
   RoundSettings,
 } from './hooks.js'
 export { composeHooks } from './hooks.js'
-export type { AssembledPrompt, EngineSkill, InjectedSkill, PromptContext } from './prompt.js'
+export type { ModelProfile } from './models.js'
+export { DEFAULT_PROFILE, MODEL_PROFILES, profileFor } from './models.js'
+export type { AssembledPrompt, AssembleOptions, EngineSkill, InjectedSkill, PromptContext } from './prompt.js'
 export { assembleSystemPrompt, BASE_PROMPT } from './prompt.js'
 export { RunController } from './run-controller.js'
 export { scriptedBrain } from './scripted-brain.js'

@@ -2,6 +2,7 @@
 // for this tab URL and message. The prompt stays small on purpose (ADR 0040, ADR 0045) — only matched skills are
 // injected, so the brain reads site tips only when they are relevant, not a wall of every skill every turn.
 
+import type { SystemPart } from '@dool2/core'
 import {
   resolveSkills,
   type SkillBlock,
@@ -49,6 +50,16 @@ export interface AssembledPrompt {
   injected: InjectedSkill[]
   /** The matched skills themselves (same order), for the prelude and the risk-aware classifier. */
   matched: EngineSkill[]
+  /**
+   * The same prompt as parts (ADR 0050): the stable prefix (base + pinned instructions) marked cacheable, then the
+   * matched skills, which change with the tab and the message and so sit after the cache breakpoint.
+   */
+  parts: SystemPart[]
+}
+
+export interface AssembleOptions {
+  /** Instructions pinned for the conversation segment (stable across its turns, so part of the cached prefix). */
+  pinned?: string
 }
 
 /**
@@ -76,7 +87,11 @@ Think for yourself and try to finish the task. Tools are shortcuts, not limits.`
  * Build the system prompt for a turn. Resolves skills by the tab URL and message keywords and appends only the
  * matched SKILL.md bodies, strongest match first.
  */
-export function assembleSystemPrompt(ctx: PromptContext, skills: EngineSkill[] = []): AssembledPrompt {
+export function assembleSystemPrompt(
+  ctx: PromptContext,
+  skills: EngineSkill[] = [],
+  opts: AssembleOptions = {},
+): AssembledPrompt {
   const byId = new Map(skills.map((s) => [s.meta.id, s]))
   const resolveInput: PromptContext = {}
   if (ctx.url !== undefined) resolveInput.url = ctx.url
@@ -99,6 +114,9 @@ export function assembleSystemPrompt(ctx: PromptContext, skills: EngineSkill[] =
     sections.push(`## Skill: ${name}\n\n${skill.body.trim()}${extras ? `\n\n${extras}` : ''}`)
   }
 
-  const system = sections.length > 0 ? `${BASE_PROMPT}\n\n${sections.join('\n\n')}` : BASE_PROMPT
-  return { system, injected, matched }
+  const prefix = opts.pinned?.trim() ? `${BASE_PROMPT}\n\n${opts.pinned.trim()}` : BASE_PROMPT
+  const parts: SystemPart[] = [{ text: prefix, cacheable: true }]
+  if (sections.length > 0) parts.push({ text: sections.join('\n\n') })
+  const system = parts.map((p) => p.text).join('\n\n')
+  return { system, injected, matched, parts }
 }

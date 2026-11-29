@@ -15,6 +15,8 @@ export type TurnEvent =
    * API-key and scripted brains end their round on a tool call and let the loop execute it and re-invoke).
    */
   | { kind: 'tool_call'; call: ToolCall; serviced?: boolean }
+  /** What one request cost, when the brain reports it (ADR 0050). Emitted before the round's turn_end. */
+  | { kind: 'usage'; usage: TokenUsage }
   | {
       kind: 'turn_end'
       stop: 'done' | 'tool' | 'error' | 'aborted'
@@ -35,6 +37,30 @@ export interface TurnMessage {
   toolCallId?: string
   /** On a tool entry: the tool failed. */
   isError?: boolean
+  /** Images the entry carries (a screenshot). The engine drops them once sent (ADR 0050). */
+  images?: MessageImage[]
+}
+
+/** Token counts of one request. `cacheRead`/`cacheWrite` are the prompt tokens read from / written to the cache. */
+export interface TokenUsage {
+  /** Prompt tokens read at full price (neither from nor into the cache). */
+  input: number
+  output: number
+  cacheRead?: number
+  cacheWrite?: number
+}
+
+/** An image a message carries (a screenshot). The engine drops it once it was sent (ADR 0050). */
+export interface MessageImage {
+  mediaType: string
+  /** base64 data. */
+  data: string
+}
+
+/** One part of the system prompt. `cacheable` marks the end of the stable prefix the provider may cache. */
+export interface SystemPart {
+  text: string
+  cacheable?: boolean
 }
 
 export interface TurnInput {
@@ -45,6 +71,12 @@ export interface TurnInput {
    * (the API-key path) pairs a tool entry with its call through `toolCalls` / `toolCallId` when they are present.
    */
   messages: TurnMessage[]
+  /**
+   * The same system prompt split into a stable prefix (persona, base rules, pinned instructions: cacheable) and the
+   * parts that change per turn (matched skills). `system` is always their join; a brain that can mark a cache
+   * breakpoint (the API brain) uses the parts, the others keep reading `system`.
+   */
+  systemParts?: SystemPart[]
   /**
    * The model for this one request, chosen by the engine per round (ADR 0049). Absent → the brain's own configured
    * model. A CLI brain passes it as its `--model` flag; an API brain sends it as the request's model.

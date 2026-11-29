@@ -99,7 +99,7 @@ function toWireTools(tools: ToolSpec[]): unknown[] {
 
 function buildRequest(args: BuildRequestArgs): ProviderRequest {
   const body = {
-    model: args.model,
+    model: args.input.model ?? args.model,
     max_tokens: args.maxTokens,
     stream: true,
     messages: toWireMessages(args.input),
