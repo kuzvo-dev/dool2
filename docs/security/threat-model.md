@@ -96,6 +96,7 @@ These tests must not be deleted or weakened. To change them, you must also edit 
 - With auto-approve on, a send or delete the user did not ask for never runs without a phone card, whether the reviewer blocks it, is missing, hangs or answers nonsense (`apps/daemon/src/auto-approve.test.ts`, `daemon.test.ts` "auto-approve review")
 - "Forget this phone" is reachable from the desktop only, needs the recovery code or the OS user check, and is audit-logged (`apps/agentd/src/forget-phone.test.ts`)
 - A handed-over tab refuses Dool2's acting calls, and its frames and input reach only a tab handed over now (`apps/agentd/src/handoff.test.ts`)
+- The `routines` hand passes the gate: add/update act, remove is a deletion that waits for approval; a session without routines says so (`apps/agentd/src/routines-tool.test.ts`, `packages/sandbox/src/sandbox.test.ts`)
 - A sub-agent's tab reaches only its own tabs, one sub-agent per site, an explore tab refuses typing and submits, and its tabs close when it ends (`packages/browser/src/tab-lease.test.ts`, `apps/agentd/src/bridges.test.ts`)
 - Dool2's Claude session loads no user settings, hooks, plugins, skills or CLAUDE.md (`packages/brain-claude/src/isolation.test.ts`)
 - Each sub-agent runs on a brain session of its own with its own tool server (socket and token), ended when it ends; a work fork is a copy of the parent's CLI session (`packages/brain-claude/src/subagent.test.ts`, `packages/engine/src/subagents.test.ts`)

@@ -171,6 +171,37 @@ export interface FsBridge {
   write(path: string, content: string): Promise<void>
 }
 
+// --- routines -----------------------------------------------------------------------------------------------------
+
+/** One routine as the code hand sees it (ADR 0069, 0074): the person's repeating request and its RRULE. */
+export interface RoutineView {
+  id: string
+  rrule: string
+  prompt: string
+  enabled: boolean
+  /** When it runs next / ran last (ISO time), when known. */
+  nextRunAt?: string
+  lastRunAt?: string
+}
+
+/** What changes on a routine; omitted fields stay. */
+export interface RoutinePatch {
+  rrule?: string
+  prompt?: string
+  enabled?: boolean
+}
+
+/**
+ * The person's routines (ADR 0074): the same daemon API the schedule screen uses. `add`/`update` act and `remove`
+ * deletes, so they pass the gate like any acting call. A refused RRULE or an unknown id rejects with the reason.
+ */
+export interface RoutinesBridge {
+  list(): Promise<RoutineView[]>
+  add(routine: { rrule: string; prompt: string }): Promise<RoutineView>
+  update(id: string, patch: RoutinePatch): Promise<RoutineView>
+  remove(id: string): Promise<void>
+}
+
 // --- the set the sandbox injects --------------------------------------------------------------------------------
 
 export interface HostBridges {
@@ -178,6 +209,8 @@ export interface HostBridges {
   vault: VaultBridge
   pc: PcBridge
   fs: FsBridge
+  /** The person's routines. Omitted → every call says routines are not available in this session. */
+  routines?: RoutinesBridge
 }
 
 export type BridgeName = keyof HostBridges
@@ -230,6 +263,18 @@ function classifyFetch(args: readonly unknown[]): GatedAction {
 const asString = (v: unknown): string => (typeof v === 'string' ? v : JSON.stringify(v))
 
 const act = (label: string, tier: ActionTier = 'act'): GatedAction => ({ tier, label })
+
+/** "<rrule>: <prompt>" of a routine argument, for the gate label (no secrets: the person's own schedule words). */
+function routineLabel(v: unknown): string {
+  if (!v || typeof v !== 'object') return ''
+  const r = v as { rrule?: unknown; prompt?: unknown; enabled?: unknown }
+  const parts = [
+    typeof r.rrule === 'string' ? r.rrule : '',
+    typeof r.prompt === 'string' ? r.prompt.slice(0, 80) : '',
+    typeof r.enabled === 'boolean' ? (r.enabled ? 'on' : 'off') : '',
+  ].filter(Boolean)
+  return parts.join(': ')
+}
 
 /**
  * Every method each bridge exposes, and how an acting call is classified for the gate. The sandbox injects exactly
@@ -303,5 +348,14 @@ export const BRIDGE_METHODS: Record<BridgeName, Record<string, BridgeMethodMeta>
     read: { acting: false },
     list: { acting: false },
     write: { acting: true, classify: (a) => act(`write file ${asString(a[0])}`) },
+  },
+  routines: {
+    list: { acting: false },
+    add: { acting: true, classify: (a) => act(`add routine ${routineLabel(a[0])}`) },
+    update: {
+      acting: true,
+      classify: (a) => act(`change routine ${asString(a[0])} ${routineLabel(a[1])}`.trim()),
+    },
+    remove: { acting: true, classify: (a) => act(`delete routine ${asString(a[0])}`, 'delete') },
   },
 }

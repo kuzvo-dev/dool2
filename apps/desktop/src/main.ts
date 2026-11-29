@@ -578,6 +578,8 @@ function startProactive(): void {
     },
   })
   proactive.start()
+  // The `routines` hand of the code tool works on the same routines as the schedule screen (ADR 0074).
+  agentd.useRoutines(proactive)
 }
 
 app.on('window-all-closed', () => {

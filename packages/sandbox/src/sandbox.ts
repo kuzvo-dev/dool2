@@ -133,6 +133,7 @@ const RESERVED = new Set([
   'vault',
   'pc',
   'fs',
+  'routines',
   'console',
   'display',
   'globalThis',
@@ -319,7 +320,9 @@ export class Sandbox {
     for (const name of Object.keys(BRIDGE_METHODS) as BridgeName[]) {
       const raw = vm.newObject()
       const methods = BRIDGE_METHODS[name]
-      const impl = this.#bridges[name] as unknown as Record<string, (...a: unknown[]) => Promise<unknown>>
+      const impl = this.#bridges[name] as unknown as
+        | Record<string, (...a: unknown[]) => Promise<unknown>>
+        | undefined
       for (const method of Object.keys(methods)) {
         const meta = methods[method] as BridgeMethodMeta
         const fn = vm.newFunction(`${name}.${method}`, (...argHandles: QuickJSHandle[]) => {
@@ -370,7 +373,7 @@ export class Sandbox {
       deleteProperty() { throw new Error('host objects are read-only') },
       setPrototypeOf() { throw new Error('host objects are read-only') },
     })
-  for (const name of ['page', 'vault', 'pc', 'fs']) {
+  for (const name of ${JSON.stringify(Object.keys(BRIDGE_METHODS))}) {
     globalThis[name] = readonly(globalThis['__raw_' + name])
     delete globalThis['__raw_' + name]
   }
@@ -398,10 +401,12 @@ export class Sandbox {
     name: BridgeName,
     method: string,
     meta: BridgeMethodMeta,
-    impl: Record<string, (...a: unknown[]) => Promise<unknown>>,
+    impl: Record<string, (...a: unknown[]) => Promise<unknown>> | undefined,
     args: unknown[],
     run: RunState,
   ): Promise<unknown> {
+    // An optional hand the host did not attach: say so before anything is gated.
+    if (!impl) throw new Error(`${name} is not available in this session`)
     const acting = isActingCall(meta, args)
     // A run past its deadline acts no more: refuse before the gate, and again after it (the gate may await).
     if (acting && run.cancelled) throw new Error(cancelledMessage(name, method))

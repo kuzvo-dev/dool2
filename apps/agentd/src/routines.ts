@@ -13,6 +13,7 @@
 // becomes a phone card as usual. Nothing here spends, sends or deletes on its own.
 
 import { isoDay, type MemoryEntry, type MemoryStore } from '@dool2/engine'
+import type { RoutinePatch, RoutinesBridge, RoutineView } from '@dool2/sandbox'
 
 // --- RRULE (the subset people set from a schedule screen) -------------------------------------------------------
 
@@ -271,6 +272,33 @@ export class ProactiveRunner {
     return this.#o.routines.remove(id)
   }
 
+  /** Change a routine's schedule, request or on/off (the schedule screen and the `routines` hand, ADR 0074). */
+  updateRoutine(
+    id: string,
+    patch: RoutinePatch,
+  ): { ok: true; routine: Routine } | { ok: false; reason: string } {
+    const r = this.#o.routines.list().find((x) => x.id === id)
+    if (!r) return { ok: false, reason: `no routine ${id}` }
+    let rrule = r.rrule
+    if (patch.rrule !== undefined) {
+      const parsed = parseRRule(patch.rrule)
+      if (!parsed.ok) return parsed
+      rrule = patch.rrule.trim().replace(/^RRULE:/i, '')
+    }
+    if (patch.prompt !== undefined && !patch.prompt.trim())
+      return { ok: false, reason: 'the routine needs a request' }
+    const updated: Routine = {
+      ...r,
+      rrule,
+      ...(patch.prompt !== undefined ? { prompt: patch.prompt.trim() } : {}),
+      ...(patch.enabled !== undefined ? { enabled: patch.enabled } : {}),
+    }
+    const next = this.#next(updated, this.#now())
+    if (next !== undefined) updated.nextRunAt = next
+    this.#o.routines.save(updated)
+    return { ok: true, routine: updated }
+  }
+
   setRoutineEnabled(id: string, enabled: boolean): boolean {
     const r = this.#o.routines.list().find((x) => x.id === id)
     if (!r) return false
@@ -389,5 +417,56 @@ export function hiddenRunner(agentd: {
       t.kind === 'text' && typeof t.text === 'string' ? [t.text] : [],
     )
     return texts.at(-1) ?? NO_REPORT
+  }
+}
+
+/** A routine as the code hand sees it: times as ISO strings. */
+export function routineView(r: Routine): RoutineView {
+  return {
+    id: r.id,
+    rrule: r.rrule,
+    prompt: r.prompt,
+    enabled: r.enabled,
+    ...(r.nextRunAt !== undefined ? { nextRunAt: new Date(r.nextRunAt).toISOString() } : {}),
+    ...(r.lastRunAt !== undefined ? { lastRunAt: new Date(r.lastRunAt).toISOString() } : {}),
+  }
+}
+
+/**
+ * The `routines` hand of the code tool (ADR 0074) over the daemon's routines, the same API the schedule screen uses.
+ * `runner` is read on every call, since the daemon may start its routines after the bridges are built; without one,
+ * calls say routines are not running. The gate weighs add/update (act) and remove (delete) before they get here.
+ */
+export function makeRoutinesBridge(runner: () => ProactiveRunner | undefined): RoutinesBridge {
+  const pro = (): ProactiveRunner => {
+    const r = runner()
+    if (!r) throw new Error('routines are not running in this session')
+    return r
+  }
+  return {
+    async list() {
+      return pro().routines().map(routineView)
+    },
+    async add(routine) {
+      const a =
+        routine && typeof routine === 'object' ? routine : ({} as { rrule?: unknown; prompt?: unknown })
+      const r = pro().addRoutine(String(a.rrule ?? ''), String(a.prompt ?? ''))
+      if (!r.ok) throw new Error(`The routine was not added: ${r.reason}.`)
+      return routineView(r.routine)
+    },
+    async update(id, patch) {
+      const p = patch && typeof patch === 'object' ? patch : {}
+      const r = pro().updateRoutine(String(id), {
+        ...(typeof p.rrule === 'string' ? { rrule: p.rrule } : {}),
+        ...(typeof p.prompt === 'string' ? { prompt: p.prompt } : {}),
+        ...(typeof p.enabled === 'boolean' ? { enabled: p.enabled } : {}),
+      })
+      if (!r.ok) throw new Error(`The routine was not changed: ${r.reason}.`)
+      return routineView(r.routine)
+    },
+    async remove(id) {
+      if (!pro().removeRoutine(String(id)))
+        throw new Error(`No routine ${String(id)} to delete; list() shows the ids.`)
+    },
   }
 }
