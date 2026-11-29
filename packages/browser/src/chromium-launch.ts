@@ -97,7 +97,10 @@ export async function launchChromium(o: LaunchChromiumOptions): Promise<Chromium
     return new ChromiumBrowser(child, cdp, String(v.product ?? ''), o.idleMs ?? 5 * 60_000)
   } catch (err) {
     child.kill()
-    throw err instanceof ChromiumLaunchError ? err : new ChromiumLaunchError((err as Error).message)
+    if (err instanceof ChromiumLaunchError) throw err
+    // The pipe often closes before the exit event arrives: keep what the browser printed, it says why
+    const said = stderr.trim().slice(-500)
+    throw new ChromiumLaunchError(`${(err as Error).message}${said ? `: ${said}` : ''}`)
   }
 }
 

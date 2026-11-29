@@ -80,6 +80,9 @@ jobs:
       - run: pnpm turbo run build --filter=@dool2/page-bridge...
         timeout-minutes: 6
       - run: echo "DOOL2_IT_DATA_DIR=$HOME/.cache/dool2-builtin-it" >> "$GITHUB_ENV"
+      # Ubuntu 24.04 runners block unprivileged user namespaces (AppArmor), which Chromium's sandbox needs; without
+      # this the browser exits at start ("The browser closed its DevTools pipe")
+      - run: sudo sysctl -w kernel.apparmor_restrict_unprivileged_userns=0
       - name: Cache the pinned Chromium build
         uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
         with:
