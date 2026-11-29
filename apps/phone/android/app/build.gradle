@@ -60,6 +60,9 @@ dependencies {
     implementation "androidx.core:core-splashscreen:$coreSplashScreenVersion"
     // Phone lock check (vault passwords, payment approvals; ADR 0026, 0043)
     implementation "androidx.biometric:biometric:1.1.0"
+    // A verification code from an incoming text, with the person's consent each time (SMS User Consent API, ADR 0084).
+    // No SMS permission is asked
+    implementation "com.google.android.gms:play-services-auth-api-phone:18.1.0"
     // Store app notifications (ADR 0042, 0080). Without google-services.json the app builds with notifications off
     implementation platform("com.google.firebase:firebase-bom:34.6.0")
     implementation "com.google.firebase:firebase-messaging"

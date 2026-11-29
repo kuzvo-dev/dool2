@@ -11,6 +11,7 @@ import { remoteText } from './locales/remote.js'
 import { otpBoxes, reduced, Spring, springTo, tick } from './motion.js'
 import { haptic } from './native.js'
 import { createFormPane } from './remote-form.js'
+import { smsCodeButton } from './sms-code.js'
 
 export interface Shot {
   tabId: number
@@ -563,18 +564,16 @@ export function createRemote(o: RemoteOpts): RemoteScreen {
       return
     }
     closeType()
-    otpBox.replaceChildren(
-      h('p', { class: 'meta', text: t.tapCodeFirst }),
-      otpBoxes({
-        value: '',
-        onDone: (code) => {
-          o.input({ action: 'text', text: code })
-          setTimeout(() => {
-            otpBox.hidden = true
-          }, 1400)
-        },
-      }),
-    )
+    const otp = otpBoxes({
+      value: '',
+      onDone: (code) => {
+        o.input({ action: 'text', text: code })
+        setTimeout(() => {
+          otpBox.hidden = true
+        }, 1400)
+      },
+    })
+    otpBox.replaceChildren(h('p', { class: 'meta', text: t.tapCodeFirst }), otp, smsCodeButton(otp))
     otpBox.hidden = false
     queueMicrotask(() => document.getElementById('otp-input')?.focus())
   }

@@ -42,6 +42,17 @@ rule for what reaches the model.
 - When the person presses [I'm logged in] (`connect verify`), the tab comes back and Dool2 reads the page once for the
   card's own signed-in words, else common "log out" words. Only then is the service marked connected; otherwise the
   phone is told it does not look signed in yet.
+### A verification code from a text
+- Under every code field on the phone (the sign-in info sheet, the remote screen's code boxes) the store app offers
+  "use the code from my texts". Opt-in each time: the person presses it, and the phone's SMS User Consent screen
+  (`SmsCodePlugin.java`) shows the one text it caught and asks again. No SMS permission is requested.
+- Only the 4-8 digits leave the plugin; the rest of the text never reaches the app's screen code. The code goes into
+  that field exactly as typing would (into the page field on the PC); it is never put in a message to Dool2.
+- **Not shipped: codes from chat-app notifications.** Reading another app's notifications needs the notification
+  access special permission (`BIND_NOTIFICATION_LISTENER_SERVICE`), which hands the app every notification of every
+  app, private conversations included. That is far wider than one code, needs a prominent disclosure and a Data safety
+  declaration for reading messages, and works only while previews are on. Codes sent through a chat app are typed
+  by the person (or the remote screen used) instead.
 
 ## Consequences
 
