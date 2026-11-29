@@ -4611,3 +4611,42 @@ textarea.ghosting {
     width: min(760px, calc(100vw - 48px));
   }
 }
+
+/* A card Dool2 puts to the person (ADR 0063) */
+.ask-sheet {
+  max-height: 86vh;
+  overflow-y: auto;
+}
+.ask-item {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  padding: 12px 0;
+  border-top: 1px solid var(--line);
+}
+.ask-item p {
+  margin: 0;
+}
+.ask-text {
+  font-size: 16px;
+  font-weight: 650;
+  line-height: 22px;
+}
+.ask-body {
+  font-size: 14px;
+  line-height: 20px;
+  white-space: pre-wrap;
+}
+
+/* The big stop (ADR 0064): one tap while Dool2 works */
+.info-wait-bar.stop-all {
+  padding: 6px 6px 6px 14px;
+}
+
+/* A recipient only the page named, or several (ADR 0060) */
+.recipient-warn {
+  margin: 4px 0;
+}
+.approve-to {
+  margin: 2px 0;
+}

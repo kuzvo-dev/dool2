@@ -72,7 +72,8 @@ export function approvalInline(rec: ApprovalRecordMessage): HTMLElement {
       ),
     ),
     a.amount && h('p', { class: 'approve-amount', text: a.amount }),
-    h('p', { class: 'approve-what', text: a.what }),
+    ...recipientLines(a),
+    h('p', { class: 'approve-what', text: a.summary ?? a.what }),
     itemsList(a, 5),
     choseRow(a),
     shipRow(a),
@@ -150,7 +151,7 @@ export function checkoutCard(a: ApprovalView & { shot?: string }, inSheet = fals
           )
         }),
       )
-    : h('p', { class: 'co-what', text: a.what })
+    : h('p', { class: 'co-what', text: a.summary ?? a.what })
   const amount = h(
     'div',
     { class: 'co-amt' },
@@ -245,6 +246,7 @@ export function checkoutCard(a: ApprovalView & { shot?: string }, inSheet = fals
     'div',
     { class: `card co-card${inSheet ? ' in-sheet' : ''}` },
     head,
+    ...recipientLines(a),
     goods,
     amount,
     ...(rows.length ? [h('div', { class: 'co-rows' }, ...rows)] : []),
@@ -471,4 +473,24 @@ export function connectFor(rec: ConnectRecordMessage) {
     rec.service,
   )
   return card ? services.find((s) => s.card.id === card.id) : undefined
+}
+
+/**
+ * Who receives it, and a warning when only the page named them or named several (ADR 0060, 0072). The PC still puts
+ * the warning at the start of `what` for older apps; this app shows it here and the text without it (`summary`).
+ */
+export function recipientLines(a: ApprovalView): HTMLElement[] {
+  if (!a.recipient) return []
+  const out = [h('p', { class: 'meta approve-to', text: mCards.recipientRow(a.recipient) })]
+  if (a.recipientWarning)
+    out.push(
+      h('p', {
+        class: 'approve-held recipient-warn',
+        text:
+          a.recipientWarning === 'several'
+            ? mCards.recipientSeveral(a.recipient)
+            : mCards.recipientPageOnly(a.recipient),
+      }),
+    )
+  return out
 }

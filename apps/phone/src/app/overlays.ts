@@ -6,6 +6,7 @@ import { tReview } from '../locales/review.js'
 import { drawCheck, riseIn, springTo } from '../motion.js'
 import { payPicker, shipPicker } from './approval-cards.js'
 import { approvalSheet } from './approval-sheet.js'
+import { askSheet } from './ask-cards.js'
 import { mSet, st, type Tab } from './core.js'
 import { deviceChangeSheet } from './device-change.js'
 import { connectSheet, infoSheet, loginSheet } from './login-sheets.js'
@@ -52,15 +53,17 @@ export function renderOverlay() {
                   ? reportAnswerSheet(ov.id)
                   : ov.kind === 'work'
                     ? workSheet(ov.src)
-                    : ov.kind === 'device-change'
-                      ? deviceChangeSheet(ov.id)
-                      : ov.kind === 'info'
-                        ? infoSheet(ov.id)
-                        : ov.kind === 'profile'
-                          ? profileSheet()
-                          : ov.kind === 'vault'
-                            ? vaultSheet()
-                            : loginSheet(ov.id)
+                    : ov.kind === 'ask'
+                      ? askSheet(ov.id)
+                      : ov.kind === 'device-change'
+                        ? deviceChangeSheet(ov.id)
+                        : ov.kind === 'info'
+                          ? infoSheet(ov.id)
+                          : ov.kind === 'profile'
+                            ? profileSheet()
+                            : ov.kind === 'vault'
+                              ? vaultSheet()
+                              : loginSheet(ov.id)
   // While open, this runs every time news arrives from the PC. If the shape is the same, leave it alone:
   // inserting anew replays the rise animation, so sheets and menus bounce two or three times and lose typed text and scroll
   const drawn = body.outerHTML

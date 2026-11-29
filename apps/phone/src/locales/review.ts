@@ -10,7 +10,14 @@ const catalog = messages({
     demoBar: '체험 중이에요 · 가짜 PC가 대답해요',
     demoExit: '나가기',
     demoHello:
-      '안녕하세요, 두리예요. 지금은 체험이라 실제로 일하지는 않아요. "택배 어디쯤 왔어?"나 "사과 한 박스 주문해 줘"처럼 말해 보세요.',
+      '안녕하세요, 두리예요. 지금은 체험이라 실제로 일하지는 않아요. "택배 어디쯤 왔어?", "사과 한 박스 주문해 줘", "기차표 알아봐 줘"처럼 말해 보세요.',
+    demoTrainAsk: '몇 시 기차로 할까요?',
+    demoCardAsk: '카드 사용 내역을 봐도 될까요?',
+    demoCardScope: 'card.example.com · 이번 달 · 보기만',
+    demoMsgAsk: '민아 님께 이렇게 보낼게요.',
+    demoMsgTo: '민아',
+    demoMsgBody: '20일 10시 30분 기차로 갈게!',
+    demoAnswered: '알려 주셔서 고마워요 (체험). 진짜 PC에서는 이 답을 듣고 하던 일을 이어서 해요.',
     demoParcel:
       '택배를 찾아봤어요 (체험).\n\n**택배 · 1234-5678-9012**\n- 오늘 오전 9:40 동네 대리점 도착\n- 오늘 오후 배송 예정이에요',
     demoOrder:
@@ -44,7 +51,14 @@ const catalog = messages({
     demoBar: 'Demo · a pretend PC answers',
     demoExit: 'Leave',
     demoHello:
-      'Hi, I am Dool2. This is a demo, so nothing really happens. Try "Where is my parcel?" or "Order a box of apples".',
+      'Hi, I am Dool2. This is a demo, so nothing really happens. Try "Where is my parcel?", "Order a box of apples" or "Find me a train".',
+    demoTrainAsk: 'Which train?',
+    demoCardAsk: 'May Dool2 read your card statements?',
+    demoCardScope: 'card.example.com · this month · read-only',
+    demoMsgAsk: 'Dool2 will send this to Mina.',
+    demoMsgTo: 'Mina',
+    demoMsgBody: 'Taking the 10:30 train on the 20th!',
+    demoAnswered: 'Thanks (demo). On a real PC, Dool2 carries on with your answer.',
     demoParcel:
       'I looked up your parcel (demo).\n\n**Parcel · 1234-5678-9012**\n- Arrived at the local depot at 9:40 this morning\n- Out for delivery this afternoon',
     demoOrder:
@@ -83,6 +97,8 @@ export const tReview = catalog(lang)
 /** Words in a demo request that get the parcel answer or the order with an approval card (any language) */
 export const DEMO_PARCEL = /택배|배송|parcel|deliver/i
 export const DEMO_ORDER = /주문|사과|결제|order|buy|apple/i
+/** Words that get a card asking the person (ADR 0063) */
+export const DEMO_ASK = /기차|train/i
 
 /** Step lines the demo's pretend PC sends while it "works" (review.ts) */
 const DEMO_STEPS = {

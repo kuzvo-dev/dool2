@@ -837,6 +837,16 @@ export interface ApprovalView {
   /** What follows is the explanation the AI wrote. It can be wrong, so it is shown together with a screen capture */
   what: string
   where: string
+  /**
+   * Who receives it (a send, a payment to a person), when the action names one (ADR 0060, 0072). With
+   * `recipientWarning`, `what` already starts with the warning sentence for apps that do not read these fields, and
+   * `summary` is `what` without it.
+   */
+  recipient?: string
+  /** page-only: only the page named the recipient, not the person; several: the page named more than one (ADR 0060) */
+  recipientWarning?: 'page-only' | 'several'
+  /** `what` without the leading recipient warning (display only; the signature covers `what`) */
+  summary?: string
   amount?: string
   cancel?: string
   /** The list to approve (moving files: one line each like "a.pdf -> ~/Downloads/receipts/"). A value the core made */
@@ -1334,6 +1344,11 @@ export type PhoneToPc =
       key?: 'pay' | 'plain'
     }
   | { kind: 'vault-delete'; id: string; at?: number; sig?: string; key?: 'pay' | 'plain' }
+  /**
+   * Answer a card that asks the person (ADR 0063), or close it (`dismiss`). A go-ahead is not a signature: money,
+   * contact and deletion still pass the approval gate when they run.
+   */
+  | { kind: 'card-answer'; id: string; answers?: AskAnswerWire[]; dismiss?: boolean }
   /** Set the full-auto spending cap (ADR 0047, 0079), signed by the chip key over capSignText (link.ts) at `at` */
   | {
       kind: 'spending-cap'
@@ -1549,6 +1564,40 @@ export interface PcHealth {
   limitResetsAt?: string
 }
 
+/**
+ * A card that asks the person (ADR 0063) as the relay carries it to the installed app: the same shape as
+ * `AskCard` in @dool2/core (scope / confirm with a draft / question with options, batched). No secrets: a payment
+ * draft shows masked values only.
+ */
+export interface AskCardWire {
+  id: string
+  createdAt: number
+  items: {
+    id: string
+    kind: 'scope' | 'confirm' | 'question'
+    text: string
+    options?: string[]
+    allowOther?: boolean
+    scope?: string
+    draft?: {
+      kind: 'message' | 'email' | 'payment' | 'other'
+      to?: string
+      subject?: string
+      body?: string
+      amountKrw?: number
+      details?: { key: string; value: string }[]
+    }
+  }[]
+}
+
+/** The person's answer to one item of an ask card (the shape of `AskAnswer` in @dool2/core) */
+export interface AskAnswerWire {
+  itemId: string
+  yes?: boolean
+  choice?: string
+  text?: string
+}
+
 /** A new phone waiting to take over from the paired one (ADR 0079). Carries no secret: a name and a key hash. */
 export interface DeviceChangeView {
   id: string
@@ -1601,6 +1650,8 @@ export type PcToPhone =
       spending?: { cap?: { amountKrw: number; period: 'day' | 'month' }; spentThisPeriod: number }
       /** New phones waiting for this phone's go-ahead to take over (ADR 0079) */
       deviceChanges?: DeviceChangeView[]
+      /** Cards waiting for the person's answer (ADR 0063) */
+      asks?: AskCardWire[]
     }
   | { kind: 'thread'; thread: ThreadSummary; messages: StoredMessage[] }
   | { kind: 'stream'; threadId: string; event: DaemonStreamEvent }
@@ -1609,6 +1660,8 @@ export type PcToPhone =
   | { kind: 'login-request'; request: LoginRequestView }
   | { kind: 'info-request'; request: InfoRequestView }
   | { kind: 'info-done'; id: string }
+  /** The cards that ask the person changed (ADR 0063): the whole open list, oldest first */
+  | { kind: 'ask-cards'; cards: AskCardWire[] }
   /** A new phone asked to pair while this one holds the payment key: this phone decides (ADR 0079) */
   | { kind: 'device-change-request'; request: DeviceChangeView }
   /** The outcome of this phone's device-change answer or of a signed spending-cap change (one line for a toast) */

@@ -30,10 +30,11 @@ const catalog = messages({
     browserText: '아이폰은 사파리 17 이상, 안드로이드는 크롬 최신 버전에서 열어 주세요.',
     // pairing
     rejectedTitle: 'PC에서 연결을 거절했어요',
-    rejectedText: '숫자가 달랐다면 PC에서 QR을 새로 띄워 다시 찍어 주세요.',
+    rejectedText: 'PC에서 QR을 새로 띄워 다시 찍어 주세요.',
     connectTo: (pc: string) => `${pc}에 연결할게요`,
-    seeNumber: 'PC 화면에 이 숫자가 보이나요?',
-    pairHint: 'PC에서 [같아요, 연결]을 눌러 주세요. 숫자가 다르면 "다른 숫자예요"를 눌러 주세요.',
+    pairing: '연결하는 중이에요. 연결되면 바로 대화가 열려요.',
+    pairSlow:
+      '아직 PC가 답하지 않아요. QR은 한 번만, 10분 동안 쓸 수 있어요. 오래됐거나 이미 썼다면 PC의 나의 두리 → 폰 연결에서 QR을 새로 띄워 주세요. 다른 폰이 이미 연결돼 있다면 그 폰에서 허락해 주세요.',
     // remote
     checkingLogin: '로그인됐는지 확인할게요',
     checkingContinue: '확인하고 이어서 할게요',
@@ -62,10 +63,11 @@ const catalog = messages({
     browserTitle: 'This browser can’t open Dool2',
     browserText: 'Use Safari 17 or later on iPhone, or the latest Chrome on Android.',
     rejectedTitle: 'Your PC declined the connection',
-    rejectedText: 'If the numbers differed, show a new QR on your PC and scan it again.',
+    rejectedText: 'Show a new QR on your PC and scan it again.',
     connectTo: (pc: string) => `Connecting to ${pc}`,
-    seeNumber: 'Do you see this number on your PC screen?',
-    pairHint: 'On your PC, click [They match, connect]. If the numbers differ, click "Different number".',
+    pairing: 'Connecting. The chat opens as soon as it is done.',
+    pairSlow:
+      "Your PC hasn't answered yet. A QR works once, for 10 minutes. If it is old or was used, show a new one in My Dool2 → Connect your phone on the PC. If another phone is connected, allow this one there.",
     checkingLogin: 'Checking that you’re signed in',
     checkingContinue: 'Checking, then Dool2 will carry on',
   },

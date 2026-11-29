@@ -140,6 +140,8 @@ export const REMOTE_OPERATIONS: Readonly<Record<string, 'paired' | 'signed'>> = 
   'conversation-accept': 'paired',
   'conversation-continue': 'paired',
   'use-agent': 'paired',
+  // A card that asks the person (ADR 0063): an answer is the person's words, not a signature; the gate still decides.
+  'card-answer': 'paired',
   connections: 'paired',
   connect: 'paired',
   'connect-login': 'paired',
@@ -377,6 +379,10 @@ export class LegacyPhoneLink {
     this.#agentd.onStopped((summary) => {
       this.#stopping = this.#afterStop(summary)
     })
+    // Cards that ask the person (ADR 0063): every open card goes to the installed app as it opens or closes.
+    this.#agentd.onAsksChanged(() => {
+      void this.#broadcast({ kind: 'ask-cards', cards: this.#agentd.asks() })
+    })
     // Lost-phone recovery (ADR 0065): the forgotten phone is no longer paired here either.
     this.#agentd.onDeviceForgotten(() => {
       for (const id of [...this.#phones.keys()]) this.#phones.delete(id)
@@ -585,6 +591,8 @@ export class LegacyPhoneLink {
         return this.#receiveVaultEdit(phone, msg)
       case 'vault-reveal':
         return this.#receiveVaultReveal(phone, msg)
+      case 'card-answer':
+        return this.#receiveCardAnswer(phone, msg)
       case 'spending-cap':
         return this.#receiveSpendingCap(phone, msg)
       case 'device-change':
@@ -861,6 +869,10 @@ export class LegacyPhoneLink {
         turn.checking = false
         await this.#broadcastStatus()
         return this.#broadcastStep({ title: workStatus('wrappingUp') })
+      case 'ask':
+        // The card itself reaches the phone through onAsksChanged; the work line says Dool2 waits for the answer.
+        turn.thinking = false
+        return this.#broadcastStep({ title: workStatus('awaitingAnswer') })
       case 'handoff':
         // The hand-off card itself is a saved tool message (see the constructor); the work line says it waits.
         if (ev.state !== 'start') return
@@ -1345,6 +1357,36 @@ export class LegacyPhoneLink {
     return this.#send2(phone, { kind: 'profile', have, missing: [], payChoices: {} })
   }
 
+  // --- cards that ask the person (ADR 0063) -------------------------------------------------------------------------
+
+  /** `card-answer`: the person answered (or closed) a card on the phone; the waiting turn goes on with it. */
+  async #receiveCardAnswer(
+    phone: LegacyPhone,
+    msg: Extract<PhoneToPc, { kind: 'card-answer' }>,
+  ): Promise<void> {
+    const id = String(msg.id).slice(0, 80)
+    if (msg.dismiss === true) {
+      this.#agentd.dismissAsk(id)
+    } else {
+      const answers = (Array.isArray(msg.answers) ? msg.answers : []).slice(0, 20).flatMap((a) =>
+        a && typeof a.itemId === 'string'
+          ? [
+              {
+                itemId: a.itemId.slice(0, 80),
+                ...(typeof a.yes === 'boolean' ? { yes: a.yes } : {}),
+                ...(typeof a.choice === 'string' ? { choice: a.choice.slice(0, 500) } : {}),
+                ...(typeof a.text === 'string' ? { text: a.text.slice(0, 2_000) } : {}),
+              },
+            ]
+          : [],
+      )
+      const r = this.#agentd.answer(id, answers)
+      if (!r.ok) this.#log(`v1 card answer not taken: ${r.reason}`)
+    }
+    // The card list follows from onAsksChanged; resend it to this phone so a stale card closes there too.
+    return this.#send2(phone, { kind: 'ask-cards', cards: this.#agentd.asks() })
+  }
+
   // --- chip-signed changes: spending cap, a new phone (ADR 0079) ---------------------------------------------------
 
   /**
@@ -1630,6 +1672,14 @@ export class LegacyPhoneLink {
     const existing = this.#views.get(card.hash)
     if (existing) return existing
     const now = this.#now()
+    const recipient = card.envelope.recipient
+    const summary = card.reason || card.label
+    const warning: ApprovalView['recipientWarning'] =
+      card.envelope.recipientFrom === 'page' && recipient
+        ? recipientParts(recipient).length > 1
+          ? 'several'
+          : 'page-only'
+        : undefined
     const view: ApprovalView = {
       id: card.hash,
       tabId: -1,
@@ -1639,16 +1689,18 @@ export class LegacyPhoneLink {
       url: card.envelope.site ?? '',
       kind: tierToKind(card.tier),
       reason: card.reason,
-      // A recipient only the page named leads the card's text, so the shipped app shows the warning (ADR 0060).
-      what:
-        card.envelope.recipientFrom === 'page' && card.envelope.recipient
-          ? `${
-              recipientParts(card.envelope.recipient).length > 1
-                ? this.#copy.severalRecipients(card.envelope.recipient)
-                : this.#copy.pageOnlyRecipient(card.envelope.recipient)
-            } ${card.reason || card.label}`
-          : card.reason || card.label,
-      where: card.envelope.recipient ?? card.envelope.site ?? '',
+      // A recipient only the page named leads the card's text, so an app that does not read `recipientWarning` still
+      // shows the warning (ADR 0060); the 0.3 app draws it from the structured fields and shows `summary`.
+      what: warning
+        ? `${
+            warning === 'several'
+              ? this.#copy.severalRecipients(recipient as string)
+              : this.#copy.pageOnlyRecipient(recipient as string)
+          } ${summary}`
+        : summary,
+      where: recipient ?? card.envelope.site ?? '',
+      ...(recipient ? { recipient } : {}),
+      ...(warning ? { recipientWarning: warning, summary } : {}),
       ...(card.amountKrw !== undefined ? { amount: String(card.amountKrw) } : {}),
       status: 'pending',
       createdAt: new Date(now).toISOString(),
@@ -1678,6 +1730,7 @@ export class LegacyPhoneLink {
       payKey: Boolean(phone.approveKeys?.pay),
       payConfirm: Boolean(phone.approveKeys?.pay && phone.payConfirm !== false),
       ...this.#spendingState(),
+      ...(this.#agentd.asks().length ? { asks: this.#agentd.asks() } : {}),
       ...(this.#liveDeviceChanges().length ? { deviceChanges: this.#liveDeviceChanges() } : {}),
     }
     return this.#send2(phone, state)

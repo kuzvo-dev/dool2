@@ -2,7 +2,7 @@
 import { doori, h, icon } from '../dom.js'
 import { mdSheets } from '../locales/main-d-sheets.js'
 import { holdButton } from '../motion.js'
-import { approveQuestion, checkoutCard, hostOf, itemsList } from './approval-cards.js'
+import { approveQuestion, checkoutCard, hostOf, itemsList, recipientLines } from './approval-cards.js'
 import { st } from './core.js'
 import { choiceRow, choseRow, decide, finalLabel, markDecided, shipRow } from './decide.js'
 import { openOverlay } from './shell.js'
@@ -26,7 +26,7 @@ export function approvalSheet(id: string) {
   const rows = h('dl', { class: 'kv' })
   const row = (k: string, v?: string, cls?: string) =>
     v && rows.append(h('dt', { text: k }), h('dd', { text: v, ...(cls ? { class: cls } : {}) }))
-  row(mdSheets.rowWhat, a.what)
+  row(mdSheets.rowWhat, a.summary ?? a.what)
   row(mdSheets.rowWhere, a.where)
   row(mdSheets.rowUrl, hostOf(a.url), 'host')
   const pc = a.kind === 'file' || a.kind === 'print' || a.kind === 'pc'
@@ -51,6 +51,7 @@ export function approvalSheet(id: string) {
         h('span', { class: 'meta', text: [a.where, st.saved?.pcName].filter(Boolean).join(' · ') }),
       ),
     ),
+    ...recipientLines(a),
     ...(a.amount ? [h('p', { class: 'approve-amount', text: a.amount })] : []),
     rows,
   )

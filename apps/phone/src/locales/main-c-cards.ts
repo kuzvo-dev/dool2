@@ -12,6 +12,11 @@ export const mainCCards = messages({
     moreItems: (n: number) => `… 외 ${n}개`,
     qMoney: '결제할까요?',
     qSend: '보낼까요?',
+    recipientRow: (who: string) => `받는 곳 · ${who}`,
+    recipientPageOnly: (who: string) =>
+      `받는 곳 ${who}은(는) 화면에만 적혀 있었어요. 말씀하신 적 없는 곳이니 맞는지 꼭 확인해 주세요.`,
+    recipientSeveral: (who: string) =>
+      `화면에 받는 곳이 여러 개(${who}) 적혀 있었어요. 어디로 가는지 꼭 확인해 주세요.`,
     qApp: '이 PC 앱을 다뤄도 될까요?',
     qFileMove: '이대로 옮길까요?',
     qFileRestore: '이대로 되살릴까요?',
@@ -59,6 +64,11 @@ export const mainCCards = messages({
     moreItems: (n: number) => `… and ${n} more`,
     qMoney: 'Pay now?',
     qSend: 'Send it?',
+    recipientRow: (who: string) => `To · ${who}`,
+    recipientPageOnly: (who: string) =>
+      `Only the page named the recipient ${who}. You never mentioned it, so please check it's right.`,
+    recipientSeveral: (who: string) =>
+      `The page named more than one recipient (${who}). Please check where this really goes.`,
     qApp: 'Use this desktop app?',
     qFileMove: 'Move it like this?',
     qFileRestore: 'Restore it like this?',

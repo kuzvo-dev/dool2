@@ -45,3 +45,11 @@ way to show what was about to be sent before sending it.
 
 - A turn can wait up to the card's timeout; the daemon accepts steering and an abort meanwhile.
 - The loopback phone client (HTTP) has no `asks` yet; the relay client does.
+
+## Amendment (2026-11-29): the installed store app
+
+The Android app from the store talks to the daemon through the v1-compatible link (`legacy-phone.ts`), not the
+`pair-rpc` relay protocol. The link pushes the open cards as `ask-cards` (and in `state.asks`) whenever one opens or
+closes (`Agentd.onAsksChanged`), and takes `card-answer { id, answers | dismiss }` as a `paired` operation: an answer
+is the person's words, not a signature, so the gate still decides money, contact and deletion. The work line says
+"waiting for your answer" while a card is open.

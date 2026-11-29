@@ -7,7 +7,6 @@ export const mainCore = messages({
     serviceConnected: (name: string) => `${name} 연결됐어요`,
     tapToOpen: (message: string) => `${message} 눌러서 열기`,
     doing: (title: string) => `${title} 중`,
-    needPcOnline: 'PC와 연결되면 할 수 있어요',
   },
   en: {
     paired: 'Connected. You can now ask Dool2 from your phone',
@@ -15,6 +14,5 @@ export const mainCore = messages({
     serviceConnected: (name: string) => `${name} is connected`,
     tapToOpen: (message: string) => `${message} Tap to open`,
     doing: (title: string) => `${title}…`,
-    needPcOnline: 'Available once your PC is connected',
   },
 })

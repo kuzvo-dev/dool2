@@ -21,6 +21,7 @@
     "@capacitor/android": "^8.6.2",
     "@capacitor/app": "^8.1.2",
     "@capacitor/core": "^8.6.2",
+    "@dool2/core": "workspace:*",
     "@dool2/i18n": "workspace:*"
   }
 }

@@ -14,6 +14,10 @@ import { render, setTab, toast } from './shell.js'
 
 // ── Pairing ──
 
+/** When this pairing started, and how long before the screen says what may be wrong */
+let pairingSince = 0
+const PAIR_SLOW_MS = 20_000
+
 export async function startPairing(raw: string) {
   let invite: PairInvite
   try {
@@ -52,6 +56,8 @@ export async function startPairing(raw: string) {
   st.key = await linkKey(keys.boxPriv, invite.k, [keys.id, invite.pc])
   const code = await pairCode(keys.boxPriv, invite.k)
   st.screen = { name: 'pairing', code, pcName: invite.n }
+  pairingSince = Date.now()
+  setTimeout(render, PAIR_SLOW_MS + 100)
   render()
   connect()
   // Pairing request: carry this phone's X25519 public key in the header so the PC can derive the key
@@ -175,11 +181,8 @@ export function pairingView(v: Extract<Screen, { name: 'pairing' }>) {
     { class: 'center-page' },
     liveDoori('center', 'thinking', 104),
     h('h1', { class: 'title-2', text: mdSide.connectTo(v.pcName) }),
-    h('p', { class: 'psub', text: mdSide.seeNumber }),
-    h('p', { class: 'pair-code mono', text: v.code }),
-    h('p', {
-      class: 'meta',
-      text: mdSide.pairHint,
-    }),
+    h('p', { class: 'psub', text: mdSide.pairing }),
+    // The PC answers a fresh one-time QR at once; no answer means it expired, was used, or waits for the paired phone
+    Date.now() - pairingSince > PAIR_SLOW_MS ? h('p', { class: 'meta', text: mdSide.pairSlow }) : undefined,
   )
 }

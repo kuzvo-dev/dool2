@@ -11,6 +11,7 @@ import { haptic } from '../native.js'
 import { createRemote, type RemoteScreen } from '../remote.js'
 import { hostOf } from './approval-cards.js'
 import { ask, keepConv } from './ask.js'
+import { tAsk } from './ask-cards.js'
 import { dayAtTop, syncChat } from './chat.js'
 import { app, mark, type Overlay, type Screen, send, st, type Tab, tShell } from './core.js'
 import { pendingApprovals, pendingLogins } from './decide.js'
@@ -482,7 +483,7 @@ function renderComposer() {
   }
   // A waiting input card wins; otherwise the task that is running, while its card is out of sight
   const wait = infoWaitBar()
-  slot.replaceChildren(...(wait.length ? wait : nowBar()))
+  slot.replaceChildren(...(wait.length ? wait : [...stopAllBar(), ...nowBar()]))
   if (textarea.value !== st.draft) {
     textarea.value = st.draft
     autosize(textarea)
@@ -623,15 +624,44 @@ function remoteView(v: Extract<Screen, { name: 'remote' }>) {
  * A bar that reopens a waiting input card when it is closed (there used to be no way to reopen one dismissed by mistake)
  */
 function infoWaitBar(): HTMLElement[] {
-  const open = st.overlay?.kind === 'info' ? (st.overlay as { id: string }).id : undefined
-  const q = [...st.infos.values()].filter((x) => x.status === 'pending' && x.id !== open).at(-1)
-  if (!q) return []
+  const shown = st.overlay && 'id' in st.overlay ? `${st.overlay.kind}:${st.overlay.id}` : ''
+  const bar = (text: string, o: Exclude<Overlay, undefined>) =>
+    'id' in o && shown === `${o.kind}:${o.id}`
+      ? []
+      : [
+          h(
+            'button',
+            { class: 'info-wait-bar', onclick: () => openOverlay(o) },
+            h('span', { text }),
+            h('strong', { text: mdSide.open }),
+          ),
+        ]
+  const q = [...st.infos.values()].filter((x) => x.status === 'pending').at(-1)
+  if (q) return bar(mdSide.waitingInput(q.label), { kind: 'info', id: q.id })
+  const device = st.deviceChanges[0]
+  if (device) return bar(tAsk.waitingDevice, { kind: 'device-change', id: device.id })
+  const card = st.asks[0]
+  if (card) return bar(tAsk.waitingAsk, { kind: 'ask', id: card.id })
+  const a = pendingApprovals()[0]
+  if (a) return bar(tAsk.waitingApproval(a.summary ?? a.what), { kind: 'approval', id: a.id })
+  return []
+}
+
+/** The big stop (ADR 0064): while Dool2 works, one tap stops the turn, waiting cards, hand-offs and queued work */
+function stopAllBar(): HTMLElement[] {
+  if (!working() || !st.online) return []
   return [
     h(
       'button',
-      { class: 'info-wait-bar', onclick: () => openOverlay({ kind: 'info', id: q.id }) },
-      h('span', { text: mdSide.waitingInput(q.label) }),
-      h('strong', { text: mdSide.open }),
+      {
+        class: 'info-wait-bar stop-all',
+        onclick: () => {
+          haptic('confirm')
+          void send({ kind: 'conversation-cancel' })
+        },
+      },
+      icon('stop', 'i'),
+      h('strong', { text: tAsk.stopAll }),
     ),
   ]
 }
