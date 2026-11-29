@@ -9,9 +9,10 @@ import { mkdir, writeFile } from 'node:fs/promises'
 import { homedir } from 'node:os'
 import { dirname, join } from 'node:path'
 import { fileURLToPath } from 'node:url'
-import { type RelayBridge, startRelayBridge } from '@dool2/agentd'
+import { type DaemonStore, openDaemonStore, type RelayBridge, startRelayBridge } from '@dool2/agentd'
 import type { AutonomyLevel } from '@dool2/core'
 import type { Lang } from '@dool2/i18n'
+import { exportDevice, generateDevice, importDevice, type StoredDevice } from '@dool2/protocol/e2e'
 import { OFFICIAL_RELAY } from '@dool2/protocol/link'
 import { PAIRING_OFFER_VERSION, pairingUrl } from '@dool2/protocol/pair-rpc'
 import { app, BrowserWindow, ipcMain, nativeTheme, shell } from 'electron'
@@ -52,6 +53,8 @@ function dataDir(): string {
 }
 
 let session: Session | undefined
+/** The daemon store (paired phones, connections, vault) under the data folder; not opened in smoke. */
+let store: DaemonStore | undefined
 /** The outbound relay connection a phone pairs through, when a relay is configured (DOOL2_RELAY). */
 let relayBridge: RelayBridge | undefined
 let win: BrowserWindow | undefined
@@ -169,9 +172,15 @@ async function qrSvgFor(url: string): Promise<string | undefined> {
 async function startRelayIfConfigured(): Promise<void> {
   if (!RELAY_URL || SMOKE || !session) return
   try {
+    // Keep the relay identity across restarts, so phones paired before still reach this PC's room.
+    const saved = store?.relayDevice<StoredDevice>()
+    const keys = saved ? await importDevice(saved) : await generateDevice(true)
+    if (store && !saved) store.saveRelayDevice(await exportDevice(keys))
     relayBridge = await startRelayBridge({
       agentd: session.agentd,
       relayUrl: RELAY_URL,
+      keys,
+      ...(store ? { store } : {}),
       pairingCode: PAIRING_DIGITS,
       // The shipped phone app's vault screen + phone-first login sheets run against the engine's own vault over the
       // relay (secret -> vault only, never the AI). Present only when the built-in browser is on (else no real vault).
@@ -290,11 +299,22 @@ app.whenReady().then(async () => {
     const theme = process.env.DOOL2_SMOKE_THEME ?? 'light'
     if (theme === 'dark' || theme === 'light') nativeTheme.themeSource = theme
   }
+  if (!SMOKE) {
+    try {
+      store = await openDaemonStore(join(dataDir(), 'daemon'))
+    } catch (err) {
+      console.error(
+        '[store] could not open the daemon store; nothing will be saved:',
+        err instanceof Error ? err.message : err,
+      )
+    }
+  }
   session = createSession({
     brain: demoBrain(),
     builtinBrowser: BUILTIN_BROWSER,
     dataDir: dataDir(),
     level,
+    ...(store ? { store } : {}),
   })
   registerIpc()
   await startRelayIfConfigured()
@@ -304,5 +324,10 @@ app.whenReady().then(async () => {
 
 app.on('window-all-closed', () => {
   relayBridge?.close()
-  void stopMirror().finally(() => session?.close().finally(() => app.quit()))
+  void stopMirror().finally(() =>
+    session?.close().finally(() => {
+      store?.close()
+      app.quit()
+    }),
+  )
 })

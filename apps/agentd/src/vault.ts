@@ -93,6 +93,8 @@ export interface InMemoryVaultOptions {
   now?: () => number
   /** The account's default agent-access policy (per-item overrides win). Defaults to 'while-unlocked'. */
   accountPolicy?: AgentAccessPolicy
+  /** Restored per-item times (from the daemon store), so a reloaded item keeps when it was added and last used. */
+  itemTimes?: (id: string) => { createdAt: number; lastUsedAt?: number } | undefined
 }
 
 /**
@@ -126,7 +128,13 @@ export class InMemoryVault {
     this.#items = items
     this.#now = opts.now ?? Date.now
     this.#accountPolicy = opts.accountPolicy ?? 'while-unlocked'
-    for (const item of items) this.#meta.set(item.id, { createdAt: this.#now() })
+    for (const item of items) this.#meta.set(item.id, opts.itemTimes?.(item.id) ?? { createdAt: this.#now() })
+  }
+
+  /** The non-secret times of one item (createdAt / lastUsedAt), for the daemon store. */
+  itemTimes(id: string): { createdAt: number; lastUsedAt?: number } | undefined {
+    const meta = this.#meta.get(id)
+    return meta ? { ...meta } : undefined
   }
 
   // --- phone-first login seam (ADR 0011/0014/0047) -----------------------------------------------------------------

@@ -91,6 +91,8 @@ export interface RelayBridgeOptions {
    * those messages degrade to an empty list / a clear note.
    */
   vault?: ConstructorParameters<typeof LegacyPhoneLink>[0]['vault']
+  /** The daemon store: v1 paired phones and connected marks survive a restart (see LegacyPhoneLink `store`). */
+  store?: ConstructorParameters<typeof LegacyPhoneLink>[0]['store']
   /** Lists the service connections the shipped app shows (connected + connectable). Omitted => an empty list. */
   connections?: ConstructorParameters<typeof LegacyPhoneLink>[0]['connections']
 }
@@ -176,6 +178,7 @@ export async function startRelayBridge(opts: RelayBridgeOptions): Promise<RelayB
     ...(opts.pcName !== undefined ? { pcName: opts.pcName } : {}),
     ...(opts.onLegacyApproved ? { onApproved: opts.onLegacyApproved } : {}),
     ...(opts.vault ? { vault: opts.vault } : {}),
+    ...(opts.store ? { store: opts.store } : {}),
     ...(opts.connections ? { connections: opts.connections } : {}),
     ...(opts.log ? { log: opts.log } : {}),
     ...(opts.now ? { now: opts.now } : {}),

@@ -62,6 +62,14 @@ export {
   SpendLedger,
 } from './spending.js'
 export {
+  DaemonStore,
+  fileVaultKeyProvider,
+  type OpenStoreOptions,
+  openDaemonStore,
+  type StoredPhone,
+  type VaultKeyProvider,
+} from './store.js'
+export {
   DEFAULT_AGENT_WINDOW_MS,
   DEFAULT_UNLOCK_TTL_MS,
   defaultVaultItems,
@@ -73,3 +81,4 @@ export {
   type VaultBridgeDeps,
   type VaultFillEvent,
 } from './vault.js'
+export { PersistentVault } from './vault-store.js'

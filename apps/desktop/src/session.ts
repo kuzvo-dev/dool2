@@ -12,7 +12,7 @@
 //     reports every acting call to the gate, so wiring it here too would gate the same action twice (see
 //     agentd/bridges.ts).
 
-import { Agentd, InMemoryVault, makeVaultBridge } from '@dool2/agentd'
+import { Agentd, type DaemonStore, InMemoryVault, makeVaultBridge, PersistentVault } from '@dool2/agentd'
 import type { Brain } from '@dool2/brains'
 import { CdpBrowserCaller } from '@dool2/browser'
 import type { AutonomyLevel } from '@dool2/core'
@@ -28,6 +28,11 @@ export interface SessionOptions {
   dataDir?: string
   /** The autonomy level to start at. Default 'ask' (ADR 0047). */
   level?: AutonomyLevel
+  /**
+   * The daemon store (agentd store.ts). When given, the paired device key and the vault are loaded from it and saved
+   * on every change, so they survive a restart. Omitted => in memory only (tests, smoke).
+   */
+  store?: DaemonStore
 }
 
 export interface Session {
@@ -65,7 +70,7 @@ export function createSession(opts: SessionOptions): Session {
     caller = new CdpBrowserCaller({ dataDir: opts.dataDir })
     const page = createPageBridge(caller)
     const fake = makeFakeBridges()
-    vault = new InMemoryVault()
+    vault = opts.store ? new PersistentVault(opts.store) : new InMemoryVault()
     bridges = {
       page,
       // level/accessPolicy/unlocked default to the live session level and the vault's own lock + policy state, so the
@@ -78,7 +83,15 @@ export function createSession(opts: SessionOptions): Session {
     bridges = makeFakeBridges()
   }
 
-  const agentd = new Agentd({ brain: opts.brain, bridges, level: opts.level ?? 'ask' })
+  const store = opts.store
+  const deviceKey = store?.deviceKey()
+  const agentd = new Agentd({
+    brain: opts.brain,
+    bridges,
+    level: opts.level ?? 'ask',
+    ...(deviceKey ? { devicePublicKeyPem: deviceKey } : {}),
+    ...(store ? { onDeviceKey: (pem: string) => store.saveDeviceKey(pem) } : {}),
+  })
 
   const capture = caller
   const captureFrame = async (): Promise<string | null> => {

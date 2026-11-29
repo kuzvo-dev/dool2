@@ -65,6 +65,7 @@ import { approvalSignText, approveKeysSignText, vaultOpSignText } from '@dool2/p
 import { codeHandLabel, workStatus } from '@dool2/protocol/rich'
 import type { Agentd, AgentdEvent, ApprovalCard } from './agentd.js'
 import { type PhoneCopy, phoneCopy } from './locales/phone.js'
+import { type DaemonStore, type StoredPhone, WriteThroughMap, WriteThroughSet } from './store.js'
 import type { InMemoryVault } from './vault.js'
 
 /** The thread id the shipped app's MAIN conversation runs under. Anything not in `state.threads` (we send none) and
@@ -208,6 +209,11 @@ export interface LegacyPhoneLinkOptions {
   now?: () => number
   /** One-line log sink. */
   log?: (line: string) => void
+  /**
+   * The daemon store (store.ts). When given, paired phones and the connected marks are loaded from it and written
+   * back on every change, so a pairing and a connection survive a restart. Omitted => in memory only.
+   */
+  store?: Pick<DaemonStore, 'phones' | 'savePhone' | 'deletePhone' | 'connected' | 'setConnected'>
 }
 
 /**
@@ -231,7 +237,9 @@ export class LegacyPhoneLink {
   readonly #now: () => number
   readonly #log: (line: string) => void
 
-  readonly #phones = new Map<string, LegacyPhone>()
+  /** The v1 paired phones (public keys only). Written through to the daemon store when one is given. */
+  readonly #phones: Map<string, LegacyPhone>
+  readonly #store: LegacyPhoneLinkOptions['store']
   readonly #keyCache = new Map<string, LinkKey>()
   readonly #guard = new SeqGuard()
   /** Per-target outgoing sequence number (monotonic; stops replays of our replies, as the v2 bridge does). */
@@ -261,7 +269,7 @@ export class LegacyPhoneLink {
   #turn: TurnState | undefined
 
   /** Service ids the user marked connected from the phone (merged into the connections list). In-memory this session. */
-  readonly #connected = new Set<string>()
+  readonly #connected: Set<string>
   /** The user's profile ("my info"): non-secret key→value. Returned masked; held here for the phone settings screen. */
   readonly #profile = new Map<string, string>()
   /** Open login requests awaiting the phone (a login sheet is showing), keyed by request id. */
@@ -294,6 +302,18 @@ export class LegacyPhoneLink {
   #reqSeq = 0
 
   constructor(opts: LegacyPhoneLinkOptions) {
+    const store = opts.store
+    this.#phones = store
+      ? new WriteThroughMap<string, LegacyPhone>(
+          store.phones().map((p): [string, LegacyPhone] => [p.id, p]),
+          (_id, phone) => store.savePhone(phone),
+          (id) => store.deletePhone(id),
+        )
+      : new Map()
+    this.#connected = store
+      ? new WriteThroughSet<string>(store.connected(), (id, on) => store.setConnected(id, on))
+      : new Set()
+    this.#store = store
     this.#keys = opts.keys
     this.#agentd = opts.agentd
     this.#pairing = { secret: opts.secret, issuedAt: (opts.now ?? Date.now)(), used: false, failures: 0 }
@@ -1174,6 +1194,7 @@ export class LegacyPhoneLink {
     ) {
       phone.approveKeys = keys
       phone.payConfirm = Boolean(keys.pay)
+      this.#store?.savePhone(phone satisfies StoredPhone)
       this.#log(`v1 phone approve-keys registered: ${phone.name} (pay=${Boolean(keys.pay)})`)
     }
     return this.#sendState(phone)

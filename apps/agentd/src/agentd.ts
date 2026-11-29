@@ -158,6 +158,8 @@ export interface AgentdOptions {
   classify?: ActionClassifier
   /** The phone's device public key (SPKI Ed25519 PEM), registered at pairing, used to verify approvals. */
   devicePublicKeyPem?: string
+  /** Called with the new device key whenever pairing sets or replaces it, so the host can save it (store.ts). */
+  onDeviceKey?: (publicKeyPem: string) => void
   /** Time-to-live for a pending approval. Defaults to @dool2/approvals DEFAULT_TTL_MS. */
   approvalTtlMs?: number
   /**
@@ -264,6 +266,7 @@ export class Agentd {
   readonly #classify: ActionClassifier | undefined
   #devicePublicKeyPem: string | undefined
   readonly #approvalTtlMs: number | undefined
+  readonly #onDeviceKey: ((publicKeyPem: string) => void) | undefined
   readonly #learn: LearnController | undefined
   readonly #orgPolicy: OrgPolicy
   readonly #merchants: MerchantMemory
@@ -294,6 +297,7 @@ export class Agentd {
     this.#classify = opts.classify
     this.#devicePublicKeyPem = opts.devicePublicKeyPem
     this.#approvalTtlMs = opts.approvalTtlMs
+    this.#onDeviceKey = opts.onDeviceKey
     this.#learn = opts.learn
     this.#orgPolicy = opts.orgPolicy ?? {}
     this.#merchants = opts.merchants ?? new MerchantMemory()
@@ -438,6 +442,7 @@ export class Agentd {
     const current = this.#devicePublicKeyPem
     if (current === undefined) {
       this.#devicePublicKeyPem = pem
+      this.#onDeviceKey?.(pem)
       return { ok: true, replaced: false }
     }
     if (current.trim() === pem.trim()) return { ok: true, replaced: false }
@@ -455,6 +460,7 @@ export class Agentd {
     }
     this.#usedNonces.add(env.nonce)
     this.#devicePublicKeyPem = pem
+    this.#onDeviceKey?.(pem)
     // A new key starts without the old key's standing consent: full-auto must be re-consented from the new phone.
     if (this.#level === 'full') this.revokeFullAuto()
     return { ok: true, replaced: true }
