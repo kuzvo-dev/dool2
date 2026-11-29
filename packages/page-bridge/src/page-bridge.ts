@@ -138,14 +138,40 @@ export function createPageBridge(caller: BrowserCallerLike, opts: CreatePageBrid
     return tabId
   }
 
+  /** The address of the last goto, to open the page again if its tab is gone */
+  let lastUrl: string | undefined
+
+  /**
+   * A command on the current tab. The caller opens a tab its idle browser close took away again by itself; this covers
+   * a tab that is gone for good (closed, or a caller that does not reopen): the page is opened again at the last goto
+   * address under a new tab id. A read (snapshot/fetch/describe) is then retried; an action is not, because refs from
+   * the old page mean nothing on the new one, and the error says so.
+   */
+  const onTab = async (cmd: string, args: Record<string, unknown>, retry: boolean): Promise<unknown> => {
+    try {
+      return await call(cmd, { ...args, tabId })
+    } catch (err) {
+      const gone = /^No tab \S+ in Dool2's browser/.test(err instanceof Error ? err.message : '')
+      if (!gone || lastUrl === undefined) throw err
+      const opened = (await call('open', { url: lastUrl })) as { tabId?: number }
+      if (typeof opened.tabId !== 'number') throw err
+      tabId = opened.tabId
+      if (retry) return call(cmd, { ...args, tabId })
+      throw new Error(
+        `The page's tab was closed, so it was opened again at ${lastUrl}; refs from before are gone. Nothing was done: ` +
+          `take a snapshot and use a ref from it.`,
+      )
+    }
+  }
+
   const report = async (method: PageActingMethod, args: readonly unknown[]): Promise<void> => {
     if (opts.onAction) await opts.onAction(classify(method, args))
   }
 
   return {
     async snapshot(): Promise<PageSnapshot> {
-      const id = requireTab('snapshot')
-      const r = (await call('snapshot', { tabId: id })) as CallerSnapshot
+      requireTab('snapshot')
+      const r = (await onTab('snapshot', {}, true)) as CallerSnapshot
       return { url: r.url ?? '', title: r.title ?? '', nodes: parseNodes(r.text ?? '') }
     },
 
@@ -156,16 +182,20 @@ export function createPageBridge(caller: BrowserCallerLike, opts: CreatePageBrid
       // richer shape (ok/statusText/url/truncated/json); the sandbox FetchResponse contract exposes only status,
       // headers and body, so we narrow to those here. A GET/HEAD reads and is not gated; any other method changes
       // state as the user and is reported like a click.
-      const id = requireTab('fetch')
+      requireTab('fetch')
       const args = [url, ...(fetchOpts !== undefined ? [fetchOpts] : [])]
-      if (isActingCall(fetchMeta, args)) await report('fetch', args)
-      const r = (await call('fetch', {
-        tabId: id,
-        url,
-        ...(fetchOpts?.method !== undefined ? { method: fetchOpts.method } : {}),
-        ...(fetchOpts?.headers !== undefined ? { headers: fetchOpts.headers } : {}),
-        ...(fetchOpts?.body !== undefined ? { body: fetchOpts.body } : {}),
-      })) as Partial<FetchResponse>
+      const acting = isActingCall(fetchMeta, args)
+      if (acting) await report('fetch', args)
+      const r = (await onTab(
+        'fetch',
+        {
+          url,
+          ...(fetchOpts?.method !== undefined ? { method: fetchOpts.method } : {}),
+          ...(fetchOpts?.headers !== undefined ? { headers: fetchOpts.headers } : {}),
+          ...(fetchOpts?.body !== undefined ? { body: fetchOpts.body } : {}),
+        },
+        !acting,
+      )) as Partial<FetchResponse>
       return {
         status: typeof r.status === 'number' ? r.status : 0,
         headers: r.headers ?? {},
@@ -175,14 +205,22 @@ export function createPageBridge(caller: BrowserCallerLike, opts: CreatePageBrid
 
     async goto(url: string): Promise<void> {
       await report('goto', [url])
-      let r: LoadResult
+      lastUrl = url
+      let r: LoadResult | undefined
+      if (tabId !== undefined) {
+        try {
+          r = (await call('navigate', { tabId, url })) as LoadResult
+        } catch (err) {
+          // The tab is gone: open a new one below instead of failing the navigation
+          if (!/^No tab \S+ in Dool2's browser/.test(err instanceof Error ? err.message : '')) throw err
+          tabId = undefined
+        }
+      }
       if (tabId === undefined) {
         const opened = (await call('open', { url })) as { tabId?: number } & LoadResult
         if (typeof opened.tabId !== 'number') throw new Error('browser `open` did not return a tabId')
         tabId = opened.tabId
         r = opened
-      } else {
-        r = (await call('navigate', { tabId, url })) as LoadResult
       }
       // The browser could not open the address at all (no such host, refused, offline): say so instead of reading
       // the browser's error page as if it were the site. A slow page is not an error: its note travels with the result
@@ -191,27 +229,27 @@ export function createPageBridge(caller: BrowserCallerLike, opts: CreatePageBrid
     },
 
     async click(ref: string): Promise<void> {
-      const id = requireTab('click')
+      requireTab('click')
       await report('click', [ref])
-      await call('click', { tabId: id, ref })
+      await onTab('click', { ref }, false)
     },
 
     async type(ref: string, text: string): Promise<void> {
-      const id = requireTab('type')
+      requireTab('type')
       await report('type', [ref, text])
-      await call('type', { tabId: id, ref, text })
+      await onTab('type', { ref, text }, false)
     },
 
     async press(key: string): Promise<void> {
-      const id = requireTab('press')
+      requireTab('press')
       await report('press', [key])
-      await call('press', { tabId: id, key })
+      await onTab('press', { key }, false)
     },
 
     // Read-only element description for the gate (host-only, not brain-facing). Never reported to onAction.
     async describe(ref?: string): Promise<TargetDescription> {
-      const id = requireTab('describe')
-      const r = (await call('describe', { tabId: id, ...(ref !== undefined ? { ref } : {}) })) as
+      requireTab('describe')
+      const r = (await onTab('describe', ref !== undefined ? { ref } : {}, true)) as
         | Partial<TargetDescription>
         | undefined
       return toDescription(r)
@@ -222,8 +260,8 @@ export function createPageBridge(caller: BrowserCallerLike, opts: CreatePageBrid
     // `onAction`: the fill is a sub-step of an already-gated vault action (vault.fillLogin/fillTotp/fillPaymentPin), so
     // gating it here too would weigh the same action twice. The value is typed into the field and never read back.
     async fill(ref: string, value: string): Promise<void> {
-      const id = requireTab('fill')
-      await call('type', { tabId: id, ref, text: value })
+      requireTab('fill')
+      await onTab('type', { ref, text: value }, false)
     },
   }
 }

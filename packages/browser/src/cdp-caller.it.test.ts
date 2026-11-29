@@ -236,4 +236,15 @@ IT('CdpBrowserCaller integration (real Chromium)', () => {
     expect(later.cached).toBeFalsy()
     expect(later.text).toContain('Payment complete')
   }, 60_000)
+
+  it('after the browser closed itself for being idle, the same tab opens again on its next use', async () => {
+    pages.set('/idle', '<title>idle</title><h1>Idle page</h1><button>Go</button>')
+    c = new CdpBrowserCaller({ dataDir, idleMs: 1_000 })
+    const { tabId } = (await c.call('open', { url: `${origin}/idle` }, 30_000)) as { tabId: number }
+    await c.call('snapshot', { tabId })
+    await new Promise((r) => setTimeout(r, 3_000)) // the browser closes itself after 1 s without a command
+    const snap = (await c.call('snapshot', { tabId }, 30_000)) as { text: string; reopened?: string }
+    expect(snap.reopened).toMatch(/closed after being idle/)
+    expect(snap.text).toContain('Idle page')
+  }, 60_000)
 })

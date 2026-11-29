@@ -28,6 +28,59 @@ function fakeCaller(responses: Record<string, unknown> = {}): BrowserCallerLike 
 }
 
 describe('createPageBridge', () => {
+  // A caller whose tab 7 is gone for good (closed), so every command on it fails the way CdpBrowserCaller does
+  function goneCaller() {
+    const calls: Recorded[] = []
+    let next = 7
+    const caller: BrowserCallerLike & { calls: Recorded[] } = {
+      calls,
+      async call(cmd, args = {}) {
+        calls.push({ cmd, args })
+        if (cmd === 'open') return { tabId: next++, outcome: 'loaded' }
+        if (args.tabId === 7) throw new Error("No tab 7 in Dool2's browser (it may have been closed).")
+        if (cmd === 'snapshot') return { url: 'https://shop.test/', title: 'shop', text: '[e1 button "Buy"]' }
+        return {}
+      },
+    }
+    return caller
+  }
+
+  it('a read on a tab that is gone opens the last page again and retries', async () => {
+    const caller = goneCaller()
+    const page = createPageBridge(caller)
+    await page.goto('https://shop.test/')
+    const snap = await page.snapshot()
+    expect(snap.nodes).toEqual([{ ref: 'e1', role: 'button', name: 'Buy' }])
+    expect(caller.calls.map((c) => `${c.cmd}:${c.args.tabId ?? c.args.url}`)).toEqual([
+      'open:https://shop.test/',
+      'snapshot:7',
+      'open:https://shop.test/',
+      'snapshot:8',
+    ])
+  })
+
+  it('an action on a tab that is gone reopens the page but does not act on it, and says why', async () => {
+    const caller = goneCaller()
+    const page = createPageBridge(caller)
+    await page.goto('https://shop.test/')
+    await expect(page.click('e1')).rejects.toThrow(
+      /opened again at https:\/\/shop\.test\/; refs from before are gone/,
+    )
+    expect(caller.calls.filter((c) => c.cmd === 'click')).toHaveLength(1) // only the failed attempt on tab 7
+    await page.goto('https://shop.test/next') // now on tab 8: navigates it
+    expect(caller.calls.at(-1)).toMatchObject({ cmd: 'navigate', args: { tabId: 8 } })
+  })
+
+  it('goto on a tab that is gone opens a new one', async () => {
+    const caller = goneCaller()
+    const page = createPageBridge(caller)
+    await page.goto('https://shop.test/') // tab 7
+    await page.goto('https://shop.test/2') // navigate on 7 fails → open → tab 8
+    expect(caller.calls.map((c) => c.cmd)).toEqual(['open', 'navigate', 'open'])
+    await page.snapshot()
+    expect(caller.calls.at(-1)).toMatchObject({ cmd: 'snapshot', args: { tabId: 8 } })
+  })
+
   it('goto rejects with the browser error when the address could not be opened at all', async () => {
     const caller = fakeCaller({
       open: {
