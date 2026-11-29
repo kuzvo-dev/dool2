@@ -39,3 +39,16 @@ sleep 1
 "$ADB" shell input tap 190 490 # settings
 sleep 2
 shot settings
+"$ADB" shell input tap 100 220 # menu
+sleep 1
+"$ADB" shell input tap 190 372 # chat
+sleep 1
+"$ADB" shell input tap 400 2225 # the composer
+sleep 1
+"$ADB" shell input text train
+sleep 1
+"$ADB" shell input tap 977 1430 # send
+sleep 1
+"$ADB" shell input keyevent 4
+sleep 4
+shot ask

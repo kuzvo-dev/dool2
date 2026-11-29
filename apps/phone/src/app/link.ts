@@ -9,6 +9,7 @@ import { defaultRelay } from '../native.js'
 import type { Shot } from '../remote.js'
 import { clear, clearConv, save } from '../store.js'
 import { hostOf } from './approval-cards.js'
+import { gotAsks } from './ask-cards.js'
 import { hello, mark, send, st } from './core.js'
 import { syncApproveKeys } from './decide.js'
 import { deviceVars } from './device-change.js'
@@ -141,6 +142,7 @@ export async function handle(msg: PcToPhone) {
         if (l.status === 'pending' && !(msg.logins ?? []).some((x) => x.id === l.id))
           st.logins.set(l.id, { ...l, status: 'expired' })
       st.deviceChanges = msg.deviceChanges ?? []
+      gotAsks(msg.asks ?? [])
       for (const q of msg.infos ?? []) st.infos.set(q.id, q)
       for (const id of st.infos.keys()) if (!(msg.infos ?? []).some((q) => q.id === id)) st.infos.delete(id)
       st.connecting = new Set(msg.connecting ?? [])
@@ -207,6 +209,9 @@ export async function handle(msg: PcToPhone) {
       break
     case 'approval':
       st.approvals.set(msg.approval.id, msg.approval)
+      // The v2 PC puts no approval card in the chat: a new one opens as a sheet (the bar above the composer reopens it)
+      if (msg.approval.status === 'pending' && !st.overlay && st.screen.name === 'app')
+        openOverlay({ kind: 'approval', id: msg.approval.id })
       break
     case 'vault':
       st.vault = msg.entries
@@ -241,6 +246,9 @@ export async function handle(msg: PcToPhone) {
       if (!msg.ok) toast(msg.message)
       break
     }
+    case 'ask-cards':
+      gotAsks(msg.cards)
+      break
     case 'device-change-request':
       st.deviceChanges = [...st.deviceChanges.filter((x) => x.id !== msg.request.id), msg.request]
       openOverlay({ kind: 'device-change', id: msg.request.id })

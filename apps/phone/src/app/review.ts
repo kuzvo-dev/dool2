@@ -8,6 +8,7 @@ import { CapacitorHttp } from '@capacitor/core'
 import type {
   AnswerReportReason,
   ApprovalView,
+  AskCardWire,
   ConversationState,
   PcToPhone,
   PhoneToPc,
@@ -19,7 +20,7 @@ import { generateDevice } from '@dool2/protocol/e2e'
 import { codeHandLabel } from '@dool2/protocol/rich'
 import { h } from '../dom.js'
 import { lang } from '../lang.js'
-import { DEMO_ORDER, DEMO_PARCEL, demoSteps, tReview } from '../locales/review.js'
+import { DEMO_ASK, DEMO_ORDER, DEMO_PARCEL, demoSteps, tReview } from '../locales/review.js'
 import { isNative } from '../native.js'
 import { APP_VERSION, demoHook, st } from './core.js'
 import { handle } from './link.js'
@@ -168,6 +169,31 @@ function pcState(): PcToPhone {
   }
 }
 
+/** A card that asks the person (ADR 0063): a question, a permission and a draft to confirm, on one card */
+function demoAskCard(): AskCardWire {
+  const t = tReview
+  return {
+    id: `demo-ask${++seq}`,
+    createdAt: Date.now(),
+    items: [
+      {
+        id: 'q1',
+        kind: 'question',
+        text: t.demoTrainAsk,
+        options: ['08:00', '10:30', '13:00'],
+        allowOther: false,
+      },
+      { id: 'q2', kind: 'scope', text: t.demoCardAsk, scope: t.demoCardScope },
+      {
+        id: 'q3',
+        kind: 'confirm',
+        text: t.demoMsgAsk,
+        draft: { kind: 'message', to: t.demoMsgTo, body: t.demoMsgBody },
+      },
+    ],
+  }
+}
+
 function orderApproval(): ApprovalView {
   const t = Date.now()
   return {
@@ -299,6 +325,12 @@ function reply(body: PhoneToPc) {
     case 'ask': {
       say('user', body.text)
       void handle(conv(true)).then(render)
+      if (DEMO_ASK.test(body.text)) {
+        later(async () => {
+          await handle({ kind: 'ask-cards', cards: [demoAskCard()] })
+        }, 1200)
+        return
+      }
       const parcel = DEMO_PARCEL.test(body.text)
       const order = !parcel && DEMO_ORDER.test(body.text)
       // The real screens show work as it happens: the pretend PC sends the same step events a real one does
@@ -320,6 +352,14 @@ function reply(body: PhoneToPc) {
       })
       return
     }
+    case 'card-answer':
+      later(async () => {
+        say('assistant', tReview.demoAnswered)
+        await handle({ kind: 'ask-cards', cards: [] })
+        await handle({ kind: 'stream', threadId: 'demo', event: { type: 'end' } } as PcToPhone)
+        await handle(conv())
+      }, 600)
+      return
     case 'profile-get':
       later(() => handle({ kind: 'profile', have: {}, missing: [], payChoices: {} }), 300)
       return

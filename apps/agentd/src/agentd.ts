@@ -549,6 +549,8 @@ export class Agentd {
   readonly #stopListeners = new Set<(summary: StopSummary) => void>()
   /** Cards waiting for the person (ADR 0063). */
   readonly #asks = new Map<string, { card: AskCard; resolve: (a: AskAnswer[] | undefined) => void }>()
+  /** Who hears when a card opens or closes (the phone links push the open list to the installed app). */
+  readonly #askListeners = new Set<() => void>()
   readonly #askTimeoutMs: number
 
   constructor(opts: AgentdOptions) {
@@ -1088,6 +1090,22 @@ export class Agentd {
     return true
   }
 
+  /** Hear when a card opens or closes (answered, dismissed, timed out, stopped). Returns an unsubscribe. */
+  onAsksChanged(cb: () => void): () => void {
+    this.#askListeners.add(cb)
+    return () => this.#askListeners.delete(cb)
+  }
+
+  #asksChanged(): void {
+    for (const cb of this.#askListeners) {
+      try {
+        cb()
+      } catch {
+        // A failing listener never holds a card open.
+      }
+    }
+  }
+
   /** Hold a card until it is answered, dismissed, timed out, or the turn stops. */
   #openAsk(card: AskCard, signal: AbortSignal): Promise<AskAnswer[] | undefined> {
     return new Promise((resolve) => {
@@ -1095,6 +1113,7 @@ export class Agentd {
         clearTimeout(timer)
         signal.removeEventListener('abort', onAbort)
         this.#asks.delete(card.id)
+        this.#asksChanged()
         resolve(a)
       }
       const onAbort = (): void => done(undefined)
@@ -1102,6 +1121,7 @@ export class Agentd {
       timer.unref?.()
       signal.addEventListener('abort', onAbort, { once: true })
       this.#asks.set(card.id, { card, resolve: done })
+      this.#asksChanged()
       if (signal.aborted) done(undefined)
     })
   }

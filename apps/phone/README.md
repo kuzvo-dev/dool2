@@ -13,12 +13,16 @@ pnpm --filter @dool2/phone-app test
 
 ## Screens
 
-1. **Connect**: in the PC app open My Dool2 → Connect your phone and scan the QR with [Scan QR]. The same 6-digit
-   code shows on the phone and the PC; confirm on the PC.
+1. **Connect**: in the PC app open My Dool2 → Connect your phone and scan the QR with [Scan QR]. The QR works once,
+   for 10 minutes. If another phone already holds the approval key, that phone is asked to allow the new one with its
+   chip key (ADR 0079); the old phone is then disconnected.
 2. **Chat**: one conversation. A message sent while Dool2 works steers the running turn; the work line under it says
    what Dool2 is doing now. Routine and proactive results arrive as Dool2's messages.
 3. **Approvals**: payment and sending cards are signed with keys in the phone's security chip (ADR 0043); payments
    ask for the phone lock first.
+   Cards show who receives it, with a warning when only the page named the recipient or named several (ADR 0060).
+   **Questions** Dool2 puts to the person (permission, a draft to confirm, a choice; ADR 0063) open as one sheet, and
+   **Stop everything** above the composer stops everything at once while Dool2 works (ADR 0064).
 4. **Sign-in sheets**: when a task needs a login Dool2 does not have, the ID and password go from the phone straight
    into the PC vault (the AI never sees them).
 5. **Remote screen**: a tab Dool2 handed over for a CAPTCHA or an identity check (ADR 0056) is shown live; taps,

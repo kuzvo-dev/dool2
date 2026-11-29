@@ -1,6 +1,7 @@
 // Phone app core: shared state (st), the app root, sending to the PC, the activity trail and the locale text used everywhere
 import type {
   ApprovalView,
+  AskCardWire,
   ConnectStep,
   DeviceChangeView,
   InfoRequestView,
@@ -56,6 +57,8 @@ export type Overlay =
   | { kind: 'report-answer'; id: string }
   /** The "how it worked" sheet behind a work line (work-line.ts) */
   | { kind: 'work'; src: import('./work-line.js').SheetSrc }
+  /** A card that asks the person (ADR 0063) */
+  | { kind: 'ask'; id: string }
   /** A new phone asks to take over (ADR 0079) */
   | { kind: 'device-change'; id: string }
   /** Settings > My info: view masked values, edit, delete */
@@ -112,6 +115,8 @@ export const st: {
   }
   /** New phones waiting for this phone's go-ahead (ADR 0079) */
   deviceChanges: DeviceChangeView[]
+  /** Cards waiting for the person's answer (ADR 0063) */
+  asks: AskCardWire[]
   /** Settings > Vault list (no passwords) */
   vault?: (VaultEntry & { name?: string })[]
   /** Password shown briefly (cleared after 30 seconds or when the sheet closes) */
@@ -170,6 +175,7 @@ export const st: {
   decided: new Map(),
   choice: new Map(),
   deviceChanges: [],
+  asks: [],
   logins: new Map(),
   infos: new Map(),
   loginDraft: { id: '', user: '', pw: '' },
@@ -209,6 +215,7 @@ export const PC_OPERATIONS: ReadonlySet<string> = new Set([
   'conversation-accept',
   'conversation-continue',
   'use-agent',
+  'card-answer',
   'connections',
   'connect',
   'connect-login',

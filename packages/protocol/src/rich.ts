@@ -451,7 +451,8 @@ const WORK_STATUS: Record<
   | 'continuing'
   | 'compacting'
   | 'wrappingUp'
-  | 'handoff',
+  | 'handoff'
+  | 'awaitingAnswer',
   Record<Lang, string>
 > = {
   thinking: { ko: '생각하는', en: 'Thinking' },
@@ -468,6 +469,8 @@ const WORK_STATUS: Record<
   /** A tab was handed to the person for a CAPTCHA or an identity check (ADR 0056). */
   handoff: { ko: '직접 해 주시길 기다리는', en: 'Waiting for you to do a step' },
   awaitingApproval: { ko: '승인 기다리는', en: 'Waiting for approval' },
+  /** A card that asks the person is open (ADR 0063). */
+  awaitingAnswer: { ko: '답을 기다리는', en: 'Waiting for your answer' },
   blocked: { ko: '막혀서 못 한 일 알리는', en: 'Reporting what it could not do' },
 }
 

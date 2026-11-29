@@ -154,6 +154,9 @@ importers:
       '@capacitor/core':
         specifier: ^8.6.2
         version: 8.6.3
+      '@dool2/core':
+        specifier: workspace:*
+        version: link:../../packages/core
       '@dool2/i18n':
         specifier: workspace:*
         version: link:../../packages/i18n

@@ -9,6 +9,7 @@
 import { createSign, generateKeyPairSync, type KeyObject } from 'node:crypto'
 import { envelopeForAction, generateDeviceKeyPair, signApproval, verifyApproval } from '@dool2/approvals'
 import type { Brain } from '@dool2/brains'
+import { scriptedBrain } from '@dool2/engine'
 import type { ApprovalView, DaemonStreamEvent, DeviceChangeView, PcToPhone, PhoneToPc } from '@dool2/protocol'
 import {
   type DeviceKeys,
@@ -164,6 +165,11 @@ class V1Phone {
   /** Fetch the conversation history, as the app does on connect and resync. */
   async conversation(): Promise<void> {
     await this.up('conversation', { kind: 'conversation' })
+  }
+
+  /** Answer a card that asks the person (ADR 0063), as the app's ask sheet does. */
+  async cardAnswer(body: Omit<Extract<PhoneToPc, { kind: 'card-answer' }>, 'kind'>): Promise<void> {
+    await this.up('card-answer', { kind: 'card-answer', ...body })
   }
 
   async cancel(): Promise<void> {
@@ -1041,5 +1047,73 @@ describe("a new store-app phone takes over only with the paired phone's chip sig
     await second.pair(link.invite().s)
     expect((await first.received()).some((m) => m.kind === 'device-change-request')).toBe(false)
     expect(second.outbox).toHaveLength(0)
+  })
+})
+
+describe('cards that ask the person reach the store app (ADR 0063)', () => {
+  const isCards = (m: PcToPhone): m is Extract<PcToPhone, { kind: 'ask-cards' }> =>
+    m.kind === 'ask-cards' && m.cards.length > 0
+  const askBrain = (): Brain =>
+    scriptedBrain([
+      [
+        {
+          kind: 'tool_call',
+          call: {
+            id: 'a1',
+            name: 'ask',
+            args: {
+              reason: 'needs_person',
+              questions: [{ text: 'Which month?', options: ['October', 'November'], allowOther: false }],
+            },
+          },
+        },
+        { kind: 'turn_end', stop: 'tool' },
+      ],
+      [{ kind: 'turn_end', stop: 'done' }],
+    ])
+
+  it('pushes the open card and the phone answer resumes the turn', async () => {
+    const h = await setup(askBrain())
+    await h.phone.pair()
+    const turn = h.agentd.send('how much did I spend?')
+    const card = (await h.phone.waitFor(isCards)).cards[0]
+    expect(card?.items[0]?.options).toEqual(['October', 'November'])
+    await h.phone.cardAnswer({
+      id: card?.id ?? '',
+      answers: [{ itemId: card?.items[0]?.id ?? '', choice: 'November' }],
+    })
+    await turn
+    expect(h.agentd.asks()).toHaveLength(0)
+  })
+
+  it('closes the card on a dismiss', async () => {
+    const h = await setup(askBrain())
+    await h.phone.pair()
+    const turn = h.agentd.send('how much did I spend?')
+    const card = (await h.phone.waitFor(isCards)).cards[0]
+    await h.phone.cardAnswer({ id: card?.id ?? '', dismiss: true })
+    await turn
+    expect(h.agentd.asks()).toHaveLength(0)
+  })
+})
+
+describe('approval cards carry the recipient and its warning (ADR 0060)', () => {
+  it('a page-only recipient comes as structured fields, with the warning still leading `what`', async () => {
+    const h = await setup()
+    await h.phone.pair()
+    const res = await h.agentd.send('pay for the order')
+    const card = res.approvalsNeeded[0]
+    if (!card) throw new Error('expected a card')
+    await h.link.announceApproval({
+      ...card,
+      envelope: { ...card.envelope, recipient: 'Kim', recipientFrom: 'page' },
+    } as typeof card)
+    const view = (
+      await h.phone.waitFor((m): m is Extract<PcToPhone, { kind: 'approval' }> => m.kind === 'approval')
+    ).approval
+    expect(view.recipient).toBe('Kim')
+    expect(view.recipientWarning).toBe('page-only')
+    expect(view.summary && view.what.endsWith(view.summary)).toBe(true)
+    expect(view.what.length).toBeGreaterThan(view.summary?.length ?? 0)
   })
 })
