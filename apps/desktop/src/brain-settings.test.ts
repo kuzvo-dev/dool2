@@ -31,7 +31,7 @@ function settings(installed: BrainChoice[]) {
       sealer,
       detect: async (hasKey): Promise<BrainOption[]> => [
         { id: 'claude', state: installed.includes('claude') ? 'ready' : 'missing' },
-        { id: 'codex', state: installed.includes('codex') ? 'ready' : 'missing', experimental: true },
+        { id: 'codex', state: installed.includes('codex') ? 'ready' : 'missing' },
         { id: 'pi', state: hasKey ? 'ready' : 'needs-key' },
         { id: 'demo', state: 'ready' },
       ],

@@ -1,6 +1,6 @@
 // Which AI the person can pick in the app, and a brain that can be switched without restarting the daemon (ADR 0067).
 //
-// The settings screen lists the official programs installed on this computer (Claude Code; Codex as experimental),
+// The settings screen lists the official programs installed on this computer (Claude Code, Codex),
 // the API-key path and the offline demo, each with its state, so the person picks one by tapping it: no terminal, no
 // environment variables. Detection only looks for the binary and runs the program's own cheap sign-in check (ready()),
 // never a paid turn. The daemon keeps one SwitchableBrain, so a new choice applies from the next message while the
@@ -25,8 +25,6 @@ export type BrainState =
 export interface BrainOption {
   id: BrainChoice
   state: BrainState
-  /** Shown with a note: Codex keeps a built-in command tool that cannot be fully switched off. */
-  experimental?: boolean
 }
 
 /** The order the screen lists them in, and the order `auto` picks from. */
@@ -56,31 +54,29 @@ export async function detectBrains(deps: DetectDeps = {}): Promise<BrainOption[]
     const bin = BINARY[id]
     const path = bin ? await find(bin).catch(() => undefined) : undefined
     if (!path) {
-      out.push({ id, state: 'missing', ...(id === 'codex' ? { experimental: true } : {}) })
+      out.push({ id, state: 'missing' })
       continue
     }
     let ready = false
     try {
-      ready = await chooseBrain(
-        { brain: id, experimental: true },
-        { ...deps, which: async () => path },
-      ).ready()
+      ready = await chooseBrain({ brain: id }, { ...deps, which: async () => path }).ready()
     } catch {
       ready = false
     }
-    out.push({ id, state: ready ? 'ready' : 'signed-out', ...(id === 'codex' ? { experimental: true } : {}) })
+    out.push({ id, state: ready ? 'ready' : 'signed-out' })
   }
   return out
 }
 
 /**
- * The choice to start with: the saved one while it is still ready, else Claude Code when it is ready, else the demo.
- * Codex is experimental and the API path needs a key, so neither is picked without the person choosing it.
+ * The choice to start with: the saved one while it is still ready, else the first installed and signed-in program in
+ * BRAIN_ORDER (Claude Code, then Codex), else the demo. The API path needs a key, so it is picked only by the person.
  */
 export function pickBrain(options: readonly BrainOption[], saved?: BrainChoice): BrainChoice {
   const ready = (id: BrainChoice): boolean => options.some((o) => o.id === id && o.state === 'ready')
   if (saved && ready(saved)) return saved
   if (ready('claude')) return 'claude'
+  if (ready('codex')) return 'codex'
   return 'demo'
 }
 
@@ -143,14 +139,11 @@ export class SwitchableBrain implements Brain {
   }
 }
 
-/** Build the brain for a choice, as the settings screen asks for it. Codex is built with its experimental opt-in. */
+/** Build the brain for a choice, as the settings screen asks for it. */
 export function brainFor(
   choice: BrainChoice,
   config: Omit<BrainConfig, 'brain'> = {},
   deps: ChooseBrainDeps = {},
 ): Brain {
-  return chooseBrain(
-    { ...config, brain: choice, ...(choice === 'codex' ? { experimental: true } : {}) },
-    deps,
-  )
+  return chooseBrain({ ...config, brain: choice }, deps)
 }

@@ -15,14 +15,14 @@ steps, which AGENTS.md rules out for users.
 
 1. **Settings → "The AI Dool2 uses"** lists four options, each with its state:
    - Claude Code;
-   - Codex, marked experimental (its built-in command tool cannot be fully switched off);
+   - Codex (no longer marked experimental since [0078](0078-codex-lockdown.md) offers only Dool2's tools);
    - the person's own API key;
    - the offline try-out mode.
 
    Detection (`apps/agentd/src/brain-options.ts`) only looks for the binary and runs the program's own sign-in check.
    It never runs a paid turn. The states are ready, installed but signed out, not on this computer, and needs a key.
 2. **Start-up pick.** Use the saved choice while it is ready, else Claude Code when it is ready, else the try-out
-   mode. Codex and the API path are used only after the person picks them.
+   mode. The API path is used only after the person picks it; with Claude Code not ready, a ready Codex is picked.
 3. **One switchable brain.** The daemon holds a `SwitchableBrain`. A new choice applies from the next message, and
    the browser, vault, pending approvals and relay link stay as they are. The finish check runs while a real AI is
    chosen.

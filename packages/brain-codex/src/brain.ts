@@ -24,13 +24,6 @@ export function codexLoggedIn(out: string, code: number | null): boolean {
   return !/not logged in|logged out|please run .*login/i.test(out)
 }
 
-/**
- * The Codex brain is experimental: Codex's built-in exec and patch tools cannot be fully switched off by a user, so
- * Dool2 relies on the read-only sandbox plus aborting the turn on any built-in tool event (parse.ts). The daemon only
- * builds it on an explicit opt-in; it is never offered by default.
- */
-export const CODEX_BRAIN_EXPERIMENTAL = true
-
 /** Whether turns run on a resident app-server: on by default, off with `resident: false` or without a tool server. */
 function residentEnabled(opts: CodexBrainOptions): boolean {
   if (opts.resident === false || opts.mcpConnector === false) return false

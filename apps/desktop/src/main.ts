@@ -2,7 +2,7 @@
 // opens one chat window, and bridges the window to the daemon over a few IPC channels (preload.cts). The browser
 // Dool2 drives is INVISIBLE (Dool2's own hidden Chromium, ADR 0046); the window shows a live mirror only while the
 // user opens the "watch Dool2's browser" pane. The AI is the person's choice in settings (brain-settings.ts, ADR 0067):
-// an installed official program (Claude Code; Codex as experimental), their own API key, or the offline demo. The smoke
+// an installed official program (Claude Code or Codex), their own API key, or the offline demo. The smoke
 // screenshot runs the scripted demo brain (demo.ts) with no network.
 
 import { randomInt } from 'node:crypto'
@@ -393,7 +393,7 @@ function registerIpc(): void {
         current: 'claude',
         options: [
           { id: 'claude', state: 'ready' },
-          { id: 'codex', state: 'missing', experimental: true },
+          { id: 'codex', state: 'ready' },
           { id: 'pi', state: 'needs-key' },
           { id: 'demo', state: 'ready' },
         ],

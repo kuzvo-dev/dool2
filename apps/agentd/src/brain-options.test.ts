@@ -13,7 +13,7 @@ describe('detectBrains', () => {
     })
     expect(options).toEqual([
       { id: 'claude', state: 'ready' },
-      { id: 'codex', state: 'missing', experimental: true },
+      { id: 'codex', state: 'missing' },
       { id: 'pi', state: 'needs-key' },
       { id: 'demo', state: 'ready' },
     ])
@@ -28,14 +28,16 @@ describe('detectBrains', () => {
 describe('pickBrain', () => {
   const opts = [
     { id: 'claude' as const, state: 'ready' as const },
-    { id: 'codex' as const, state: 'ready' as const, experimental: true },
+    { id: 'codex' as const, state: 'ready' as const },
     { id: 'pi' as const, state: 'needs-key' as const },
     { id: 'demo' as const, state: 'ready' as const },
   ]
-  it('keeps the saved choice while it is ready, else Claude Code, else the demo', () => {
+  it('keeps the saved choice while it is ready, else Claude Code, else Codex, else the demo', () => {
     expect(pickBrain(opts, 'codex')).toBe('codex')
     expect(pickBrain(opts, 'pi')).toBe('claude')
     expect(pickBrain(opts)).toBe('claude')
+    const noClaude = opts.map((o) => (o.id === 'claude' ? { ...o, state: 'missing' as const } : o))
+    expect(pickBrain(noClaude)).toBe('codex')
     expect(pickBrain([{ id: 'demo', state: 'ready' }])).toBe('demo')
   })
 })
