@@ -29,6 +29,19 @@ export {
   serializeFrontmatter,
 } from './draft.js'
 export { installablePack, REVIEW_NOTE, toPackFiles } from './pack.js'
+export {
+  type CapturedRecipe,
+  captureRecipe,
+  pagePattern,
+  RECIPE_FUNCTION,
+  type RecipeMeta,
+  type RecipeParam,
+  type RecipeRun,
+  type RecipeTarget,
+  type RecipeTurn,
+  requestCandidates,
+  scanStringLiterals,
+} from './recipe.js'
 export type {
   CapturedApiCall,
   RecordedLoginFields,

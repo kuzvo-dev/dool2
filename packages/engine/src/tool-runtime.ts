@@ -96,6 +96,39 @@ export interface ToolRuntimeOptions {
   prelude?: string
 }
 
+/** The page node an acting call targeted, as the latest snapshot named it, and the page it was on. */
+export interface CodeRunTarget {
+  role: string
+  name?: string
+  /** The page address when the call ran (from the latest snapshot or goto). */
+  url?: string
+}
+
+/**
+ * What one `code` call did, for recipe capture (ADR 0055): its source, whether it worked, when it ran, and for each
+ * ref it acted on, the node that ref named at the time, so the same element can be found again on a later page whose
+ * refs differ. Holds no typed value and no secret: refs, roles and visible names only.
+ */
+export interface CodeRun {
+  /** The tool call id. */
+  id: string
+  code: string
+  /** The run ended without an error and without a pending approval. */
+  ok: boolean
+  /** Unix ms the call started, and how long it took. */
+  startedAt: number
+  ms: number
+  /** Acting calls the gate let run (goto/click/type/press/write fetch, vault fills). */
+  acts: number
+  /** ref -> the node it named when the call acted on it. */
+  refs: Record<string, CodeRunTarget>
+  /** The page address when the run started and when it ended, when known. */
+  urlBefore?: string
+  urlAfter?: string
+  /** Acting calls the gate weighed above `act` (pay, contact, delete), with the node name, for raise-only risk. */
+  risky: { tier: GatedAction['tier']; name?: string; label: string }[]
+}
+
 /**
  * A tool handler bound to one sandbox + gate, plus the gate outcomes it accumulated. Build one per turn; dispose it
  * when the turn ends so its code scope does not leak. `handle` is the @dool2/core ToolHandler — pass it to the MCP
@@ -111,6 +144,8 @@ export interface ToolRuntime {
   readonly notices: string[]
   /** Envelope hashes of pre-approved actions that actually ran (the resume seam fired). Single-use. */
   readonly consumedApprovals: string[]
+  /** Every `code` call so far, in order (recipe capture, ADR 0055). */
+  readonly codeRuns: CodeRun[]
   dispose(): void
 }
 
@@ -139,15 +174,21 @@ export function createToolRuntime(opts: ToolRuntimeOptions): ToolRuntime {
   // Remember the latest page snapshot so the classifier can read the acted node (pay button, amount, ...).
   let lastSnapshot: PageSnapshot | undefined
   let lastPcSnapshot: PcSnapshot | undefined
+  // The page address now, as far as the runtime saw it (the last snapshot or goto), for the code-run trace.
+  let pageUrl: string | undefined
   // The ref last typed into: what has focus when Enter follows, if the page cannot be described live.
   let focusRef: string | undefined
   const bridges = wrapBridges(
     opts.bridges,
     (s) => {
       lastSnapshot = s
+      pageUrl = s.url || pageUrl
     },
     (s) => {
       lastPcSnapshot = s
+    },
+    (url) => {
+      pageUrl = url
     },
   )
 
@@ -171,6 +212,9 @@ export function createToolRuntime(opts: ToolRuntimeOptions): ToolRuntime {
   // each call's outcomes stay with that call, so one call's approval card never lands in (or is lost from) another's
   // result. The sandbox's onAction hook pushes into the run's list and throws, so the acting bridge call never runs.
   const pendingByCall = new Map<string, ApprovalOutcome[]>()
+  // The trace of each code call, keyed by call id while it runs (recipe capture).
+  const codeRuns: CodeRun[] = []
+  const traceByCall = new Map<string, CodeRun>()
 
   const onAction = async (action: GatedAction, run: RunContext): Promise<void> => {
     const described = await describe(action)
@@ -214,6 +258,7 @@ export function createToolRuntime(opts: ToolRuntimeOptions): ToolRuntime {
       const open = approvedEnvelopes.filter((e) => !consumed.has(envelopeHash(e)))
       const r = resolveApproval(facts, open)
       if (r?.ok) {
+        traceAction(run.id, action, refined.tier)
         consumed.add(envelopeHash(r.envelope))
         gateDecisions.push({
           label: action.label,
@@ -249,6 +294,7 @@ export function createToolRuntime(opts: ToolRuntimeOptions): ToolRuntime {
       ...merchant,
     })
     if (decision === 'notify') notices.push(`done: ${action.label} (${reason})`)
+    if (allowed) traceAction(run.id, action, refined.tier)
     if (allowed) return
     const outcome: ApprovalOutcome = {
       status: decision === 'block' ? 'blocked' : 'approvalNeeded',
@@ -265,6 +311,28 @@ export function createToolRuntime(opts: ToolRuntimeOptions): ToolRuntime {
     // Throw so the acting bridge call does not run. The code snippet sees a rejection; the handler turns the pending
     // outcome into a readable tool result (never "stop" — a safety order is the one allowed exception).
     throw new GateStopError(outcome)
+  }
+
+  /** Note an acting call that ran in the trace of its code call: the node its ref named, and a raised tier. */
+  function traceAction(callId: string, action: GatedAction, tier: GatedAction['tier']): void {
+    const trace = traceByCall.get(callId)
+    if (!trace) return
+    trace.acts++
+    const t = action.target
+    const node = t?.kind === 'page-ref' ? lastSnapshot?.nodes.find((n) => n.ref === t.ref) : undefined
+    if (t?.kind === 'page-ref' && node && !(t.ref in trace.refs)) {
+      trace.refs[t.ref] = {
+        role: node.role,
+        ...(node.name !== undefined ? { name: node.name } : {}),
+        ...(pageUrl !== undefined ? { url: pageUrl } : {}),
+      }
+    }
+    if (tier === 'pay' || tier === 'contact' || tier === 'delete')
+      trace.risky.push({
+        tier,
+        label: action.label,
+        ...(node?.name !== undefined ? { name: node.name } : {}),
+      })
   }
 
   const sandbox = new Sandbox({
@@ -313,6 +381,19 @@ export function createToolRuntime(opts: ToolRuntimeOptions): ToolRuntime {
     }
     const pending: ApprovalOutcome[] = []
     pendingByCall.set(call.id, pending)
+    const trace: CodeRun = {
+      id: call.id,
+      code: source,
+      ok: false,
+      startedAt: Date.now(),
+      ms: 0,
+      acts: 0,
+      refs: {},
+      risky: [],
+      ...(pageUrl !== undefined ? { urlBefore: pageUrl } : {}),
+    }
+    traceByCall.set(call.id, trace)
+    codeRuns.push(trace)
     let result: SandboxResult
     try {
       if (preludePending !== undefined) {
@@ -324,7 +405,11 @@ export function createToolRuntime(opts: ToolRuntimeOptions): ToolRuntime {
       result = await sandbox.run(source, { id: call.id })
     } finally {
       pendingByCall.delete(call.id)
+      traceByCall.delete(call.id)
+      trace.ms = Date.now() - trace.startedAt
+      if (pageUrl !== undefined) trace.urlAfter = pageUrl
     }
+    trace.ok = result.ok && pending.length === 0
     if (pending.length > 0) {
       return { id: call.id, content: describeApprovals(pending) }
     }
@@ -339,6 +424,7 @@ export function createToolRuntime(opts: ToolRuntimeOptions): ToolRuntime {
     get consumedApprovals(): string[] {
       return [...consumed]
     },
+    codeRuns,
     dispose(): void {
       sandbox.dispose()
     },
@@ -376,6 +462,7 @@ function wrapBridges(
   bridges: HostBridges,
   onSnapshot: (s: PageSnapshot) => void,
   onPcSnapshot: (s: PcSnapshot) => void,
+  onGoto: (url: string) => void,
 ): HostBridges {
   return {
     ...bridges,
@@ -389,6 +476,11 @@ function wrapBridges(
     },
     page: {
       ...bridges.page,
+      async goto(url: string): Promise<void> {
+        const r = await bridges.page.goto(url)
+        onGoto(url)
+        return r
+      },
       async snapshot(): Promise<PageSnapshot> {
         const snapshot = await bridges.page.snapshot()
         onSnapshot(snapshot)

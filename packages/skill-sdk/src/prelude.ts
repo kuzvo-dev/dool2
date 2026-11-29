@@ -292,5 +292,83 @@ export const KIT_SOURCE = String.raw`function () {
     return true
   }
 
-  return Object.freeze({ pick, fill, value, scope, text, waitFor, has, find, stop, getJson, embedded, mapRows, filterRows, clickText, typeInto })
+  /** Whether a page address matches a recorded one: origin + path, a '*' stands for one varying part, no query. */
+  function samePage(url, pattern) {
+    if (!pattern) return true
+    const strip = (u) => String(u || '').split(/[?#]/)[0].replace(/\/+$/, '')
+    const parts = strip(pattern).split('*').map((p) => p.replace(/[.*+?^$\x7b}()|[\]\\]/g, '\\$&'))
+    return new RegExp('^' + parts.join('[^/]*') + '$').test(strip(url))
+  }
+
+  /**
+   * The runner behind a recipe function (ADR 0055): the steps an earlier request was done with run in order, with no
+   * AI step between them. Each ref a step acts on is found again on the live page by its role and name (the same ref
+   * when it still names that element), on a page like the one it was recorded on. When the page differs, the run
+   * stops there and returns what changed, so the brain carries on from that point. Every action still goes through
+   * the gated page bridge.
+   */
+  function recipe(page, id, total, args, need) {
+    const started = Date.now()
+    let at = 0
+    const note = (x) => {
+      try {
+        if (typeof globalThis.__dool2_note === 'function') globalThis.__dool2_note(Object.assign({ recipe: id }, x))
+      } catch (e) {}
+    }
+    const mismatch = (what) => Object.assign(new Error(what.said), { what })
+    const lacking = (need || []).filter((n) => !args || args[n] === undefined || args[n] === null || args[n] === '')
+    return {
+      missing: lacking.length
+        ? { ok: false, recipe: 'needs-args', missing: lacking, said: 'Pass ' + lacking.join(', ') + ' for this request.' }
+        : undefined,
+      async ref(r, want) {
+        const snap = await page.snapshot()
+        if (want.url && !samePage(snap.url, want.url))
+          throw mismatch({ kind: 'page', expected: want.url, found: snap.url, said: 'expected the page ' + want.url + ' but the browser is on ' + snap.url })
+        const nodes = snap.nodes || []
+        const same = (n) => n.role === want.role && (n.name || '') === (want.name || '')
+        const own = nodes.find((n) => n.ref === r)
+        if (own && same(own)) return r
+        const again = nodes.find(same)
+        if (again) return again.ref
+        throw mismatch({
+          kind: 'element',
+          expected: { role: want.role, name: want.name },
+          said: 'the ' + want.role + ' "' + (want.name || '') + '" is not on ' + snap.url + ' any more',
+        })
+      },
+      async step(i, fn, statement) {
+        at = i
+        if (statement) globalThis.result = undefined
+        const v = await fn()
+        return statement && v === undefined ? globalThis.result : v
+      },
+      done(value) {
+        note({ event: 'hit', steps: total, ms: Date.now() - started })
+        return value
+      },
+      async stopped(err) {
+        const message = String((err && err.message) || err)
+        const what = err && err.what ? err.what : { kind: /^gate /.test(message) ? 'gate' : 'error', said: message }
+        let now = {}
+        try {
+          const s = await page.snapshot()
+          now = { url: s.url, title: s.title, names: (s.nodes || []).map((n) => n.name).filter(Boolean).slice(0, 30) }
+        } catch (e) {}
+        note({ event: 'miss', step: at, steps: total, ms: Date.now() - started, kind: what.kind })
+        const ran = at > 1 ? 'ran steps 1-' + (at - 1) + ' of ' + total + ' and ' : ''
+        return {
+          ok: false,
+          recipe: 'stopped',
+          step: at,
+          of: total,
+          changed: what,
+          page: now,
+          said: 'The recipe ' + ran + 'stopped at step ' + at + ': ' + what.said + '. Carry on from this page.',
+        }
+      },
+    }
+  }
+
+  return Object.freeze({ pick, fill, value, scope, text, waitFor, has, find, stop, getJson, embedded, mapRows, filterRows, clickText, typeInto, samePage, recipe })
 }`

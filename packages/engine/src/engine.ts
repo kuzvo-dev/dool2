@@ -46,7 +46,12 @@ import { assembleSystemPrompt, type EngineSkill, type InjectedSkill } from './pr
 import { RunController } from './run-controller.js'
 import type { SideJobs } from './side-jobs.js'
 import { skillPrelude, withSkillRisk } from './skill-hand.js'
-import { type ApprovalOutcome, createToolRuntime, type GateDecisionLog } from './tool-runtime.js'
+import {
+  type ApprovalOutcome,
+  type CodeRun,
+  createToolRuntime,
+  type GateDecisionLog,
+} from './tool-runtime.js'
 
 /** What the user brought into the turn: a message and (optionally) the URL of the active tab. */
 export interface TurnRequest {
@@ -182,6 +187,8 @@ export interface TurnResult {
   consumedApprovals: string[]
   /** Per brain request: token usage and the prompt-cache hit rate / miss cause (ADR 0050). */
   usage: Extract<TranscriptItem, { kind: 'usage' }>[]
+  /** What each `code` call did (source, refs it acted on, timing), for recipe capture (ADR 0055). */
+  codeRuns: CodeRun[]
   /** How the turn ended. */
   stop: 'done' | 'error' | 'aborted'
 }
@@ -515,6 +522,7 @@ export async function runTurn(opts: EngineOptions, request: TurnRequest): Promis
     notices: runtime.notices,
     consumedApprovals: runtime.consumedApprovals,
     usage: usageLog,
+    codeRuns: runtime.codeRuns,
     stop,
   }
 }

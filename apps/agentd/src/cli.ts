@@ -25,6 +25,7 @@ import { brainConfigFromEnv, chooseBrain } from './brain-config.js'
 import { buildHostBridges } from './bridges.js'
 import { startHttpServer } from './http.js'
 import { LearnController } from './learn.js'
+import { RecipeBook } from './recipes.js'
 
 interface Args {
   command: string
@@ -67,6 +68,12 @@ function learnOn(): boolean {
   return builtinBrowserOn()
 }
 
+/** Recipes (ADR 0055): on by default; DOOL2_RECIPES=0 turns capture off. */
+function recipesOn(): boolean {
+  const v = process.env.DOOL2_RECIPES
+  return !(v === '0' || v === 'false')
+}
+
 function dataDir(): string {
   return process.env.DOOL2_DATA_DIR ?? join(homedir(), '.dool2')
 }
@@ -104,6 +111,7 @@ function makeAgentd(
     level,
     learn,
     finishCheck: realBrain,
+    ...(recipesOn() ? { recipes: new RecipeBook({ dir: join(dataDir(), 'recipes') }) } : {}),
     ...(config.model ? { model: config.model } : {}),
   })
   // Closing also ends what the brain keeps between turns (the resident Claude program and its tool server).
@@ -150,6 +158,9 @@ function printEvent(event: AgentdEvent): void {
       )
       break
     }
+    case 'recipe':
+      console.log(`  [recipe] ${event.updated ? 'refreshed' : 'kept'} ${event.id} (${event.steps} steps)`)
+      break
     case 'turn_end':
       console.log(`  [turn end: ${event.stop}]`)
       break
