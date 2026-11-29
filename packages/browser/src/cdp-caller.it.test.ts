@@ -131,4 +131,52 @@ IT('CdpBrowserCaller integration (real Chromium)', () => {
     const snap2 = (await caller.call('snapshot', { tabId })) as { text: string }
     expect(snap2.text).toContain('clicked-in-frame')
   }, 60_000)
+
+  // The page used by the ref identity tests: "Add banner" puts a new button at the very top, "Rename" changes "Pay"
+  const refPage = `<title>refs</title>
+<button onclick="var b=document.createElement('button');b.textContent='Ad';b.onclick=function(){document.title='ad'};document.body.prepend(b)">Add banner</button>
+<button onclick="document.title='cancel'">Cancel</button>
+<button id="pay" onclick="document.title='pay'">Pay</button>
+<button onclick="document.getElementById('pay').textContent='Paid'">Rename</button>
+<button>Pass  this   on</button>`
+  const refOf = (text: string, name: string) => text.match(new RegExp(`\\[(e\\d+) 버튼 "${name}"\\]`))?.[1]
+  const titleOf = async (caller: CdpBrowserCaller, tabId: number) =>
+    ((await caller.call('snapshot', { tabId, mode: 'full' })) as { title: string }).title
+
+  it('a button inserted above a ref after the snapshot does not move the click onto another button', async () => {
+    const { tabId, caller } = await open(refPage)
+    const snap = (await caller.call('snapshot', { tabId })) as { text: string }
+    const add = refOf(snap.text, 'Add banner')
+    const pay = refOf(snap.text, 'Pay')
+    expect(add && pay).toBeTruthy()
+    await caller.call('click', { tabId, ref: add }) // "Ad" is now the first button: by position, `pay` is "Cancel"
+    // The gate's describe reads the same element a click on the ref lands on
+    expect(await caller.call('describe', { tabId, ref: pay })).toMatchObject({ found: true, name: 'Pay' })
+    const pass = refOf(snap.text, 'Pass this on')
+    expect(await caller.call('describe', { tabId, ref: pass })).toMatchObject({ name: 'Pass this on' })
+    const r = (await caller.call('click', { tabId, ref: pay })) as { note?: string }
+    expect(await titleOf(caller, tabId)).toBe('pay')
+    expect(r.note).toBeUndefined() // the bound node itself was clicked, no re-find needed
+  }, 60_000)
+
+  it('a ref whose button now reads differently is not clicked', async () => {
+    const { tabId, caller } = await open(refPage)
+    const snap = (await caller.call('snapshot', { tabId })) as { text: string }
+    await caller.call('click', { tabId, ref: refOf(snap.text, 'Rename') })
+    await expect(caller.call('click', { tabId, ref: refOf(snap.text, 'Pay') })).rejects.toThrow(
+      /now reads 버튼 "Paid".*take a new snapshot/,
+    )
+    expect(await titleOf(caller, tabId)).toBe('refs')
+  }, 60_000)
+
+  it('after a navigation a ref is found again by its role and name', async () => {
+    const { tabId, caller } = await open(refPage)
+    const snap = (await caller.call('snapshot', { tabId })) as { text: string }
+    const pay = refOf(snap.text, 'Pay')
+    pages.set('/refs-again', `<p>moved</p>${refPage}`)
+    await caller.call('navigate', { tabId, url: `${origin}/refs-again` })
+    const r = (await caller.call('click', { tabId, ref: pay })) as { note?: string }
+    expect(r.note).toContain('the page moved to a new document')
+    expect(await titleOf(caller, tabId)).toBe('pay')
+  }, 60_000)
 })
