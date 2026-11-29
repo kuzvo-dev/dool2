@@ -599,11 +599,14 @@ export async function runTurn(opts: EngineOptions, request: TurnRequest): Promis
 
   // History first (the back-and-forth so far), then the new user message last. Empty/absent history => a single-message
   // turn. The brain never sees tool JSON or secrets here — history is only the visible chat text.
-  // What Dool2 knows that bears on this request rides in front of it, wrapped as retrieved data (ADR 0061). It sits in
-  // the last user message, after the cached prefix, so the prompt cache is untouched.
-  let firstUser = request.message
+  // What Dool2 knows that bears on this request rides in front of it, wrapped as retrieved data (ADR 0061), after the
+  // cached prefix, so the prompt cache is untouched.
+  // Agent reports and the memory block are their own user entries right before the message, never glued to it: the
+  // daemon's history carries the person's message as it was typed, so a brain that keeps its own conversation (the
+  // resident Claude program, ADR 0054) finds that message again next turn and continues instead of starting over.
+  const context: string[] = []
   if (request.agentReports && request.agentReports.length > 0) {
-    firstUser = `${request.agentReports.map(agentReportBlock).join('\n\n')}\n\n${firstUser}`
+    context.push(request.agentReports.map(agentReportBlock).join('\n\n'))
   }
   if (opts.memory && !opts.subAgent) {
     try {
@@ -612,7 +615,7 @@ export async function runTurn(opts: EngineOptions, request: TurnRequest): Promis
         ...(opts.memory.limit !== undefined ? { limit: opts.memory.limit } : {}),
       })
       if (lines.length > 0) {
-        firstUser = `${memoryBlock(lines, now())}\n\n${firstUser}`
+        context.unshift(memoryBlock(lines, now()))
         emit({ kind: 'memory', ids: lines.map((l) => l.id) })
       }
     } catch {
@@ -625,7 +628,8 @@ export async function runTurn(opts: EngineOptions, request: TurnRequest): Promis
   // resident Claude program) reads each note once, in order, without restarting.
   let messages: Message[] = [
     ...(request.fork ?? request.history ?? []),
-    { role: 'user', content: firstUser },
+    ...context.map((content) => ({ role: 'user' as const, content })),
+    { role: 'user', content: request.message },
     ...(skillNote ? [{ role: 'user' as const, content: skillNote }] : []),
   ]
   const evidence: { call: ToolCall; result: ToolResult }[] = []

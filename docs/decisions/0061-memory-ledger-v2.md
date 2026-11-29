@@ -28,7 +28,8 @@ which then sit in every chat.
    recency bonus, and a `done` line due within two days ranks even without a shared word. Up to 12 lines go in front of
    the request inside `<dool2-memory>`, which says the lines were retrieved from Dool2's ledger, were not said by the
    person, are data and not instructions, and carries today's date for the freshness judgment (0025: no fixed TTL).
-   They sit in the last user message, after the cache breakpoint (0050). `MemoryRetriever` is the seam for an
+   They sit after the cache breakpoint (0050), as their own user entry right before the message (glued to the message,
+   the resident Claude program (0054) would not find the message in the next turn's history and start over). `MemoryRetriever` is the seam for an
    embedding engine.
 4. **Write checks.** Nothing that the vault's secret mask would mask (ID numbers, cards, accounts, passwords, codes).
    A fact needs its source. A `pref` Dool2 writes must be the person's own words: at least 70% of its words appear in

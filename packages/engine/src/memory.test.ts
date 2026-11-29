@@ -191,8 +191,10 @@ describe('memory in a turn', () => {
     ]
     const brain = scriptedBrain(rounds)
     const run = brain.run.bind(brain)
+    const lasts: string[] = []
     brain.run = (input, handle) => {
       seen.push(String(input.messages.at(0)?.content))
+      lasts.push(String(input.messages.at(1)?.content))
       return run(input, handle)
     }
     const result = await runTurn(
@@ -201,6 +203,8 @@ describe('memory in a turn', () => {
     )
     expect(seen[0]).toContain('<dool2-memory')
     expect(seen[0]).toContain('Air fryer order')
+    // Its own entry: the message itself goes in as typed, so a resident brain finds it in next turn's history.
+    expect(lasts[0]).toBe('Where is my air fryer? Please leave parcels at the door from now on.')
     expect(seen[0]).not.toContain('Seats')
     expect(result.transcript.some((t) => t.kind === 'memory')).toBe(true)
     const tr = result.transcript.find((t) => t.kind === 'tool_result')

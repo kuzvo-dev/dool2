@@ -91,6 +91,51 @@ describe('createClaudeBrain resident mode', () => {
     await brain.close?.()
   })
 
+  it('keeps one program when the memory block rides as its own entry before the message (ADR 0061)', async () => {
+    // A block glued to the message would not match the plain history next turn: a fresh program every message.
+    const [t1, t2] = turns(withDool2Tools(fixture('stream-multi-turn.jsonl')))
+    const { spawn, procs } = fakeSpawn(() => inOrder([t1 as string[], t2 as string[]]))
+    const brain = createClaudeBrain({ spawnStream: spawn, which: foundWhich, mcpConnector: connector })
+    await collect(
+      brain.run(input('sys', ['user', '<dool2-memory>A</dool2-memory>'], ['user', 'Say OK']), handle()),
+    )
+    await collect(
+      brain.run(
+        input(
+          'sys',
+          ['user', 'Say OK'],
+          ['assistant', 'OK'],
+          ['user', '<dool2-memory>B</dool2-memory>'],
+          ['user', 'Say PELICAN'],
+        ),
+        handle(),
+      ),
+    )
+    expect(procs).toHaveLength(1)
+    expect(procs[0]?.userTexts.at(-1)).toBe('<dool2-memory>B</dool2-memory>\n\nSay PELICAN')
+    await brain.close?.()
+  })
+
+  it('a block glued to the message is a new segment (why the engine keeps it apart)', async () => {
+    const [t1, t2] = turns(withDool2Tools(fixture('stream-multi-turn.jsonl')))
+    const { spawn, procs } = fakeSpawn((i) => inOrder([i === 0 ? (t1 as string[]) : (t2 as string[])]))
+    const brain = createClaudeBrain({ spawnStream: spawn, which: foundWhich, mcpConnector: connector })
+    await collect(brain.run(input('sys', ['user', '<dool2-memory>A</dool2-memory>\n\nSay OK']), handle()))
+    await collect(
+      brain.run(
+        input(
+          'sys',
+          ['user', 'Say OK'],
+          ['assistant', 'OK'],
+          ['user', '<dool2-memory>B</dool2-memory>\n\nSay PELICAN'],
+        ),
+        handle(),
+      ),
+    )
+    expect(procs).toHaveLength(2)
+    await brain.close?.()
+  })
+
   it('starts again with --resume when the system prompt changes within the conversation', async () => {
     const [t1, t2] = turns(withDool2Tools(fixture('stream-multi-turn.jsonl')))
     const { spawn, procs } = fakeSpawn((i) => inOrder([i === 0 ? (t1 as string[]) : (t2 as string[])]))

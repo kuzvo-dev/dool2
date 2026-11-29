@@ -47,7 +47,7 @@ describe('background task sessions', () => {
     expect(events.find((e) => e.type === 'task')).toMatchObject({ type: 'task', phase: 'end', stop: 'done' })
 
     await agentd.send('any news?')
-    const next = String(seen.at(-1)?.messages.at(-1)?.content)
+    const next = (seen.at(-1)?.messages ?? []).map((m) => m.content).join('\n\n')
     expect(next).toContain('<dool2-agent-report>')
     expect(next).toContain('Price is 9,000 KRW now.')
     expect(next).toContain('not the person')
