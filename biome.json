@@ -9,6 +9,8 @@
       "!**/.turbo",
       "!**/.wrangler",
       "!**/out",
+      "!apps/desktop/stage",
+      "!apps/desktop/release",
       "!docs",
       "!packages/skills/skills"
     ]
