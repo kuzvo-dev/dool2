@@ -9,6 +9,7 @@ function signInCaller(): HandoffCaller & { calls: { cmd: string; args?: Record<s
     e1: { name: 'Email', type: 'email' },
     e2: { name: '', type: 'password' },
     e3: { name: 'Phone number', type: 'tel' },
+    e8: { name: '인증번호 6자리', type: 'text' },
   }
   return {
     calls,
@@ -18,7 +19,7 @@ function signInCaller(): HandoffCaller & { calls: { cmd: string; args?: Record<s
         return {
           url: 'https://shop.example.com/login?next=/cart',
           title: 'Sign in',
-          text: `Sign in [e1 ${W.input} "kim@page-value.example"] [e2 ${W.password}] [e3 ${W.input} "Phone number"] [e4 ${W.checkbox} "Keep me signed in"] [e5 ${W.link} "Help"] [e6 ${W.button} "Forgot?"] [e7 ${W.button} "Sign in"]`,
+          text: `Sign in [e1 ${W.input} "kim@page-value.example"] [e2 ${W.password}] [e3 ${W.input} "Phone number"] [e4 ${W.checkbox} "Keep me signed in"] [e5 ${W.link} "Help"] [e6 ${W.button} "Forgot?"] [e8 ${W.input}] [e7 ${W.button} "Sign in"]`,
         }
       if (cmd === 'describe') return described[String(args?.ref)] ?? {}
       return {}
@@ -41,6 +42,7 @@ describe('the fields-only view of a handed-over tab (ADR 0084)', () => {
         { id: 'e1', kind: 'email', label: 'Email' },
         { id: 'e2', kind: 'secret', label: '' },
         { id: 'e3', kind: 'tel', label: 'Phone number' },
+        { id: 'e8', kind: 'text', label: '인증번호 6자리', code: true },
       ],
       buttons: [
         { id: 'e6', label: 'Forgot?' },

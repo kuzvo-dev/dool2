@@ -13,6 +13,7 @@ import { SNAP_ROLE_WORDS as W } from '@dool2/browser'
 import { parseNodes } from '@dool2/page-bridge'
 import type { RemoteForm, RemoteFormButton, RemoteFormField, RemoteFormValue } from '@dool2/protocol'
 import type { HandoffCaller } from './handoff.js'
+import { CODE_LABEL_RE } from './locales/form.js'
 
 /** Caps so one form stays one phone screen and one relay message. */
 export const FORM_MAX_FIELDS = 12
@@ -52,7 +53,9 @@ export class HandoffForms {
         // The snapshot names a text field by its value when it has one; that is the page's data, so a field whose name
         // came from its value is shown without it. Only the label the describe call reads (aria-label / placeholder).
         const label = secret ? '' : await labelOf(caller, tabId, n.ref)
-        fields.push({ id: n.ref, kind, label: label || '' })
+        // A verification-code field gets code boxes on the phone (and "use the code from my texts", ADR 0084)
+        const code = !secret && kind !== 'email' && CODE_LABEL_RE.test(label)
+        fields.push({ id: n.ref, kind, label: label || '', ...(code ? { code: true } : {}) })
         listed.set(n.ref, { kind })
       } else if (BUTTON_ROLES.has(n.role) && n.name && buttons.length < FORM_MAX_BUTTONS) {
         buttons.push({ id: n.ref, label: n.name.slice(0, 40) })
