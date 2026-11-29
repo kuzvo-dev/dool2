@@ -571,6 +571,12 @@ export class LegacyPhoneLink {
     const text = String(msg.text ?? '').slice(0, ASK_MAX)
     if (!text) return
     if (this.#busy) {
+      // A turn is answering: hand the message to it mid-turn (ADR 0049) so it changes course now. Only when no turn
+      // can take it (it is just finishing) does it wait in the queue for the next turn.
+      if (this.#agentd.steer(text)) {
+        const user = this.#addMessage('user', text)
+        return this.#broadcastStream({ type: 'saved', message: user })
+      }
       this.#queued.push(text)
       return this.#broadcastStatus()
     }
@@ -718,6 +724,8 @@ export class LegacyPhoneLink {
     // The turn's open login / info sheets go with it: an answer arriving later must not start a fill nobody wants.
     this.#cancelTurnRequests()
     this.#resumes = []
+    // Stop the engine turn itself, not only its output (ADR 0049).
+    this.#agentd.abort()
     this.#turn = undefined
     this.#busy = false
     await this.#broadcastStream({ type: 'end' })

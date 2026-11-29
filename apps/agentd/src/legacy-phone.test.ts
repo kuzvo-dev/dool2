@@ -503,8 +503,9 @@ describe('v1-compat phone chat', () => {
     await running
 
     const msgs = await h.phone.received()
-    // The suppressed turn never streamed its text nor saved an assistant answer.
-    expect(streamedText(msgs)).toBe('')
+    // Text streams live (ADR 0049), so what came before the cancel may have streamed; nothing after it does, and no
+    // assistant answer is saved.
+    expect(streamedText(msgs)).not.toContain('working…working…')
     expect(streams(msgs).some((e) => e.type === 'saved' && e.message.role === 'assistant')).toBe(false)
     // The conversation ended idle (busy false) and the stream was closed.
     const status = msgs.filter(
