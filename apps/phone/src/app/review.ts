@@ -320,6 +320,12 @@ function reply(body: PhoneToPc) {
       })
       return
     }
+    case 'profile-get':
+      later(() => handle({ kind: 'profile', have: {}, missing: [], payChoices: {} }), 300)
+      return
+    case 'vault-get':
+      later(() => handle({ kind: 'vault', entries: [] }), 300)
+      return
     case 'decide': {
       const a = approvals.find((x) => x.id === body.id)
       if (a) a.status = body.decision === 'approve' ? 'approved' : 'rejected'

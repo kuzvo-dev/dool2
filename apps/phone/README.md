@@ -1,67 +1,65 @@
-# @dool2/phone
+# @dool2/phone-app — the Dool2 phone app (Android, store app)
 
-The Dool2 **phone app** (PWA). Open it in the phone browser with no install, and add it to the home screen to use it like an app. The relay serves it at `/app/` ([ADR 0012](../../docs/decisions/0012-phone-link.md)).
+The phone app people install from the store (`com.dool2.app`, Capacitor). It talks to Dool2 on the person's own PC
+through the relay with end-to-end encryption ([ADR 0012](../../docs/decisions/0012-phone-link.md)); the v2 PC serves it
+through the v1-compatible link in [`apps/agentd/src/legacy-phone.ts`](../../apps/agentd/src/legacy-phone.ts). The app
+sends only the operations that link allows (`PC_OPERATIONS` in `src/app/core.ts` mirrors `REMOTE_OPERATIONS`).
 
 ```bash
-pnpm build                                   # → apps/phone/dist
-pnpm --filter @dool2/relay start             # http://127.0.0.1:8787/app/
+pnpm turbo run build --filter=@dool2/phone-app   # → apps/phone/dist (also served by the relay at /app/)
+pnpm --filter @dool2/phone-app typecheck
+pnpm --filter @dool2/phone-app test
 ```
 
 ## Screens
 
-![Phone app: Chat, Feed, Ideas, Goals, assistant panel](../../docs/assets/en/phone-tabs-light.png)
-
-1. **Connect**: Scan the QR in the desktop Dool2 app under Settings → Connect phone. The same 6-digit confirmation code appears on the phone and the PC; press [It matches, connect] on the PC and you are done.
-2. **Five bottom tabs**
-   - **Chat**: One continuous conversation. You can send the next message even while Dool2 is answering, and send photos with + in the input field.
-   - **Feed**: Instructions for news to receive, posts that arrive at set times, and finished tasks. Like, dislike, and continue the conversation.
-   - **Ideas**: Personalized ideas (new every morning) plus about 160 ideas in 18 categories, with search. For ideas that need a service you have not connected, connect it and start right away.
-   - **Goals**: Goals in progress and things Dool2 does on its own, creating goals by category, plan check and check-in now.
-   - **Library**: Things made / photos and files.
-3. **Assistant panel** (the character at the top): Schedule · Memory (how to address you, tone, answer length) · Screen · Activity · Approvals
-4. **Menu**: Separate conversations, Connections (84 services, connect with ID and password), Settings
-5. **PC screen (remote)**: Steps only a person can do, such as login or robot checks, are shown and tapped from the phone (about 5 frames per second). Taps, typed text, delete, Enter, next field, and scroll are passed to that tab on the PC. Only handed-off tabs, and only for 30 minutes
-6. **Approval**: A capture of the PC screen, and what, where, how much, the cancel conditions, and the button to press. [Approve and press "…"] is signed with this phone's key and sent, and the PC verifies it itself
+1. **Connect**: in the PC app open My Dool2 → Connect your phone and scan the QR with [Scan QR]. The same 6-digit
+   code shows on the phone and the PC; confirm on the PC.
+2. **Chat**: one conversation. A message sent while Dool2 works steers the running turn; the work line under it says
+   what Dool2 is doing now. Routine and proactive results arrive as Dool2's messages.
+3. **Approvals**: payment and sending cards are signed with keys in the phone's security chip (ADR 0043); payments
+   ask for the phone lock first.
+4. **Sign-in sheets**: when a task needs a login Dool2 does not have, the ID and password go from the phone straight
+   into the PC vault (the AI never sees them).
+5. **Remote screen**: a tab Dool2 handed over for a CAPTCHA or an identity check (ADR 0056) is shown live; taps,
+   typing and scrolling go into that tab only, and [Done] gives it back.
+6. **Settings** (menu): payment check, theme, language, the AI (picked on the PC, ADR 0067), the PC link, the vault
+   (masked list) and my info.
+7. **Look around without a PC**: a pretend PC in the app answers, for store review (`src/app/review.ts`). Long press an
+   answer → Report this answer posts it to the Dool2 team (`dool2.com/api/report`).
 
 ## What it guarantees
 
-- This phone's key is created as **non-extractable** from the browser and kept in IndexedDB.
-- Only the PC and this phone can open what is exchanged. Conversation content is not stored on the phone (the service worker stores only the app shell).
-- Notification permission is asked only when you press [Turn on notifications]. Once on, you get notifications even with the app closed for **approval requests, "please do this yourself" requests, and when a task finishes**. Tapping a notification goes straight to that approval or conversation.
-  - **Store app** ([ADR 0042](../../docs/decisions/0042-store-app-push.md)): the app makes its own notification key (kept wrapped by the Android Keystore) and sends it with its FCM token to the PC. The PC encrypts each notification with that key and the official relay hands the ciphertext to FCM, so neither Google nor the relay can read it. Building with push needs `android/app/google-services.json` from the Dool2 Firebase project; without it the app builds and Settings says notifications are not available.
-  - **Browser** (self-hosted relay): web push, sent directly by the PC.
-- On iPhone, you can get notifications only after Safari Share → Add to Home Screen and opening it from there. The home screen shows this guide.
-- Old browsers (no X25519 support, iOS 16 and earlier, and so on) get a guidance screen.
-
-## End-to-end check board
-
-```bash
-pnpm build
-DOOL2_TEST_CHROME="<Chrome for Testing>" pnpm --filter @dool2/phone live
-# → /tmp/dool2-live.json (daemon address and token), phone app at http://127.0.0.1:8787/app/
-```
-
-This starts the relay (including the phone app), the Dool2 daemon (real AI), a test Chrome (the Dool2 extension), and a test shop together. Instead of a phone, it opens a browser at phone size for testing.
+- This phone's link key is created as non-extractable and kept in IndexedDB; approval keys stay in the Android
+  Keystore (StrongBox when the phone has it).
+- Only the PC and this phone can open what is exchanged. The relay passes ciphertext only.
+- No SMS, contacts or notification permission: the app asks for nothing but the network and, for payments, the phone
+  lock.
 
 ## Android builds
 
 ```bash
-pnpm turbo run build --filter=@dool2/phone && (cd apps/phone && pnpm exec cap sync android)
+pnpm turbo run build --filter=@dool2/phone-app && (cd apps/phone && pnpm exec cap sync android)
 cd apps/phone/android
-./gradlew assembleDebug                      # test APK (debug key), what testers install from a link
+./gradlew assembleDebug                      # test APK (debug key)
 ```
 
-**Release** (Google Play): Actions tab → **Android** → Run workflow with a `versionCode` higher than the last upload
-and a `versionName`. It builds the AAB and APK signed with the upload key (repo secrets `ANDROID_KEYSTORE_B64`,
-`ANDROID_KEYSTORE_PASSWORD`) and attaches them to the run. Play re-signs the AAB for users (Play App Signing), so
-losing the upload key can be fixed through Play support; keep it backed up anyway. Locally:
+Needs JDK 21 and the Android SDK (`ANDROID_HOME`). Every pull request that touches the phone app builds the debug APK
+in CI (`.github/workflows/android.yml`).
+
+**Smoke screenshots** (a running emulator or a phone with USB debugging): `scripts/smoke-android.sh` installs the debug
+APK, opens the demo and saves screenshots to `apps/phone/out/` (demo data only).
+
+**Release** (Google Play): Actions tab → **Android** → Run workflow with a `version_code` higher than the last upload
+and a `version_name`. It builds the AAB and APK signed with the upload key (repo secrets `ANDROID_KEYSTORE_B64`,
+`ANDROID_KEYSTORE_PASSWORD`) and attaches them to the run. Play re-signs the AAB for users (Play App Signing).
+Locally:
 
 ```bash
 DOOL2_ANDROID_KEYSTORE=<upload.jks> DOOL2_ANDROID_KEYSTORE_PASSWORD=<password> \
-  ./gradlew bundleRelease assembleRelease -PversionCode=70 -PversionName=0.3.0
+  ./gradlew bundleRelease assembleRelease -PversionCode=77 -PversionName=0.3.0
 ```
 
-A phone with the debug-signed test app cannot update to a release-signed one (different signature): uninstall first,
-which also drops the PC pairing.
-
-Every pull request that touches the phone app also builds the debug APK in CI (`.github/workflows/android.yml`).
+The defaults in `android/app/build.gradle` are the current release (versionName 0.3.0, versionCode 77). A phone with the
+debug-signed test app cannot update to a release-signed one (different signature): uninstall first, which also drops
+the PC pairing.

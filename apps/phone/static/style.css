@@ -4588,3 +4588,26 @@ textarea.ghosting {
   width: 100%;
   height: 100%;
 }
+
+/* One chat, settings from the menu: no bottom tab bar, so the composer sits at the bottom edge */
+.app-tabs {
+  display: none;
+}
+.app-composer {
+  bottom: calc(18px + env(safe-area-inset-bottom));
+}
+.app-page[data-tab="chat"] {
+  padding-bottom: calc(110px + env(safe-area-inset-bottom));
+}
+.float-toast {
+  bottom: calc(96px + env(safe-area-inset-bottom));
+}
+@media (min-width: 760px) {
+  .app-page {
+    --rail: 0px;
+  }
+  .app-composer {
+    left: calc((100vw - min(760px, calc(100vw - 48px))) / 2);
+    width: min(760px, calc(100vw - 48px));
+  }
+}

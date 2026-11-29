@@ -10,8 +10,8 @@ organization (D-U-N-S, no 14-day closed test), Apple as an individual (the selle
 |---|---|
 | Use it without the developer's hardware | Intro → **PC 없이 둘러보기 (Look around without a PC)**: the real screens with a pretend PC (`src/app/review.ts`). Try "택배 어디쯤 왔어?" or "사과 한 박스 주문해 줘" for a payment approval |
 | Say what goes to a third-party AI (Apple 5.1.2(i), Google user data) | A consent screen once before the first use (`consentView`): messages go to the person's own PC, encrypted; the PC sends them to the AI the person connected there |
-| Report offensive AI output (Google AI-generated content) | Long press an answer → **이 답 신고하기 (Report this answer)** → reason; the PC sends the answer and the reason to `dool2.com/api/report` (`report-answer`, #598) |
-| Ask permissions in context | Notifications: only on [Turn on] in Settings. SMS and contacts: only on a text approval card. Camera: none (Google's code scanner) |
+| Report offensive AI output (Google AI-generated content) | Long press an answer → **이 답 신고하기 (Report this answer)** → reason; the phone posts the answer and the reason to `dool2.com/api/report` itself (the v2 PC has no report channel) |
+| Ask permissions in context | Since 0.3.0 the app asks for none: no notifications, SMS or contacts. Camera: none (Google's code scanner). The phone lock is checked for payments |
 | Account deletion | No account. Settings → "다른 PC와 다시 연결" forgets the pairing; uninstalling removes everything on the phone |
 
 **Review notes to paste:** "Dool2 is the phone remote for the Dool2 desktop app, which runs on the user's own
@@ -21,23 +21,19 @@ without a PC). A pretend PC answers; try asking for a parcel or an apple order t
 ## Data safety form (Google) — draft answers
 
 - **Data shared with or collected by the developer:** only what the person sends on purpose:
-  - an AI answer they report (App activity → Other user-generated content; optional, user-initiated);
-  - the FCM registration token goes through the Dool2 relay to Google to deliver notifications (Device or other IDs;
-    the notification content is encrypted with a key only the phone has, ADR 0042).
+  - an AI answer they report (App activity → Other user-generated content; optional, user-initiated).
+  - Since 0.3.0 there are no store notifications, so no FCM token leaves the phone (update the form if it still
+    declares Device or other IDs).
 - **Conversations, approvals, screens:** end-to-end encrypted between the phone and the person's own PC
   (ADR 0012). The relay only passes ciphertext. To check before submitting: whether Play counts end-to-end encrypted
   relay traffic as "collected"; if so, declare it as collected, encrypted in transit, not shared.
 - **Encrypted in transit:** yes. **Deletion request:** not applicable (no account); say how to forget the pairing.
 
-## Permissions — risks to settle before the first upload
+## Permissions
 
-- **`SEND_SMS` is a restricted permission on Google Play.** Only default SMS apps and a short list of exceptions may
-  use it, with a Permissions Declaration Form. "An assistant that sends a text the user approved" is not on that list,
-  so expect a rejection. Options: (a) a Play build without `SEND_SMS` that hands the approved text to the phone's
-  messages app with the recipient and text filled in (one tap to send); (b) keep direct sending only in the APK from
-  dool2.com. **Decision needed.**
-- `READ_CONTACTS`: allowed; the prominent disclosure is the text approval card (numbers never leave the phone).
-- `POST_NOTIFICATIONS`: asked on [Turn on] only.
+Since 0.3.0 (versionCode 77) the app declares only `INTERNET`. `SEND_SMS`, `READ_CONTACTS` and `POST_NOTIFICATIONS`
+went with texting from the phone and store notifications, which the v2 PC does not serve. If a permissions declaration
+for SMS was filed for an earlier build, it can be withdrawn.
 
 ## App Store (iOS) — what is missing
 

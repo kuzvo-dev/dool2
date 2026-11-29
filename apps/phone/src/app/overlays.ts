@@ -148,7 +148,6 @@ function drawerView() {
     { class: 'drawer app-drawer' },
     h('div', { class: 'drawer-title' }, doori('', 28), mSet.appName),
     navi('chat', 'chat', mSet.tabChat),
-    h('p', { class: 'over drawer-sec', text: mSet.settings }),
     navi('settings', 'gear', mSet.settings),
     h(
       'div',
