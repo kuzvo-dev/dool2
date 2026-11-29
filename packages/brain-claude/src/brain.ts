@@ -49,7 +49,7 @@ export function createClaudeBrain(opts: ClaudeBrainOptions = {}): Brain {
     opts,
   )
   if (!residentEnabled(opts)) {
-    // Each round is its own program already; a sub-agent gets a brain of its own all the same (ADR 0072).
+    // Each round is its own program already; a sub-agent gets a brain of its own all the same (ADR 0076).
     return { ...perRound, subAgent: () => createClaudeBrain(withoutFork(opts)) }
   }
 
@@ -89,7 +89,7 @@ export function createClaudeBrain(opts: ClaudeBrainOptions = {}): Brain {
       resident = undefined
     },
     subAgent({ kind }) {
-      // A program and tool server of its own (ADR 0072). A work fork continues a copy of this conversation; an
+      // A program and tool server of its own (ADR 0076). A work fork continues a copy of this conversation; an
       // explore starts fresh (the engine asks for the small model per request).
       const fork = kind === 'work' ? resident?.forkPoint() : undefined
       return createClaudeBrain({ ...withoutFork(opts), ...(fork ? { forkFrom: fork } : {}) })

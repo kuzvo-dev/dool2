@@ -62,7 +62,7 @@ function tabs(): { openTab: () => Promise<TaskTab>; opened: number; peak: number
 }
 
 describe('task: explore sub-agents', () => {
-  it("runs each sub-agent on the brain's own sub-agent session and closes it after (ADR 0072)", async () => {
+  it("runs each sub-agent on the brain's own sub-agent session and closes it after (ADR 0076)", async () => {
     const made: { kind: string; closed: boolean }[] = []
     const parent = scriptedBrain([
       [tool('t1', 'task', { kind: 'work', goal: 'check the cart' }), end('tool')],
