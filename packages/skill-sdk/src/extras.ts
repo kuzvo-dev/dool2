@@ -30,6 +30,8 @@ export interface SkillFunction {
   description?: string
   /** True when the doc comment carries `@draft` (converted or learned, not yet tested on the real site). */
   draft?: boolean
+  /** True when the doc comment carries `@recipe`: steps learned from a request that got done (ADR 0055). */
+  recipe?: boolean
 }
 
 /** A function name: a JS identifier starting with a lowercase letter. Also the file name stem. */
@@ -75,6 +77,7 @@ export function parseSkillFunction(
     const first = lines.find((l) => !l.startsWith('@'))
     if (first) fn.description = first
     if (lines.some((l) => /^@draft\b/.test(l))) fn.draft = true
+    if (lines.some((l) => /(^|\s)@recipe\b/.test(l))) fn.recipe = true
   }
   return { fn, problems }
 }

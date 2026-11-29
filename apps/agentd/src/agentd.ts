@@ -57,6 +57,7 @@ import {
 } from './device-change.js'
 import type { LearnController, LocalDraft } from './learn.js'
 import { MerchantMemory, normalizeMerchant } from './merchants.js'
+import type { RecipeBook } from './recipes.js'
 import { effectiveCapKrw, SpendLedger } from './spending.js'
 
 /** One thing that happened during a turn, as streamed to a client (HTTP) or printed (CLI). */
@@ -125,6 +126,10 @@ export type AgentdEvent =
       /** The library KPIs after this draft, for the dashboard. */
       coverage: CoverageStats
     }
+  /**
+   * Recipes (ADR 0055): the steps of a request that got done were kept as a user-local skill function (`saved`).
+   */
+  | { type: 'recipe'; event: 'saved'; id: string; updated: boolean; steps: number; params: string[] }
   | { type: 'turn_end'; stop: TurnResult['stop'] }
 
 /** What the phone needs to sign an action: the exact envelope and its hash, plus the facts to show the user. */
@@ -233,6 +238,11 @@ export interface AgentdOptions {
    * are not asked side jobs; the daemon entry turns it on for a real brain.
    */
   finishCheck?: boolean
+  /**
+   * Recipes (ADR 0055): after a turn whose finish check passed, keep the code steps that did the work as a user-local
+   * skill function. Omitted -> nothing is captured.
+   */
+  recipes?: RecipeBook
 }
 
 /** The phone-signed one-time consent that unlocks full-auto: the exact envelope the phone signed plus its signature. */
@@ -341,8 +351,10 @@ export class Agentd {
   readonly #sideJobs: ReturnType<typeof createSideJobs>
   readonly #finishCheck: boolean
   readonly #model: string | undefined
+  readonly #recipes: RecipeBook | undefined
 
   constructor(opts: AgentdOptions) {
+    this.#recipes = opts.recipes
     this.#brain = opts.brain
     this.#sideJobs = createSideJobs(opts.brain, opts.model !== undefined ? { model: opts.model } : {})
     this.#finishCheck = opts.finishCheck === true
@@ -718,6 +730,10 @@ export class Agentd {
         coverage: this.#learn?.store.coverage() ?? { covered: 0, total: 0, clickFreeRatio: 0 },
       })
     }
+
+    // Recipes (ADR 0055): keep the steps of a request that got done, for the next request like it.
+    const saved = this.#recipes?.capture(message, opts.url, result)
+    if (saved) emit({ type: 'recipe', event: 'saved', ...saved })
 
     return {
       system: result.system,

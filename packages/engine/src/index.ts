@@ -63,6 +63,8 @@ export { createSideJobs, parseJsonObject } from './side-jobs.js'
 export { skillExtrasSection, skillPrelude, withSkillRisk } from './skill-hand.js'
 export type {
   ApprovalOutcome,
+  CodeRun,
+  CodeRunTarget,
   GateDecisionLog,
   ToolRuntime,
   ToolRuntimeOptions,

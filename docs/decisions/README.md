@@ -58,6 +58,7 @@ We record decisions that affect the structure of the project, together with why 
 | [0052](0052-task-contract-finish-check-v2.md) | Task contract, finish check (max 3, stuck ladder, unsourced numbers) and ask budget in the v2 engine | Accepted |
 | [0053](0053-persona-prompt-files-v2.md) | v2's instructions live in prompt files (Korean persona, base rules) built into the engine; progress is one in-place line | Accepted |
 | [0054](0054-resident-claude-brain.md) | The Claude brain keeps one program per conversation segment and takes messages mid-turn | Accepted |
+| [0055](0055-recipes-v2-replay.md) | Recipes v2: keep the code that got a request done, and run it whole on the next one | Accepted |
 
 ## How to write a new decision
 
