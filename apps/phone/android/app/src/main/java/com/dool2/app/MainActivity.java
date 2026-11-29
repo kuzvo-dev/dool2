@@ -8,6 +8,8 @@ public class MainActivity extends BridgeActivity {
     public void onCreate(Bundle savedInstanceState) {
         // Phone lock check (viewing vault passwords, ADR 0026)
         registerPlugin(DeviceAuthPlugin.class);
+        // A verification code from an incoming text, only when the person allows it (ADR 0084)
+        registerPlugin(SmsCodePlugin.class);
         // Store app notifications: FCM token, this phone's notification key, taps (ADR 0042, 0080)
         registerPlugin(PushPlugin.class);
         // Approval keys in the security chip; payments sign only after the phone lock (ADR 0043)

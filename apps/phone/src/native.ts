@@ -150,6 +150,37 @@ export function onPushOpen(f: (url: string) => void) {
   }).catch(() => {})
 }
 
+/** A code from an incoming text, with the person's consent each time (ADR 0084, SmsCodePlugin.java) */
+const SmsCode = registerPlugin<{
+  available(): Promise<{ available: boolean }>
+  read(): Promise<{ code: string }>
+  cancel(): Promise<void>
+}>('SmsCode')
+
+/** Whether this phone can offer "use the code from my texts" (store app with the phone's sign-in services). */
+export async function smsCodeAvailable(): Promise<boolean> {
+  if (!isNative()) return false
+  try {
+    return (await SmsCode.available()).available
+  } catch {
+    return false
+  }
+}
+
+/** Waits for the next text with a code and asks the person; only the digits come back. Undefined if none or refused. */
+export async function smsCodeRead(): Promise<string | undefined> {
+  try {
+    const { code } = await SmsCode.read()
+    return /^\d{4,8}$/.test(code) ? code : undefined
+  } catch {
+    return undefined
+  }
+}
+
+export function smsCodeCancel(): void {
+  if (isNative()) void SmsCode.cancel().catch(() => {})
+}
+
 /** Approval keys in the security chip (ADR 0043, ApproveKeyPlugin.java) */
 
 /** Approval keys in the security chip (ADR 0043, ApproveKeyPlugin.java) */

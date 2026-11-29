@@ -2855,6 +2855,12 @@ textarea.ghosting {
   place-items: center;
   height: 56px;
 }
+.otp-sms {
+  display: block;
+  margin: 10px auto 0;
+  color: var(--brand);
+  font-weight: 600;
+}
 .otp-go {
   width: 100%;
 }

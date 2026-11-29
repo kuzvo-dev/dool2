@@ -8,6 +8,7 @@ import { mdCred } from '../locales/main-d-cred.js'
 import { otpBoxes } from '../motion.js'
 import { haptic } from '../native.js'
 import { DIGITS_RE, ID_PASSWORD_LOGIN_RE, PAY_SECRET_RE } from '../region/kr/main-d.js'
+import { smsCodeButton } from '../sms-code.js'
 import { cardIdFor, hostOf } from './approval-cards.js'
 import { send, st } from './core.js'
 import { resumeTasks } from './resume.js'
@@ -388,7 +389,7 @@ export function infoSheet(id: string) {
       ...(len && len >= 4 && len <= 8 ? { length: len } : { flex: true }),
       onDone: (code) => setTimeout(() => answer(code), 500),
     })
-    body.push(otp)
+    body.push(otp, smsCodeButton(otp))
     body.push(
       h('p', {
         class: 'meta',

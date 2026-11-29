@@ -7,6 +7,7 @@ import { h } from './dom.js'
 import { lang } from './lang.js'
 import { remoteFormText } from './locales/remote-form.js'
 import { drawCheck, otpBoxes, riseIn, springTo } from './motion.js'
+import { smsCodeButton } from './sms-code.js'
 
 export interface FormPaneOpts {
   fill(values: RemoteFormValue[], press?: string): void
@@ -79,7 +80,7 @@ export function createFormPane(o: FormPaneOpts): FormPane {
         },
         onInput: (v) => put({ id: f.id, value: v }),
       })
-      return h('div', { class: 'rform-field rform-code' }, head, box)
+      return h('div', { class: 'rform-field rform-code' }, head, box, smsCodeButton(box))
     }
     if (f.kind === 'choice') {
       const opts = f.options ?? []
