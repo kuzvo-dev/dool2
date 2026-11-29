@@ -44,6 +44,11 @@ export interface CdpBrowserLike {
   readonly running: boolean
   openPage(url?: string): Promise<CdpPageLike>
   close(graceMs?: number): Promise<void>
+  /**
+   * Settles when the browser process is gone — also when it closed itself after its idle period (chromium-launch.ts).
+   * ChromiumBrowser has it; a stub may omit it (then a dead browser is noticed on the next command via `running`).
+   */
+  readonly exited?: Promise<unknown>
   /** DevTools events (method, params, sessionId); returns an unsubscribe. Optional: a stub may leave it out */
   onEvent?(fn: (method: string, params: Record<string, unknown>, sessionId?: string) => void): () => void
   /**
@@ -68,6 +73,8 @@ export interface CdpBrowserCallerOptions {
   install?: ChromiumInstall
   /** Starts a browser (swapped in tests). Default: ensure the build, then launch it hidden */
   launch?: () => Promise<CdpBrowserLike>
+  /** How long the default browser may sit unused before it closes itself (default 5 minutes; tests shorten it) */
+  idleMs?: number
 }
 
 /** Commands this caller answers. Others throw until a later PR */
@@ -97,6 +104,9 @@ const SUPPORTED = [
  * here so the cache is invalidated in one place, whatever the command does. `fetch` reads under the session and never
  * touches the DOM, so it is not here; a real DOM change the site makes on its own is caught by the signature probe.
  */
+/** Commands that do not open an idle-closed tab again (they do not need its page) */
+const NO_REOPEN = new Set(['open', 'close', 'tabs', 'focus'])
+
 const ACTING_COMMANDS = new Set(['navigate', 'back', 'click', 'input', 'type', 'press', 'hover', 'scroll'])
 
 /**
@@ -931,6 +941,10 @@ export class CdpBrowserCaller {
   private networkWanted = false
   private unsubEvents?: () => void
   private nextTabId = 1
+  /** tabId → last url of a tab the browser took away when it closed by itself (idle); reopened on its next command */
+  private readonly idleClosed = new Map<number, string>()
+  /** tabId → a sentence for the next result of a tab that was just opened again */
+  private readonly reopenNotes = new Map<number, string>()
   private lastTabId?: number
 
   constructor(opts: CdpBrowserCallerOptions) {
@@ -953,12 +967,28 @@ export class CdpBrowserCaller {
           executable,
           profileDir: paths.profile,
           platform,
+          ...(opts.idleMs !== undefined ? { idleMs: opts.idleMs } : {}),
         }) as Promise<CdpBrowserLike>
       })
   }
 
   /** The browser caller the daemon uses. Same shape as the extension bridge's call */
   async call(cmd: string, args: Record<string, unknown> = {}, timeoutMs?: number): Promise<unknown> {
+    // A browser that closed by itself (idle) took its tabs with it; a command for one of them opens it again first
+    if (this.browser && !this.browser.running) this.browserGone(this.browser)
+    const tabId = typeof args.tabId === 'number' ? args.tabId : Number(args.tabId)
+    if (!NO_REOPEN.has(cmd) && this.idleClosed.has(tabId) && !this.tabs.has(tabId))
+      await this.reopen(tabId, timeoutMs)
+    const r = await this.run(cmd, args, timeoutMs)
+    const notice = this.reopenNotes.get(tabId)
+    if (notice !== undefined && r && typeof r === 'object' && cmd !== 'close') {
+      this.reopenNotes.delete(tabId)
+      return { ...(r as Record<string, unknown>), reopened: notice }
+    }
+    return r
+  }
+
+  private async run(cmd: string, args: Record<string, unknown>, timeoutMs?: number): Promise<unknown> {
     // Any acting command invalidates the target tab's snapshot cache (the DOM or the viewport is about to move), so the
     // next snapshot re-walks. Marked before the action runs: a half-finished action may still have changed the page.
     if (ACTING_COMMANDS.has(cmd)) {
@@ -972,7 +1002,8 @@ export class CdpBrowserCaller {
         return this.listTabs()
       case 'focus':
         // Hidden windows are never brought forward; nothing to do, but the tab still counts as the one in focus
-        if (typeof args.tabId === 'number' && this.tabs.has(args.tabId)) this.lastTabId = args.tabId
+        if (typeof args.tabId === 'number' && (this.tabs.has(args.tabId) || this.idleClosed.has(args.tabId)))
+          this.lastTabId = args.tabId
         return {}
       case 'close':
         return this.closeTab(args)
@@ -1021,6 +1052,7 @@ export class CdpBrowserCaller {
         const b = await this.doLaunch()
         this.browser = b
         this.watchEvents(b)
+        b.exited?.then(() => this.browserGone(b)).catch(() => {})
         return b
       })()
       this.launching
@@ -1279,11 +1311,38 @@ export class CdpBrowserCaller {
     return tab
   }
 
-  private async open(
-    args: Record<string, unknown>,
-    timeoutMs?: number,
-  ): Promise<{ tabId: number } & LoadResult> {
-    const url = String(args.url ?? 'about:blank')
+  /**
+   * The browser went away under its tabs (it closes itself after 5 idle minutes, or it crashed). Forget every
+   * session-bound piece of state, but remember each tab's last url under its tabId, so the next command for that tab
+   * opens it again transparently (see reopen) instead of failing on a dead DevTools session. Tab ids are never reused.
+   */
+  private browserGone(b: CdpBrowserLike): void {
+    if (this.browser && this.browser !== b) return // a newer browser is already running
+    for (const [id, tab] of this.tabs) this.idleClosed.set(id, tab.url)
+    this.tabs.clear()
+    this.bySession.clear()
+    this.sessionTab.clear()
+    this.screencastState.clear()
+    this.unsubEvents?.()
+    this.unsubEvents = undefined
+    if (this.browser === b) this.browser = undefined
+  }
+
+  /** Opens a tab the idle close took away again, under the same tabId, at the url it was on */
+  private async reopen(tabId: number, timeoutMs?: number): Promise<void> {
+    const url = this.idleClosed.get(tabId) ?? 'about:blank'
+    this.idleClosed.delete(tabId)
+    const tab = await this.newTab(tabId)
+    const load = await this.goTo(tab, url, timeoutMs ?? 30_000)
+    this.reopenNotes.set(
+      tabId,
+      `Dool2's browser had closed after being idle, so this tab was opened again at ${url} (${load.outcome}). ` +
+        'Logins are kept; anything typed but not sent, and refs from earlier snapshots, are gone.',
+    )
+  }
+
+  /** A new page registered as tab `tabId`, with dialogs, frame auto-attach and (when wanted) Network turned on */
+  private async newTab(tabId: number): Promise<Tab> {
     const browser = await this.getBrowser()
     const page = guardPage(await browser.openPage('about:blank'))
     // Page is enabled so this caller hears javascript dialogs opening (Runtime stays off — sites can notice Runtime.enable)
@@ -1295,14 +1354,24 @@ export class CdpBrowserCaller {
       .catch(() => {})
     // When a recorder is listening, enable the Network domain so this tab's internal API calls reach it (ADR 0046).
     if (this.networkWanted) await page.send('Network.enable').catch(() => {})
-    const tabId = this.nextTabId++
-    const tab: Tab = { page, url, title: '', frameSessions: new Map(), worlds: new Map() }
+    const tab: Tab = { page, url: 'about:blank', title: '', frameSessions: new Map(), worlds: new Map() }
     this.tabs.set(tabId, tab)
     if (page.sessionId) {
       this.bySession.set(page.sessionId, tabId)
       this.sessionTab.set(page.sessionId, tabId)
     }
     this.lastTabId = tabId
+    return tab
+  }
+
+  private async open(
+    args: Record<string, unknown>,
+    timeoutMs?: number,
+  ): Promise<{ tabId: number } & LoadResult> {
+    const url = String(args.url ?? 'about:blank')
+    const tabId = this.nextTabId++
+    const tab = await this.newTab(tabId)
+    tab.url = url
     // A tab that could not load its first page still opens (it shows the error page); the result says why
     const load = await this.goTo(tab, url, timeoutMs ?? 30_000)
     return { tabId, ...load }
@@ -1408,11 +1477,16 @@ export class CdpBrowserCaller {
       await this.refresh(tab)
       out.push({ tabId, url: tab.url, title: tab.title, active: tabId === this.lastTabId })
     }
+    // Tabs the idle close took away still count: they open again on their next command
+    for (const [tabId, url] of this.idleClosed)
+      out.push({ tabId, url, title: '', active: tabId === this.lastTabId })
     return { tabs: out }
   }
 
   private async closeTab(args: Record<string, unknown>): Promise<Record<string, never>> {
     const id = Number(args.tabId)
+    this.idleClosed.delete(id)
+    this.reopenNotes.delete(id)
     const tab = this.tabs.get(id)
     if (tab) {
       this.tabs.delete(id)
@@ -2405,6 +2479,8 @@ export class CdpBrowserCaller {
 
   /** Closes the browser (daemon shutdown). Downloaded build and profile stay */
   async closeBrowser(): Promise<void> {
+    this.idleClosed.clear()
+    this.reopenNotes.clear()
     this.tabs.clear()
     this.bySession.clear()
     this.sessionTab.clear()

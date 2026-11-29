@@ -403,6 +403,15 @@ class FakePage implements CdpPageLike {
 
 class FakeBrowser implements CdpBrowserLike {
   running = true
+  private exit: () => void = () => {}
+  readonly exited = new Promise<void>((r) => {
+    this.exit = r
+  })
+  /** The browser process goes away by itself (the idle close, or a crash) */
+  die(): void {
+    this.running = false
+    this.exit()
+  }
   readonly pages: FakePage[] = []
   /** sessionId → a fake cross-origin child-frame session, routed through send() */
   readonly childSessions = new Map<string, FakeSession>()
@@ -1473,5 +1482,68 @@ describe('CdpBrowserCaller snapshot signature', () => {
     )
     expect(String(probe?.params?.functionDeclaration)).toContain('innerText')
     expect(probe?.params?.executionContextId).toBeDefined()
+  })
+})
+
+describe('CdpBrowserCaller after the browser closed by itself', () => {
+  /** A caller whose every launch makes a new FakeBrowser (the idle close ends the old one) */
+  function relaunching() {
+    const browsers: FakeBrowser[] = []
+    const c = new CdpBrowserCaller({
+      dataDir: '/tmp/dool2-test',
+      launch: async () => {
+        const n = browsers.length
+        const b = new FakeBrowser(
+          (i) =>
+            new FakePage(`B${n}T${i}`, { url: 'https://shop.test/cart', title: 'cart', snapshot: SNAP_TEXT }),
+        )
+        browsers.push(b)
+        return b
+      },
+    })
+    return { c, browsers }
+  }
+
+  it('reopens the tab under the same id at its last url, and says so once', async () => {
+    const { c, browsers } = relaunching()
+    const { tabId } = (await c.call('open', { url: 'https://shop.test/cart' })) as { tabId: number }
+    await c.call('snapshot', { tabId })
+    ;(browsers[0] as FakeBrowser).die() // idle close
+    await new Promise((r) => setTimeout(r, 0))
+    const snap = (await c.call('snapshot', { tabId })) as { tabId: number; text: string; reopened?: string }
+    expect(browsers).toHaveLength(2)
+    expect(snap.tabId).toBe(tabId)
+    expect(snap.text).toContain('[e2 버튼 "검색"]')
+    expect(snap.reopened).toMatch(
+      /closed after being idle.*opened again at https:\/\/shop\.test\/cart \(loaded\)/,
+    )
+    expect((browsers[1] as FakeBrowser).pages[0]?.navigated).toEqual(['https://shop.test/cart'])
+    const next = (await c.call('snapshot', { tabId })) as { reopened?: string }
+    expect(next.reopened).toBeUndefined()
+  })
+
+  it('refs from before the close are refused instead of clicking on the new page by position', async () => {
+    const { c, browsers } = relaunching()
+    const { tabId } = (await c.call('open', { url: 'https://shop.test/cart' })) as { tabId: number }
+    await c.call('snapshot', { tabId })
+    ;(browsers[0] as FakeBrowser).die()
+    await new Promise((r) => setTimeout(r, 0))
+    await expect(c.call('click', { tabId, ref: 'e2' })).rejects.toThrow(/not a ref from the last snapshot/)
+    expect(mouseTypes((browsers[1] as FakeBrowser).pages[0] as FakePage)).toEqual([])
+  })
+
+  it('notices a dead browser without an exit signal, lists its tabs, and close does not reopen', async () => {
+    const { c, browsers } = relaunching()
+    const a = (await c.call('open', { url: 'https://shop.test/a' })) as { tabId: number }
+    const b = (await c.call('open', { url: 'https://shop.test/b' })) as { tabId: number }
+    ;(browsers[0] as FakeBrowser).running = false // gone, and no exited event seen
+    const { tabs } = (await c.call('tabs')) as { tabs: { tabId: number; url: string }[] }
+    expect(tabs.map((t) => t.tabId).sort()).toEqual([a.tabId, b.tabId])
+    await c.call('close', { tabId: a.tabId })
+    expect(browsers).toHaveLength(1) // nothing relaunched for a close
+    await expect(c.call('snapshot', { tabId: a.tabId })).rejects.toThrow(/No tab/)
+    const snap = (await c.call('snapshot', { tabId: b.tabId })) as { reopened?: string }
+    expect(snap.reopened).toContain('opened again at')
+    expect(browsers).toHaveLength(2)
   })
 })
