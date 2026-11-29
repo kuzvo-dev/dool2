@@ -196,8 +196,8 @@ describe('multi-round tool loop with an injected real-shaped brain', () => {
     expect(kinds).toEqual([
       'text', // round 1 text
       'tool_call', // round 1 code call
-      'tool_result', // engine ran the tool and recorded its result
       'turn_end', // round 1 ends on stop:'tool'
+      'tool_result', // the engine ran the round's tool calls (in parallel where allowed) and recorded the result
       'text', // round 2 text — proof the second round ran
       'turn_end', // round 2 ends on stop:'done'
     ])

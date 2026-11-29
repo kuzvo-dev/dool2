@@ -52,6 +52,7 @@ We record decisions that affect the structure of the project, together with why 
 | [0046](0046-built-in-browser.md) | Dool2's own browser: a downloaded Chromium, hidden, no extension | Accepted |
 | [0047](0047-autonomy-levels.md) | Three autonomy levels the user chooses: ask, auto, full-auto (auto-approve of 0030 becomes level 2) | Accepted (extends 0030, amends 0011/0023) |
 | [0048](0048-skill-shape.md) | Skill shape: functions, data paths, risk points and block notes next to SKILL.md | Accepted |
+| [0049](0049-hook-based-turn-loop.md) | The turn loop has hooks, runs tools in parallel, and takes messages mid-turn | Accepted |
 
 ## How to write a new decision
 

@@ -45,6 +45,13 @@ export interface TurnInput {
    * (the API-key path) pairs a tool entry with its call through `toolCalls` / `toolCallId` when they are present.
    */
   messages: TurnMessage[]
+  /**
+   * The model for this one request, chosen by the engine per round (ADR 0049). Absent → the brain's own configured
+   * model. A CLI brain passes it as its `--model` flag; an API brain sends it as the request's model.
+   */
+  model?: string
+  /** How hard to think on this request. Absent → the brain's default. Brains that cannot set it ignore it. */
+  effort?: 'low' | 'medium' | 'high'
 }
 
 /** How the daemon feeds tool results back and steers a run mid-turn. */
@@ -53,8 +60,12 @@ export interface RunHandle {
   toolResult(result: ToolResult): void
   /** Inject a message the user typed while the run was working (steering). */
   steer(text: string): void
+  /** Queue a message to run once the current work would finish, inside the same turn. */
+  followUp?(text: string): void
   /** Stop the run. */
   abort(): void
+  /** Aborted when the turn is stopped, so a brain can cancel its own request or child process. */
+  signal?: AbortSignal
   /**
    * Run a tool call and get its result, through the same sandbox + autonomy gate the turn loop uses. The daemon/engine
    * sets this; a brain that services its own tool calls (the subscription CLIs, over their MCP connection) runs them

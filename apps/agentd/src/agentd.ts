@@ -37,6 +37,7 @@ import {
   type EngineSkill,
   type GateDecisionLog,
   type RefinedAction,
+  RunController,
   runTurn,
   type TranscriptItem,
   type TurnResult,
@@ -61,6 +62,8 @@ export type AgentdEvent =
   | { type: 'tool_call'; name: string; id: string; args: unknown }
   | { type: 'tool_result'; id: string; content: string; isError?: boolean }
   | { type: 'notice'; text: string }
+  /** A message the person sent while the turn ran, injected into it mid-turn (ADR 0049). */
+  | { type: 'steer'; text: string }
   | {
       type: 'gate'
       label: string
@@ -288,6 +291,8 @@ export class Agentd {
    * the pre-approved action is cleared through the gate instead of pausing again (see approve() for the full note).
    */
   readonly #approved = new Map<string, { envelope: ActionEnvelope; approvedAt: number }>()
+  /** The handle on the turn running now, if any (ADR 0049): steer/followUp/abort reach it. */
+  #run: RunController | undefined
 
   constructor(opts: AgentdOptions) {
     this.#brain = opts.brain
@@ -481,6 +486,31 @@ export class Agentd {
     return this.#approved.has(hash)
   }
 
+  /**
+   * A message the person sent while a turn runs: inject it into that turn (ADR 0049). Returns false when no turn is
+   * running, so the caller starts a new turn with it instead.
+   */
+  steer(text: string): boolean {
+    return this.#run?.steer(text) ?? false
+  }
+
+  /** Queue a message to run after the current work, inside the running turn. False when no turn is running. */
+  followUp(text: string): boolean {
+    return this.#run?.followUp(text) ?? false
+  }
+
+  /** Stop the running turn, if any. Returns whether one was running. */
+  abort(): boolean {
+    if (!this.#run) return false
+    this.#run.abort()
+    return true
+  }
+
+  /** Whether a turn is running now. */
+  get running(): boolean {
+    return this.#run !== undefined && !this.#run.finished
+  }
+
   /** The review-pending site-skill drafts learned so far (empty when recording is off). The desktop reviews these. */
   drafts(): LocalDraft[] {
     return this.#learn?.store.list() ?? []
@@ -527,6 +557,8 @@ export class Agentd {
     // CDP, while the acting page/vault bridges report the UI steps + login fields through the LearnController sink.
     const recorder = this.#learn ? await this.#learn.begin(message, opts.url) : undefined
 
+    const controller = new RunController()
+    this.#run = controller
     let result: TurnResult
     try {
       result = await runTurn(
@@ -543,21 +575,22 @@ export class Agentd {
           message,
           ...(opts.url !== undefined ? { url: opts.url } : {}),
           ...(opts.history !== undefined ? { history: opts.history } : {}),
+          controller,
+          // Stream each item as it happens, so a client shows live progress instead of a dump at turn end.
+          onEvent: (item) => emit(toTranscriptEvent(item)),
         },
       )
     } catch (err) {
       // Stop the recorder on failure too, so it never leaks a subscription; a partial turn is not drafted.
       this.#learn?.end(recorder)
       throw err
+    } finally {
+      if (this.#run === controller) this.#run = undefined
     }
 
     // Single-use across the session: an approved action that actually ran this turn is spent.
     for (const hash of result.consumedApprovals) this.#approved.delete(hash)
 
-    // Replay the transcript in order, so a streaming client sees text/tool calls/results as the engine recorded them.
-    for (const item of result.transcript) {
-      emit(toTranscriptEvent(item))
-    }
     // The gate decisions (for the activity log / dashboard) and the after-the-fact notices for `notify` actions.
     for (const g of result.gateDecisions) {
       emit({
@@ -785,6 +818,8 @@ function toTranscriptEvent(item: TranscriptItem): AgentdEvent {
       }
     case 'notice':
       return { type: 'notice', text: item.text }
+    case 'steer':
+      return { type: 'steer', text: item.text }
     case 'turn_end':
       return { type: 'turn_end', stop: item.stop === 'tool' ? 'done' : item.stop }
   }
