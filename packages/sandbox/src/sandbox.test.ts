@@ -131,4 +131,58 @@ describe('Sandbox', () => {
     expect(r.ok).toBe(true)
     expect(r.images).toEqual([{ id: 'img-1', alt: 'the cart' }, { id: 'img-2' }])
   })
+
+  it('refuses an acting call whose gate settles after the run deadline', async () => {
+    const bridges = makeFakeBridges()
+    let release: () => void = () => {}
+    const gateDone = new Promise<void>((resolve) => {
+      release = resolve
+    })
+    const box = new Sandbox({
+      bridges,
+      limits: { timeMs: 200 },
+      // A slow gate (a phone card, a live page lookup) that only clears after the run already timed out.
+      onAction: () => new Promise<void>((resolve) => setTimeout(() => (resolve(), release()), 400)),
+    })
+    boxes.push(box)
+    const r = await box.run("await page.click('e2')")
+    expect(r.ok).toBe(false)
+    expect(r.error).toMatch(/Stopped after/)
+    await gateDone
+    await new Promise((resolve) => setTimeout(resolve, 20))
+    expect(bridges.calls).not.toContain('page.click:e2')
+  })
+
+  it('refuses an acting call that a timed-out run would make later, even during the next run', async () => {
+    const bridges = makeFakeBridges()
+    const box = new Sandbox({ bridges, limits: { timeMs: 200 } })
+    boxes.push(box)
+    // The snapshot is slow, so the run times out while awaiting it; its continuation would click afterwards.
+    const slow = bridges.page.snapshot.bind(bridges.page)
+    bridges.page.snapshot = async () => {
+      await new Promise((resolve) => setTimeout(resolve, 400))
+      return slow()
+    }
+    const r = await box.run("await page.snapshot(); await page.click('e2')")
+    expect(r.ok).toBe(false)
+    const next = await box.run('await new Promise((resolve) => resolve(1)); 2')
+    expect(next.ok).toBe(true)
+    await new Promise((resolve) => setTimeout(resolve, 500))
+    await box.run('3')
+    expect(bridges.calls).not.toContain('page.click:e2')
+  })
+
+  it('passes the run id to the gate and serializes concurrent runs', async () => {
+    const ids: string[] = []
+    const box = sandbox((_a, run) => {
+      ids.push(run.id)
+    })
+    const [a, b] = await Promise.all([
+      box.run("(await page.click('e1'), 'a')", { id: 'call-a' }),
+      box.run("(await page.click('e2'), 'b')", { id: 'call-b' }),
+    ])
+    expect(a.value).toBe('a')
+    expect(b.value).toBe('b')
+    expect(ids).toEqual(['call-a', 'call-b'])
+  })
 })

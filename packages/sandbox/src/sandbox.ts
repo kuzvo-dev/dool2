@@ -48,7 +48,25 @@ export interface SandboxOptions {
    * Throwing/rejecting from this hook stops the action (the bridge call rejects), which is how a blocked or
    * unsigned action surfaces to the model.
    */
-  onAction?: (action: GatedAction) => void | Promise<void>
+  onAction?: (action: GatedAction, run: RunContext) => void | Promise<void>
+}
+
+/**
+ * The per-run context handed to {@link SandboxOptions.onAction}: which run the acting call belongs to, and whether
+ * that run is past its deadline. A host bridge promise can outlive its run (the snippet timed out while a call was in
+ * flight), so the sandbox refuses an acting call whose run is cancelled, both before and after the gate; a gate that
+ * awaits (a phone card, a live page lookup) should check {@link RunContext.cancelled} too.
+ */
+export interface RunContext {
+  /** The id the caller passed to `run` (the tool call id), or a generated one. */
+  readonly id: string
+  /** True once the run hit its deadline or finished. Acting calls of a cancelled run never execute. */
+  readonly cancelled: boolean
+}
+
+export interface RunOptions {
+  /** Id for this run, passed to onAction so a caller can key per-call state (e.g. the tool call id). */
+  id?: string
 }
 
 export interface SandboxResult {
@@ -98,9 +116,14 @@ type EvalOutcome =
 export class Sandbox {
   readonly #bridges: HostBridges
   readonly #limits: SandboxLimits
-  readonly #onAction: ((action: GatedAction) => void | Promise<void>) | undefined
+  readonly #onAction: ((action: GatedAction, run: RunContext) => void | Promise<void>) | undefined
 
   #context: QuickJSContext | undefined
+  /** The run currently executing. Bridge functions read it at call time, so a call is tied to the run that made it. */
+  #run: RunState | undefined
+  /** Runs are serialized: the QuickJS context, console buffer and `result` channel are shared, not reentrant. */
+  #queue: Promise<unknown> = Promise.resolve()
+  #runSeq = 0
 
   // Reset at the start of each run; the injected console/display close over these.
   #printed: string[] = []
@@ -113,10 +136,21 @@ export class Sandbox {
     this.#onAction = opts.onAction
   }
 
-  /** Run one code snippet. Resolves to printed text, a completion value, and image references. */
-  async run(code: string): Promise<SandboxResult> {
+  /**
+   * Run one code snippet. Resolves to printed text, a completion value, and image references. Concurrent calls are
+   * queued and run one at a time.
+   */
+  run(code: string, opts: RunOptions = {}): Promise<SandboxResult> {
+    const next = this.#queue.then(() => this.#runOne(code, opts))
+    this.#queue = next.catch(() => undefined)
+    return next
+  }
+
+  async #runOne(code: string, opts: RunOptions): Promise<SandboxResult> {
     const { vm, engine } = await this.#ensure()
     const started = Date.now()
+    const run: RunState = { id: opts.id ?? `run-${++this.#runSeq}`, cancelled: false }
+    this.#run = run
     this.#printed = []
     this.#printedSize = 0
     this.#images = []
@@ -145,7 +179,13 @@ export class Sandbox {
     } catch (e) {
       errorMsg = e instanceof Error ? e.message : String(e)
     } finally {
-      vm.runtime.removeInterruptHandler()
+      // The run is over: any host call still in flight (or a continuation still queued in the VM) belongs to a dead
+      // run and must not act. A timed-out snippet may still hold queued jobs that would resume inside the NEXT run and
+      // be attributed to it, so a timeout also throws the context away (the next run starts with a fresh scope).
+      run.cancelled = true
+      if (this.#run === run) this.#run = undefined
+      if (vm.alive) vm.runtime.removeInterruptHandler()
+      if (errorMsg !== undefined && /^Stopped after/.test(errorMsg)) this.#discardContext()
     }
 
     const ms = Date.now() - started
@@ -163,8 +203,20 @@ export class Sandbox {
 
   /** Free the QuickJS context and runtime. The instance cannot run afterwards. */
   dispose(): void {
-    this.#context?.dispose()
+    if (this.#run) this.#run.cancelled = true
+    this.#discardContext()
+  }
+
+  #discardContext(): void {
+    const ctx = this.#context
     this.#context = undefined
+    if (!ctx?.alive) return
+    // Only the context is freed (as before): freeing the runtime asserts while a host promise handle is still alive.
+    try {
+      ctx.dispose()
+    } catch {
+      // A context torn down with a host promise still pending can refuse a clean free; it is unreachable either way.
+    }
   }
 
   // --- internals --------------------------------------------------------------------------------------------------
@@ -212,21 +264,27 @@ export class Sandbox {
         const meta = methods[method] as BridgeMethodMeta
         const fn = vm.newFunction(`${name}.${method}`, (...argHandles: QuickJSHandle[]) => {
           const args = argHandles.map((h) => vm.dump(h))
+          // Tie the call to the run executing it right now; a call with no live run (a leftover continuation) is dead.
+          const run = this.#run ?? { id: 'none', cancelled: true }
           const promise = vm.newPromise()
-          this.#invoke(name, method, meta, impl, args).then(
+          this.#invoke(name, method, meta, impl, args, run).then(
             (res) => {
+              if (!vm.alive) return
               const h = this.#push(vm, res)
               promise.resolve(h)
               if (h !== vm.undefined) h.dispose()
             },
             (err: unknown) => {
+              if (!vm.alive) return
               const e = vm.newError(err instanceof Error ? err.message : String(err))
               promise.reject(e)
               e.dispose()
             },
           )
           // Pump the QuickJS job queue once the host settles, so an awaiting snippet continues.
-          promise.settled.then(() => vm.runtime.executePendingJobs())
+          promise.settled.then(() => {
+            if (vm.alive) vm.runtime.executePendingJobs()
+          })
           return promise.handle
         })
         vm.setProp(raw, method, fn)
@@ -272,11 +330,15 @@ export class Sandbox {
     meta: BridgeMethodMeta,
     impl: Record<string, (...a: unknown[]) => Promise<unknown>>,
     args: unknown[],
+    run: RunState,
   ): Promise<unknown> {
+    // A run past its deadline acts no more: refuse before the gate, and again after it (the gate may await).
+    if (meta.acting && run.cancelled) throw new Error(cancelledMessage(name, method))
     // Acting calls are reported to the gate seam before they run; a throw here stops the action.
     if (meta.acting && meta.classify && this.#onAction) {
-      await this.#onAction(meta.classify(args))
+      await this.#onAction(meta.classify(args), run)
     }
+    if (meta.acting && run.cancelled) throw new Error(cancelledMessage(name, method))
     const fn = impl[method]
     if (typeof fn !== 'function') throw new Error(`bridge ${name}.${method} is not implemented`)
     return await fn.apply(impl, args)
@@ -356,6 +418,15 @@ export class Sandbox {
     const late = Date.now() - started >= this.#limits.timeMs || /interrupt/i.test(base)
     return late ? `Stopped after ${this.#limits.timeMs / 1000} s (${base})` : base
   }
+}
+
+interface RunState {
+  readonly id: string
+  cancelled: boolean
+}
+
+function cancelledMessage(name: string, method: string): string {
+  return `${name}.${method} did not run: its code run already ended (time limit reached). Run it again in a new call.`
 }
 
 function toImageRef(v: unknown): ImageRef {
