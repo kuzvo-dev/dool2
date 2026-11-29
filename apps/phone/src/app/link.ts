@@ -138,6 +138,11 @@ export async function handle(msg: PcToPhone) {
         await save(s)
       }
       for (const a of msg.approvals) if (!st.approvals.has(a.id)) st.approvals.set(a.id, a)
+      // The PC's list is the whole set of waiting approvals: one not in it was stopped, timed out or decided elsewhere
+      // (the big stop drops them), so it stops showing as waiting here too.
+      for (const a of st.approvals.values())
+        if (a.status === 'pending' && !msg.approvals.some((x) => x.id === a.id))
+          st.approvals.set(a.id, { ...a, status: 'expired' })
       for (const l of msg.logins ?? []) st.logins.set(l.id, l)
       // The pending logins the PC sent are the whole list: one not in it has finished on the PC (daemon restarted, timed out) or is gone
       // (a Kurly login card used to stay under "waiting for me" even after connecting)
