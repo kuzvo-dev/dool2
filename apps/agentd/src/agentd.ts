@@ -33,6 +33,7 @@ import type { ActionTier, AutonomyLevel, SpendingCap } from '@dool2/core'
 import {
   type ActionClassifier,
   type ApprovalOutcome,
+  CacheTracker,
   defaultClassify,
   type EngineSkill,
   type GateDecisionLog,
@@ -64,6 +65,19 @@ export type AgentdEvent =
   | { type: 'notice'; text: string }
   /** A message the person sent while the turn ran, injected into it mid-turn (ADR 0049). */
   | { type: 'steer'; text: string }
+  /** One brain request's token usage and prompt-cache hit rate / miss cause, for the activity log (ADR 0050). */
+  | {
+      type: 'usage'
+      round: number
+      cacheHitRate: number
+      missCause?: string
+      input?: number
+      output?: number
+      cacheRead?: number
+      cacheWrite?: number
+    }
+  /** The working context was compacted before a round (ADR 0050). */
+  | { type: 'compaction'; mode: string; beforeTokens: number; afterTokens: number; folded: number }
   | {
       type: 'gate'
       label: string
@@ -293,6 +307,8 @@ export class Agentd {
   readonly #approved = new Map<string, { envelope: ActionEnvelope; approvedAt: number }>()
   /** The handle on the turn running now, if any (ADR 0049): steer/followUp/abort reach it. */
   #run: RunController | undefined
+  /** Prompt-cache accounting across this session's turns, so a cold cache is told apart from a broken prefix. */
+  readonly #cache = new CacheTracker()
 
   constructor(opts: AgentdOptions) {
     this.#brain = opts.brain
@@ -568,6 +584,7 @@ export class Agentd {
           skills: this.#skills,
           level,
           classify,
+          cache: this.#cache,
           ...(approvedForTurn.length > 0 ? { approved: approvedForTurn } : {}),
           ...(this.#approvalTtlMs !== undefined ? { approvalTtlMs: this.#approvalTtlMs } : {}),
         },
@@ -820,6 +837,24 @@ function toTranscriptEvent(item: TranscriptItem): AgentdEvent {
       return { type: 'notice', text: item.text }
     case 'steer':
       return { type: 'steer', text: item.text }
+    case 'usage':
+      return {
+        type: 'usage',
+        round: item.round,
+        cacheHitRate: item.cacheHitRate,
+        ...(item.missCause !== undefined ? { missCause: item.missCause } : {}),
+        ...(item.usage ? { input: item.usage.input, output: item.usage.output } : {}),
+        ...(item.usage?.cacheRead !== undefined ? { cacheRead: item.usage.cacheRead } : {}),
+        ...(item.usage?.cacheWrite !== undefined ? { cacheWrite: item.usage.cacheWrite } : {}),
+      }
+    case 'compaction':
+      return {
+        type: 'compaction',
+        mode: item.mode,
+        beforeTokens: item.beforeTokens,
+        afterTokens: item.afterTokens,
+        folded: item.folded,
+      }
     case 'turn_end':
       return { type: 'turn_end', stop: item.stop === 'tool' ? 'done' : item.stop }
   }
