@@ -63,8 +63,11 @@ export interface TurnRequest {
    * while the turn runs so a message sent meanwhile reaches the turn instead of waiting. Omitted → a private one.
    */
   controller?: RunController
-  /** Called for each transcript item as it happens, so a client can show live progress instead of a dump at the end. */
-  onEvent?: (item: TranscriptItem) => void
+  /**
+   * Called for each transcript item as it happens, so a client can show live progress instead of a dump at the end.
+   * Also receives `status` items (one in-place progress line, ADR 0053), which are live-only and not in the transcript.
+   */
+  onEvent?: (item: TranscriptItem | StatusItem) => void
 }
 
 /** Everything the engine needs to run a turn. Dependency-injected so tests pass fakes and the daemon passes reality. */
@@ -142,6 +145,18 @@ export type TranscriptItem =
   /** A finish-check verdict (ADR 0052): pass, continue (sent back with what is missing), skip, or stuck. */
   | ({ kind: 'finish_check'; round: number } & FinishVerdict)
   | { kind: 'turn_end'; stop: 'done' | 'tool' | 'error' | 'aborted' }
+
+/**
+ * What Dool2 is doing now, for one status line the client updates in place (ADR 0053). The client words it from its
+ * own locale files; tool steps come from the tool_call items.
+ * - thinking: started on the request. checking: the finish check is judging the answer. continuing: the check found
+ *   something left and the turn goes on. compacting: a long turn's context was folded to fit.
+ */
+export type ProgressPhase = 'thinking' | 'checking' | 'continuing' | 'compacting'
+export interface StatusItem {
+  kind: 'status'
+  phase: ProgressPhase
+}
 
 /** The result of one turn. */
 export interface TurnResult {
@@ -221,14 +236,18 @@ export async function runTurn(opts: EngineOptions, request: TurnRequest): Promis
   const usageLog: Extract<TranscriptItem, { kind: 'usage' }>[] = []
 
   const transcript: TranscriptItem[] = []
-  const emit = (item: TranscriptItem): void => {
-    transcript.push(item)
+  const live = (item: TranscriptItem | StatusItem): void => {
     try {
       request.onEvent?.(item)
     } catch {
       // A failing listener never breaks the turn.
     }
   }
+  const emit = (item: TranscriptItem): void => {
+    transcript.push(item)
+    live(item)
+  }
+  const status = (phase: ProgressPhase): void => live({ kind: 'status', phase })
 
   // The engine's own hooks (steering and follow-ups from the controller; context management) first, then the caller's.
   let round = 0
@@ -255,6 +274,7 @@ export async function runTurn(opts: EngineOptions, request: TurnRequest): Promis
           contextWindow: contextOpts.contextWindow ?? profileFor(opts.brain.id, opts.model).contextWindow,
           fixedTokens: contextOpts.fixedTokens ?? estimateTokens(system) + 2_000,
           onCompact: (info) => {
+            status('compacting')
             emit({ kind: 'compaction', round, ...info })
             contextOpts.onCompact?.(info)
           },
@@ -268,6 +288,7 @@ export async function runTurn(opts: EngineOptions, request: TurnRequest): Promis
             : {}),
           pendingApprovals: () => runtime.approvals.length,
           onContract: (contract) => emit({ kind: 'contract', contract }),
+          onChecking: () => status('checking'),
           onVerdict: (v) => emit({ kind: 'finish_check', round, ...v }),
         })
       : undefined,
@@ -335,6 +356,7 @@ export async function runTurn(opts: EngineOptions, request: TurnRequest): Promis
         stop = 'aborted'
         break
       }
+      if (round === 0) status('thinking')
       if (round > 0) injectSteering(hooks.getSteeringMessages?.() ?? [])
       messages = (await hooks.transformContext?.(messages, ctx())) ?? messages
       const settings = await hooks.prepareNextTurn?.(ctx())
@@ -442,6 +464,7 @@ export async function runTurn(opts: EngineOptions, request: TurnRequest): Promis
       }
       const decision = await hooks.finishTurn?.({ ...ctx(), answer: roundText, evidence, continues })
       if (decision?.continueWith) {
+        status('continuing')
         continues++
         messages.push({ role: 'user', content: decision.continueWith })
         round++

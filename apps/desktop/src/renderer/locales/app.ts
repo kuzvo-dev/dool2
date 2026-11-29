@@ -6,7 +6,19 @@
 import type { Lang } from '@dool2/i18n'
 
 /** The compact "일하는 중" step kinds lines.ts maps tool activity to. Never raw tool JSON — one friendly phrase each. */
-export type WorkKey = 'open' | 'read' | 'login' | 'fill' | 'click' | 'pdf' | 'run'
+export type WorkKey =
+  | 'open'
+  | 'read'
+  | 'login'
+  | 'fill'
+  | 'click'
+  | 'pdf'
+  | 'run'
+  // The engine's progress phases (ADR 0053), shown in the same in-place work line.
+  | 'thinking'
+  | 'checking'
+  | 'continuing'
+  | 'compacting'
 
 /** The four left-nav tabs (design mock order). */
 export type Tab = 'talk' | 'tasks' | 'explore' | 'me'
@@ -157,6 +169,10 @@ const KO: AppText = {
     click: '버튼을 눌렀어요',
     pdf: 'PDF로 저장했어요',
     run: '화면에서 작업하고 있어요',
+    thinking: '어떻게 할지 생각하고 있어요',
+    checking: '끝내기 전에 한 번 더 확인하고 있어요',
+    continuing: '다시 보니 남은 게 있어서 이어서 할게요',
+    compacting: '길어진 내용을 정리하고 있어요',
   },
 }
 
@@ -232,6 +248,10 @@ const EN: AppText = {
     click: 'Pressed a button',
     pdf: 'Saved as PDF',
     run: 'Working on the screen',
+    thinking: 'Working out how to do it',
+    checking: 'Double-checking before I finish',
+    continuing: 'Something is still left, so I am carrying on',
+    compacting: 'Tidying up a long conversation',
   },
 }
 

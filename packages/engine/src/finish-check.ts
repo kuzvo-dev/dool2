@@ -137,6 +137,8 @@ export interface FinishCheckOptions {
   maxContinues?: number
   /** How many gated actions are waiting on the person this turn (the check waits while any is). */
   pendingApprovals?: () => number
+  /** Told right before the judge runs, so the client can say it is double-checking. */
+  onChecking?: () => void
   /** Every verdict, for the activity log. */
   onVerdict?: (v: FinishVerdict) => void
   /** The contract once known, for the activity log. */
@@ -221,6 +223,7 @@ export function finishCheckHooks(
         return undefined
       }
 
+      opts.onChecking?.()
       const c = await ensureContract(ctx.request, ctx.signal)
       let missing: string[] = []
       let judged = true

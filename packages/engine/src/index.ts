@@ -22,7 +22,14 @@ export {
   SUMMARY_INSTRUCTIONS,
 } from './context.js'
 export { effectOf, isSubmitKey, maxTier, parseAmountKrw } from './effects.js'
-export type { EngineOptions, TranscriptItem, TurnRequest, TurnResult } from './engine.js'
+export type {
+  EngineOptions,
+  ProgressPhase,
+  StatusItem,
+  TranscriptItem,
+  TurnRequest,
+  TurnResult,
+} from './engine.js'
 export { defaultIsSequentialTool, Engine, runBatch, runTurn, steeringNote } from './engine.js'
 export type { FinishCheckOptions, FinishVerdict, TaskContract } from './finish-check.js'
 export {

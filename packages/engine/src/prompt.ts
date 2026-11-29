@@ -11,6 +11,7 @@ import {
   type SkillMeta,
   type SkillRisk,
 } from '@dool2/skill-sdk'
+import { BASE_RULES, PERSONA } from './prompt-files.gen.js'
 import { skillExtrasSection } from './skill-hand.js'
 
 /** A skill the engine can both resolve (via its meta) and inject (via its SKILL.md body). */
@@ -63,25 +64,12 @@ export interface AssembleOptions {
 }
 
 /**
- * The small, brain-agnostic base. It says who Dool2 is and how the few tools fit together, and leaves safety to the
- * daemon gate rather than the prompt (ADR 0047). Site knowledge is never here — it arrives as a matched skill.
+ * The small, brain-agnostic base (ADR 0053): the base rules (`prompts/base.md`: who Dool2 is, how the few tools fit
+ * together, that the gate handles safety) and the persona (`prompts/persona.md`: the Korean polite-casual voice — written in
+ * the file, which is data — result first, serious around money). Both are files, built into prompt-files.gen.ts by
+ * scripts/gen-prompts.mjs. Site knowledge is never here — it arrives as a matched skill. Keep it small (ADR 0045).
  */
-export const BASE_PROMPT = `You are Dool2, an assistant that works on the user's own computer through a small set of tools.
-
-Tools:
-- code: the broad hand. Run JavaScript to read and act on the open page, the vault (masked), PC apps, and files.
-  Prefer the data path (the site's own API with the user's session) before clicking through a screen.
-- ask: ask the user a question only when nothing else can resolve it.
-- approve: request a phone signature for an action that is hard to undo.
-- task: start or hand off a background task.
-- memory: search or write the user's memory.
-
-You never see secrets. The vault fills passwords, codes, and payment PINs into the page itself; you work from masked
-summaries and opaque ids. Actions that spend money, contact people, or delete things pass through a safety gate that
-may require a signature on the user's phone — this is handled for you, so act normally and the gate will stop what
-needs stopping.
-
-Think for yourself and try to finish the task. Tools are shortcuts, not limits.`
+export const BASE_PROMPT = `${BASE_RULES}\n\n${PERSONA}`
 
 /**
  * Build the system prompt for a turn. Resolves skills by the tab URL and message keywords and appends only the
