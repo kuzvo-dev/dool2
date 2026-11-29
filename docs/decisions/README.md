@@ -74,6 +74,7 @@ We record decisions that affect the structure of the project, together with why 
 | [0071](0071-claude-session-isolation.md) | Dool2's Claude session loads none of the person's own Claude Code settings, hooks, plugins or CLAUDE.md; sign-in unchanged | Accepted |
 | [0072](0072-sub-agent-brains.md) | A brain session of its own for each sub-agent: its own program and tool server; a work fork continues a copy of the parent's CLI session | Accepted |
 | [0074](0074-routines-hand.md) | Routines are also a hand of the code tool: list, add, update, remove through the gate (remove is a deletion) | Accepted |
+| [0073](0073-brain-prewarm.md) | Start the brain before the first message: when the app opens, the AI changes, the person types, or the phone app opens | Accepted |
 
 ## How to write a new decision
 

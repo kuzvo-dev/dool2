@@ -125,6 +125,11 @@ export class SwitchableBrain implements Brain {
     return this.#brain.subAgent?.(opts) ?? this
   }
 
+  /** Start the runner that is in now ahead of the next message (ADR 0073). */
+  async prewarm(input: { system: string }): Promise<void> {
+    await this.#brain.prewarm?.(input)
+  }
+
   /** Swap the runner. The old one is closed (a resident program ends); the next message uses the new one. */
   async set(brain: Brain, choice: BrainChoice): Promise<void> {
     const old = this.#brain

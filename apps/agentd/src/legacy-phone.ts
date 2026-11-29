@@ -480,6 +480,8 @@ export class LegacyPhoneLink {
       case 'hello':
         // The app's first message after the relay is ready (and again after every turn ends): reply with the current
         // state (so it leaves "connecting" and shows pending cards) and a health frame (so it can say how the PC is).
+        // The phone app is open, so a message may follow: start the AI ahead of it (ADR 0073).
+        void this.#agentd.prewarm()
         await this.#sendState(phone)
         return this.#send2(phone, { kind: 'health', health: this.#health() })
       case 'ping':

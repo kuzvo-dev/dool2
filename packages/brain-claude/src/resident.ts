@@ -59,6 +59,8 @@ export class ResidentClaude {
   /** A fork not taken yet (the first run continues it), and the session id the first program forks from. */
   #fork: ClaudeForkPoint | undefined
   #forkFrom: string | undefined
+  /** The program was started ahead of the first message (prewarm) and has taken nothing yet. */
+  #fresh = false
 
   constructor(
     bin: string,
@@ -95,7 +97,26 @@ export class ResidentClaude {
     return sessionId ? { sessionId, seen: [...this.#seen] } : undefined
   }
 
+  /**
+   * Start the program before the message comes (ADR 0073). In a conversation it already holds, the program starts
+   * again under the last flags with `--resume`; with none, it starts fresh under `system` and the first message of
+   * any conversation with the same flags goes into it without a restart.
+   */
+  async prewarm(system: string): Promise<void> {
+    if (this.#session.busy || this.#session.alive) return
+    if (this.#seen.length === 0) {
+      const input: TurnInput = { system, messages: [] }
+      this.#argsInput = input
+      this.#key = flagsKey(input, this.opts)
+      this.#session.sessionId = undefined
+      this.#fresh = true
+    }
+    await this.#session.start()
+  }
+
   async *run(input: TurnInput, handle: RunHandle): AsyncGenerator<TurnEvent> {
+    const fresh = this.#fresh
+    this.#fresh = false
     const users = input.messages.filter((m) => m.role === 'user').map((m) => m.content)
     const key = flagsKey(input, this.opts)
     const fork = this.#fork
@@ -116,9 +137,12 @@ export class ResidentClaude {
         await this.#session.stop()
       }
     } else {
-      // A new segment: a fresh program that has not seen this conversation gets all of it.
-      await this.#session.stop()
-      this.#session.sessionId = undefined
+      // A new segment: a fresh program that has not seen this conversation gets all of it. One started ahead under the
+      // same flags is such a program already.
+      if (!(fresh && key === this.#key && this.#session.alive)) {
+        await this.#session.stop()
+        this.#session.sessionId = undefined
+      }
       this.#seen = []
       text = input.messages.length === 1 ? (input.messages[0]?.content ?? '') : renderTranscript(input)
     }
