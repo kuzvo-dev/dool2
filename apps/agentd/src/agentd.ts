@@ -92,6 +92,7 @@ import { HandoffController, type HandoffEnd, type HandoffWhy } from './handoff.j
 import type { LearnController, LocalDraft } from './learn.js'
 import { MerchantMemory, normalizeMerchant } from './merchants.js'
 import type { RecipeBook } from './recipes.js'
+import { makeRoutinesBridge, type ProactiveRunner } from './routines.js'
 import { currentSkills, type SkillProvider } from './skills.js'
 import { effectiveCapKrw, SpendLedger } from './spending.js'
 
@@ -478,6 +479,7 @@ export class Agentd {
   #level: AutonomyLevel
   readonly #brain: Brain
   readonly #bridges: HostBridges
+  #routines: ProactiveRunner | undefined
   readonly #skills: SkillProvider | undefined
   readonly #localSkills: AgentdOptions['localSkills']
   readonly #classify: ActionClassifier | undefined
@@ -567,7 +569,11 @@ export class Agentd {
     this.#audit = opts.audit
     this.#handoff = opts.handoff ?? new HandoffController()
     // Dool2's acting calls on a tab the person holds fail with a clear result instead of running (ADR 0056).
-    this.#bridges = this.#handoff.guardBridges(opts.bridges)
+    // The `routines` hand (ADR 0074) reads the daemon's routines once they run (useRoutines), the screen's API.
+    this.#bridges = this.#handoff.guardBridges({
+      ...opts.bridges,
+      routines: opts.bridges.routines ?? makeRoutinesBridge(() => this.#routines),
+    })
     this.#level = opts.level ?? 'ask'
     this.#skills = opts.skills
     this.#localSkills = opts.localSkills
@@ -1081,6 +1087,11 @@ export class Agentd {
     if (!t || t.status !== 'running') return false
     t.controller.abort()
     return true
+  }
+
+  /** The routines the `routines` hand works on (ADR 0074): the runner the schedule screen drives. */
+  useRoutines(runner: ProactiveRunner | undefined): void {
+    this.#routines = runner
   }
 
   /** Wait for a background task to end (tests, shutdown). */

@@ -34,6 +34,34 @@ describe('Sandbox', () => {
     expect((await plain.run('typeof __dool2_note')).value).toBe('undefined')
   })
 
+  it('an optional hand the host did not attach says so; an attached one is gated by tier (ADR 0074)', async () => {
+    const plain = sandbox()
+    const r = await plain.run('await routines.list()')
+    expect(r.ok).toBe(false)
+    expect(r.error).toContain('routines is not available in this session')
+    const seen: GatedAction[] = []
+    const box = new Sandbox({
+      bridges: {
+        ...makeFakeBridges(),
+        routines: {
+          list: async () => [],
+          add: async (x) => ({ id: 'r1', enabled: true, ...x }),
+          update: async (id) => ({ id, rrule: 'FREQ=DAILY', prompt: 'p', enabled: false }),
+          remove: async () => {},
+        },
+      },
+      onAction: (a) => {
+        seen.push(a)
+      },
+    })
+    boxes.push(box)
+    await box.run(
+      'await routines.list(); await routines.add({ rrule: "FREQ=DAILY", prompt: "news" }); await routines.remove("r1")',
+    )
+    expect(seen.map((a) => a.tier)).toEqual(['act', 'delete'])
+    expect(seen[0]?.label).toBe('add routine FREQ=DAILY: news')
+  })
+
   it('evaluates an expression and captures console output', async () => {
     const box = sandbox()
     const r = await box.run('1 + 1')

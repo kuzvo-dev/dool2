@@ -162,6 +162,16 @@ async function handle(
     const ok = pro.setRoutineEnabled(body.id, body.enabled)
     return void sendJson(res, ok ? 200 : 404, { ok })
   }
+  if (pro && req.method === 'POST' && path === '/routines/update') {
+    const body = await readJson(req)
+    if (typeof body.id !== 'string') return void sendJson(res, 400, { error: 'id is required' })
+    const r = pro.updateRoutine(body.id, {
+      ...(typeof body.rrule === 'string' ? { rrule: body.rrule } : {}),
+      ...(typeof body.prompt === 'string' ? { prompt: body.prompt } : {}),
+      ...(typeof body.enabled === 'boolean' ? { enabled: body.enabled } : {}),
+    })
+    return void sendJson(res, r.ok ? 200 : 400, r)
+  }
   if (pro && req.method === 'DELETE' && path.startsWith('/routines/')) {
     const ok = pro.removeRoutine(decodeURIComponent(path.slice('/routines/'.length)))
     return void sendJson(res, ok ? 200 : 404, { ok })

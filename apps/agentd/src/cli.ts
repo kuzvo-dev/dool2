@@ -235,6 +235,7 @@ async function cmdServe(args: Args): Promise<number> {
     notify: (note) => console.log(`[proactive] ${note.source}: ${note.text}`),
   })
   proactive.start()
+  agentd.useRoutines(proactive)
   const http = await startHttpServer({
     agentd,
     token,
