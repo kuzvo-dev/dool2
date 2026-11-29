@@ -18,6 +18,7 @@ import { chmodSync, existsSync, mkdirSync, readFileSync, writeFileSync } from 'n
 import { join } from 'node:path'
 import { type MemoryEntry, type MemoryStore, type MemoryWrite, mergeEntry, sameName } from '@dool2/engine'
 import type { VaultItem } from '@dool2/vault'
+import type { Routine, RoutineStore } from './routines.js'
 
 /** Where the vault key comes from. The seam for an OS-keychain provider. */
 export interface VaultKeyProvider {
@@ -100,6 +101,7 @@ const SCHEMA = `
     created_at INTEGER NOT NULL,
     last_used_at INTEGER
   );
+  CREATE TABLE IF NOT EXISTS routines (id TEXT PRIMARY KEY, data TEXT NOT NULL);
   CREATE TABLE IF NOT EXISTS memory (
     id TEXT PRIMARY KEY,
     kind TEXT NOT NULL,
@@ -263,6 +265,44 @@ export class DaemonStore {
         return had
       },
     }
+  }
+
+  // --- routines and the proactive check (ADR 0069) -----------------------------------------------------------------
+
+  routineStore(): RoutineStore {
+    const db = this.#db
+    return {
+      list: () =>
+        (db.prepare('SELECT data FROM routines ORDER BY rowid').all() as { data: string }[]).map(
+          (r) => JSON.parse(r.data) as Routine,
+        ),
+      save: (r: Routine) => {
+        db.prepare(
+          'INSERT INTO routines (id, data) VALUES (?, ?) ON CONFLICT(id) DO UPDATE SET data = excluded.data',
+        ).run(r.id, JSON.stringify(r))
+      },
+      remove: (id: string) => {
+        const had = db.prepare('SELECT 1 AS x FROM routines WHERE id = ?').get(id) !== undefined
+        db.prepare('DELETE FROM routines WHERE id = ?').run(id)
+        return had
+      },
+    }
+  }
+
+  /** Whether the hourly proactive check is on. On unless the person turned it off. */
+  proactiveCheckOn(): boolean {
+    const row = this.#db.prepare('SELECT value FROM kv WHERE key = ?').get('proactiveCheck') as
+      | { value: string }
+      | undefined
+    return row?.value !== 'off'
+  }
+
+  setProactiveCheck(on: boolean): void {
+    this.#db
+      .prepare(
+        'INSERT INTO kv (key, value) VALUES (?, ?) ON CONFLICT(key) DO UPDATE SET value = excluded.value',
+      )
+      .run('proactiveCheck', on ? 'on' : 'off')
   }
 
   // --- vault items (secrets sealed at rest) ------------------------------------------------------------------------

@@ -96,6 +96,24 @@ export {
 export { MAX_RECIPES, RecipeBook, type RecipeBookOptions, type RecipeSaved } from './recipes.js'
 export { type RelayBridge, type RelayBridgeOptions, startRelayBridge } from './relay-bridge.js'
 export {
+  checkPrompt,
+  type Freq,
+  type HiddenRunner,
+  hasReport,
+  hiddenRunner,
+  InMemoryRoutineStore,
+  NO_REPORT,
+  nextOccurrence,
+  type ProactiveNote,
+  type ProactiveOptions,
+  ProactiveRunner,
+  parseRRule,
+  type Routine,
+  type RoutineStore,
+  type RRule,
+  routinePrompt,
+} from './routines.js'
+export {
   currentSkills,
   openSkillLibrary,
   type SkillDirs,
