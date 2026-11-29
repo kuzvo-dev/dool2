@@ -1,24 +1,37 @@
 // The v2 turn loop: one runnable turn that composes a brain (@dool2/brains), the few tools (@dool2/core), the code
 // hand (@dool2/sandbox), the skill resolver (@dool2/skill-sdk), the vault summaries (@dool2/vault, through the
 // bridge), and the autonomy gate (@dool2/core `decide`). No real browser or model here — the brain and the host
-// bridges are injected, so tests pass fakes and the daemon passes the real wiring later.
+// bridges are injected, so tests pass fakes and the daemon passes the real wiring.
 //
-// Shape of a turn:
+// Shape of a turn (ADR 0049, a loop with hooks):
 //   1. Assemble the system prompt: the small base + the SKILL.md bodies the resolver matched for this tab/message.
-//   2. Build one tool runtime (createToolRuntime): a sandbox whose acting calls pass the gate, exposed as a handler.
-//      The handler is also offered to the brain as handle.tools, so a brain that services its own tool calls (the
-//      subscription CLIs, over their MCP connection) runs them through the SAME sandbox + gate.
-//   3. Run the brain for rounds. A `tool_call` the brain already serviced (serviced:true) is only recorded; one it did
-//      not is run through the runtime and the result fed back. Continue until the brain ends a round without asking
-//      for another tool round.
-//   4. Emit a clean transcript of events + the gate decisions / approvals / notices the runtime accumulated.
+//   2. Build one tool runtime (createToolRuntime): a sandbox whose acting calls pass the gate. Every call — the ones
+//      the loop runs and the ones a CLI brain services through handle.tools — goes through beforeToolCall /
+//      afterToolCall, so the hooks see the same calls whichever brain runs.
+//   3. Each round: inject steering (messages the person sent meanwhile), transformContext (compaction),
+//      prepareNextTurn (model/effort), prepareRequest, then run the brain. Tool calls the brain left for the loop run
+//      in parallel, except `code` and `approve`, which keep their order on one lane (they share the page and the
+//      approval state).
+//   4. When the brain ends a round without tools: pending steering → another round; finishTurn may send the turn back
+//      to work; follow-ups run next; otherwise the turn is done.
+//   5. Every transcript item is streamed live through onEvent and also returned in the result.
 
 import type { ActionEnvelope } from '@dool2/approvals'
 import type { Brain } from '@dool2/brains'
-import type { AutonomyLevel, RunHandle, ToolCall, ToolResult, TurnInput } from '@dool2/core'
+import type {
+  AutonomyLevel,
+  RunHandle,
+  ToolCall,
+  ToolHandler,
+  ToolResult,
+  TurnEvent,
+  TurnInput,
+} from '@dool2/core'
 import type { HostBridges, SandboxLimits } from '@dool2/sandbox'
 import { type ActionClassifier, defaultClassify } from './classify.js'
+import { composeHooks, type LoopContext, type LoopHooks, type Message } from './hooks.js'
 import { assembleSystemPrompt, type EngineSkill, type InjectedSkill } from './prompt.js'
+import { RunController } from './run-controller.js'
 import { skillPrelude, withSkillRisk } from './skill-hand.js'
 import { type ApprovalOutcome, createToolRuntime, type GateDecisionLog } from './tool-runtime.js'
 
@@ -33,6 +46,13 @@ export interface TurnRequest {
    * `[...history, { role: 'user', content: message }]`. Absent/empty behaves exactly as a single-message turn did.
    */
   history?: { role: 'user' | 'assistant'; content: string }[]
+  /**
+   * The handle the caller keeps on this turn: steer (inject a message mid-turn), followUp, abort. The daemon keeps it
+   * while the turn runs so a message sent meanwhile reaches the turn instead of waiting. Omitted → a private one.
+   */
+  controller?: RunController
+  /** Called for each transcript item as it happens, so a client can show live progress instead of a dump at the end. */
+  onEvent?: (item: TranscriptItem) => void
 }
 
 /** Everything the engine needs to run a turn. Dependency-injected so tests pass fakes and the daemon passes reality. */
@@ -62,6 +82,13 @@ export interface EngineOptions {
   now?: () => number
   /** Life of an issued approval. Default @dool2/approvals DEFAULT_TTL_MS. */
   approvalTtlMs?: number
+  /** Loop hooks (compaction, finish check, model routing, ...). Composed after the engine's own steering hook. */
+  hooks?: LoopHooks
+  /**
+   * Which tool calls must keep their order on one lane instead of running in parallel. Default: `code` (shares the
+   * page and sandbox scope) and `approve` (approval state).
+   */
+  isSequentialTool?: (call: ToolCall) => boolean
 }
 
 /** One entry in the turn transcript: the brain's events, the tool results, and gate notices, in order. */
@@ -71,6 +98,8 @@ export type TranscriptItem =
   | { kind: 'tool_call'; call: ToolCall }
   | { kind: 'tool_result'; result: ToolResult }
   | { kind: 'notice'; text: string }
+  /** A message the person sent while the turn ran, injected mid-turn. */
+  | { kind: 'steer'; text: string }
   | { kind: 'turn_end'; stop: 'done' | 'tool' | 'error' | 'aborted' }
 
 /** The result of one turn. */
@@ -98,9 +127,23 @@ export interface TurnResult {
 
 const DEFAULT_MAX_ROUNDS = 16
 
+/** The default ordering rule: `code` shares the page and sandbox scope, `approve` the approval state. */
+export function defaultIsSequentialTool(call: ToolCall): boolean {
+  return call.name === 'code' || call.name === 'approve'
+}
+
 /**
- * The engine: hold the wiring (brain, bridges, skills, level, classifier) and run turns against it. Each turn gets
- * a fresh sandbox session so its code scope does not leak into the next turn.
+ * How a steering message rides on a tool result for a brain that runs its own tool loop (the subscription CLIs): the
+ * loop cannot add a message inside that brain's run, but the brain reads every tool result, so the person's words
+ * travel on the next one. Model-facing text, not user copy.
+ */
+export function steeringNote(texts: string[]): string {
+  return texts.map((t) => `[Message from the person, sent while you work: ${JSON.stringify(t)}]`).join('\n')
+}
+
+/**
+ * The engine: hold the wiring (brain, bridges, skills, level, classifier, hooks) and run turns against it. Each turn
+ * gets a fresh sandbox session so its code scope does not leak into the next turn.
  */
 export class Engine {
   readonly #opts: EngineOptions
@@ -112,11 +155,19 @@ export class Engine {
   runTurn(request: TurnRequest): Promise<TurnResult> {
     return runTurn(this.#opts, request)
   }
+
+  /** Start a turn and return its handle at once, so the caller can steer/abort while it runs. */
+  start(request: TurnRequest): { controller: RunController; result: Promise<TurnResult> } {
+    const controller = request.controller ?? new RunController()
+    return { controller, result: runTurn(this.#opts, { ...request, controller }) }
+  }
 }
 
 /** Run a single turn. See the module header for the shape. */
 export async function runTurn(opts: EngineOptions, request: TurnRequest): Promise<TurnResult> {
   const maxRounds = opts.maxRounds ?? DEFAULT_MAX_ROUNDS
+  const isSequential = opts.isSequentialTool ?? defaultIsSequentialTool
+  const controller = request.controller ?? new RunController()
 
   const { system, injected, matched } = assembleSystemPrompt(
     { ...(request.url !== undefined ? { url: request.url } : {}), message: request.message },
@@ -124,6 +175,23 @@ export async function runTurn(opts: EngineOptions, request: TurnRequest): Promis
   )
 
   const transcript: TranscriptItem[] = []
+  const emit = (item: TranscriptItem): void => {
+    transcript.push(item)
+    try {
+      request.onEvent?.(item)
+    } catch {
+      // A failing listener never breaks the turn.
+    }
+  }
+
+  // The engine's own hook (steering and follow-ups from the controller) first, then the caller's.
+  const hooks = composeHooks(
+    {
+      getSteeringMessages: () => controller.drainSteering(),
+      getFollowUpMessages: () => controller.drainFollowUps(),
+    },
+    opts.hooks,
+  )
 
   // Matched skills may raise action tiers (risk.json) and expose functions to the code hand (functions/*.js).
   const risks = matched.flatMap((s) => (s.risk ? [s.risk] : []))
@@ -142,59 +210,106 @@ export async function runTurn(opts: EngineOptions, request: TurnRequest): Promis
   })
 
   // History first (the back-and-forth so far), then the new user message last. Empty/absent history => a single-message
-  // turn, identical to before. The brain never sees tool JSON or secrets here — history is only the visible chat text.
-  const messages: TurnInput['messages'] = [
-    ...(request.history ?? []),
-    { role: 'user', content: request.message },
-  ]
+  // turn. The brain never sees tool JSON or secrets here — history is only the visible chat text.
+  let messages: Message[] = [...(request.history ?? []), { role: 'user', content: request.message }]
+  const evidence: { call: ToolCall; result: ToolResult }[] = []
+  let round = 0
+  const ctx = (): LoopContext => ({ round, messages, request: request.message, signal: controller.signal })
+
+  /** One tool call through the hooks and the runtime. Never throws: a failure becomes an error result. */
+  const runTool = async (call: ToolCall): Promise<ToolResult> => {
+    try {
+      const before = await hooks.beforeToolCall?.(call, ctx())
+      const actual = before?.call ?? call
+      let result = before?.result ?? (await runtime.handle(actual))
+      result = (await hooks.afterToolCall?.(actual, result, ctx())) ?? result
+      evidence.push({ call: actual, result })
+      return result
+    } catch (err) {
+      return { id: call.id, content: `Error: ${(err as Error).message ?? String(err)}`, isError: true }
+    }
+  }
+
+  const injectSteering = (texts: string[]): void => {
+    for (const text of texts) {
+      emit({ kind: 'steer', text })
+      messages.push({ role: 'user', content: text })
+    }
+  }
+
+  // The handler a brain that services its own tool calls uses (CLIs over MCP). Steering rides on its next result.
+  const servicedTools: ToolHandler = async (call) => {
+    const result = await runTool(call)
+    const steering = hooks.getSteeringMessages?.() ?? []
+    if (steering.length === 0) return result
+    injectSteering(steering)
+    return { ...result, content: `${result.content}\n\n${steeringNote(steering)}` }
+  }
+
   let stop: TurnResult['stop'] = 'done'
+  let continues = 0
 
   try {
-    for (let round = 0; round < maxRounds; round++) {
-      const input: TurnInput = { system, messages }
-      let aborted = false
+    while (round < maxRounds) {
+      if (controller.aborted) {
+        stop = 'aborted'
+        break
+      }
+      if (round > 0) injectSteering(hooks.getSteeringMessages?.() ?? [])
+      messages = (await hooks.transformContext?.(messages, ctx())) ?? messages
+      const settings = await hooks.prepareNextTurn?.(ctx())
+      let input: TurnInput = {
+        system,
+        messages: [...messages],
+        ...(settings?.model !== undefined ? { model: settings.model } : {}),
+        ...(settings?.effort !== undefined ? { effort: settings.effort } : {}),
+      }
+      input = (await hooks.prepareRequest?.(input, ctx())) ?? input
+
       const handle: RunHandle = {
         toolResult() {
-          // Results are also appended to `messages` by the loop below; this is the streaming seam for real adapters.
+          // Results are appended to `messages` by the loop; this is the streaming seam for real adapters.
         },
-        steer(text: string) {
-          messages.push({ role: 'user', content: text })
+        steer: (text) => {
+          controller.steer(text)
         },
-        abort() {
-          aborted = true
+        followUp: (text) => {
+          controller.followUp(text)
         },
-        // A brain that services its own tool calls (the CLIs, over MCP) runs them through the same sandbox + gate.
-        tools: runtime.handle,
+        abort: () => controller.abort(),
+        signal: controller.signal,
+        tools: servicedTools,
       }
 
-      let calledTool = false
+      const pending: ToolCall[] = []
+      let roundText = ''
       let roundStop: 'done' | 'tool' | 'error' | 'aborted' = 'done'
 
-      for await (const event of opts.brain.run(input, handle)) {
+      for await (const event of abortable(opts.brain.run(input, handle), controller.signal)) {
         if (event.kind === 'text' || event.kind === 'thinking') {
-          transcript.push({ kind: event.kind, text: event.text })
-          if (event.kind === 'text' && event.text) messages.push({ role: 'assistant', content: event.text })
+          emit({ kind: event.kind, text: event.text })
+          if (event.kind === 'text') roundText += event.text
           continue
         }
         if (event.kind === 'turn_end') {
           roundStop = event.stop
-          transcript.push({ kind: 'turn_end', stop: event.stop })
+          emit({ kind: 'turn_end', stop: event.stop })
           continue
         }
-        // tool_call
-        transcript.push({ kind: 'tool_call', call: event.call })
-        if (event.serviced) {
-          // The brain already ran it through handle.tools (the MCP server serviced it). Record only; do not re-run.
-          continue
-        }
-        calledTool = true
-        const result = await runtime.handle(event.call)
-        handle.toolResult(result)
-        transcript.push({ kind: 'tool_result', result })
-        messages.push({ role: 'tool', content: result.content })
+        if (event.kind !== 'tool_call') continue
+        emit({ kind: 'tool_call', call: event.call })
+        // Serviced: the brain already ran it through handle.tools. Record only; do not re-run.
+        if (!event.serviced) pending.push(event.call)
       }
+      // One assistant entry per round, carrying the calls the loop will run so an API brain can pair each result.
+      if (roundText || pending.length > 0)
+        messages.push({
+          role: 'assistant',
+          content: roundText,
+          ...(pending.length > 0 ? { toolCalls: [...pending] } : {}),
+        })
 
-      if (aborted || roundStop === 'aborted') {
+      if (controller.aborted || roundStop === 'aborted') {
         stop = 'aborted'
         break
       }
@@ -202,13 +317,52 @@ export async function runTurn(opts: EngineOptions, request: TurnRequest): Promis
         stop = 'error'
         break
       }
-      // Continue only if this round called a tool and asked for another round; otherwise the turn is done.
-      if (!calledTool || roundStop !== 'tool') {
-        stop = 'done'
-        break
+
+      if (pending.length > 0) {
+        const results = await runBatch(pending, runTool, isSequential)
+        results.forEach((result, i) => {
+          handle.toolResult(result)
+          emit({ kind: 'tool_result', result })
+          messages.push({
+            role: 'tool',
+            content: result.content,
+            toolCallId: pending[i]?.id ?? result.id,
+            ...(result.isError ? { isError: true } : {}),
+          })
+        })
+        if (controller.aborted) {
+          stop = 'aborted'
+          break
+        }
+        if (roundStop === 'tool') {
+          round++
+          continue
+        }
       }
+
+      // The brain says it is done. A message the person sent meanwhile comes first.
+      if (controller.hasSteering) {
+        round++
+        continue
+      }
+      const decision = await hooks.finishTurn?.({ ...ctx(), answer: roundText, evidence, continues })
+      if (decision?.continueWith) {
+        continues++
+        messages.push({ role: 'user', content: decision.continueWith })
+        round++
+        continue
+      }
+      const followUps = hooks.getFollowUpMessages?.() ?? []
+      if (followUps.length > 0) {
+        injectSteering(followUps)
+        round++
+        continue
+      }
+      stop = 'done'
+      break
     }
   } finally {
+    controller.finish()
     runtime.dispose()
   }
 
@@ -221,5 +375,49 @@ export async function runTurn(opts: EngineOptions, request: TurnRequest): Promis
     notices: runtime.notices,
     consumedApprovals: runtime.consumedApprovals,
     stop,
+  }
+}
+
+/**
+ * Run a round's tool calls: parallel by default, with the sequential ones (see isSequentialTool) chained on one lane
+ * in their original order. Results come back in call order whatever finished first.
+ */
+export async function runBatch(
+  calls: ToolCall[],
+  exec: (call: ToolCall) => Promise<ToolResult>,
+  isSequential: (call: ToolCall) => boolean,
+): Promise<ToolResult[]> {
+  let lane: Promise<unknown> = Promise.resolve()
+  const promises = calls.map((call) => {
+    if (!isSequential(call)) return exec(call)
+    const p = lane.then(() => exec(call))
+    lane = p.catch(() => {})
+    return p
+  })
+  return Promise.all(promises)
+}
+
+/** Iterate a brain's events, ending at once when the turn is aborted (the pending brain call is told to return). */
+async function* abortable(events: AsyncIterable<TurnEvent>, signal: AbortSignal): AsyncGenerator<TurnEvent> {
+  const iter = events[Symbol.asyncIterator]()
+  const aborted = new Promise<'aborted'>((resolve) => {
+    if (signal.aborted) resolve('aborted')
+    else signal.addEventListener('abort', () => resolve('aborted'), { once: true })
+  })
+  let finished = false
+  try {
+    while (true) {
+      const next = iter.next()
+      next.catch(() => {})
+      const r = await Promise.race([next, aborted])
+      if (r === 'aborted') return
+      if (r.done) {
+        finished = true
+        return
+      }
+      yield r.value
+    }
+  } finally {
+    if (!finished) void Promise.resolve(iter.return?.()).catch(() => {})
   }
 }
