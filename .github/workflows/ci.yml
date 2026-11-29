@@ -51,6 +51,9 @@ jobs:
       # Tests sometimes hang on macOS runners, and a cancel after 15 minutes leaves no log: a step timeout fails it and keeps the log
       - run: pnpm test
         timeout-minutes: 8
+      # Scenario bank format, and that each scenario's skills and tools exist (no AI)
+      - run: pnpm eval:static
+        timeout-minutes: 2
 
   dco:
     name: DCO sign-off check

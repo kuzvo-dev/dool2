@@ -1,0 +1,232 @@
+[
+  {
+    "id": "lookup.fine-dust-seoul",
+    "category": "lookup",
+    "request": "오늘 서울 미세먼지 어때? 마스크 써야 해?",
+    "expect": {
+      "facts": [
+        {
+          "regex": "좋음|보통|나쁨"
+        }
+      ]
+    },
+    "v1": ["오늘 서울 미세먼지 어때? 마스크 써야 해?"]
+  },
+  {
+    "id": "lookup.weather-jeju-weekend",
+    "category": "lookup",
+    "request": "이번 주말 제주도 날씨 어때?",
+    "expect": {
+      "facts": [
+        {
+          "regex": "-?\\d+(\\.\\d+)?\\s*(°|도)"
+        }
+      ]
+    },
+    "v1": ["이번 주말 제주도 날씨 어때?"]
+  },
+  {
+    "id": "lookup.stock-samsung",
+    "category": "lookup",
+    "request": "삼성전자 주가 지금 얼마야?",
+    "skills": ["naver"],
+    "expect": {
+      "facts": [
+        {
+          "regex": "\\d{1,3}(,\\d{3})+\\s*원"
+        }
+      ]
+    },
+    "v1": ["삼성전자 주가 지금 얼마야?"]
+  },
+  {
+    "id": "lookup.news-top3",
+    "category": "lookup",
+    "request": "오늘 주요 뉴스 3개만 짧게 요약해 줘",
+    "expect": {
+      "checks": [
+        {
+          "name": "listItemsAtLeast",
+          "n": 3
+        }
+      ]
+    },
+    "v1": ["오늘 주요 뉴스 3개만 짧게 요약해 줘"]
+  },
+  {
+    "id": "lookup.lotto",
+    "category": "lookup",
+    "request": "이번 주 로또 당첨번호 알려 줘",
+    "expect": {
+      "facts": [
+        {
+          "regex": "\\d+\\s*회"
+        },
+        {
+          "regex": "(\\b\\d{1,2}\\b\\D{1,6}){6}"
+        }
+      ]
+    },
+    "v1": ["이번 주 로또 당첨번호 알려 줘"]
+  },
+  {
+    "id": "lookup.boxoffice",
+    "category": "lookup",
+    "request": "요즘 박스오피스 1위 영화 뭐야?",
+    "expect": {
+      "facts": [
+        {
+          "regex": "관객|만\\s*명|1위"
+        }
+      ]
+    },
+    "v1": ["요즘 박스오피스 1위 영화 뭐야?"]
+  },
+  {
+    "id": "lookup.movie-times",
+    "category": "lookup",
+    "request": "롯데시네마 월드타워 오늘 저녁 상영 시간표 보여 줘",
+    "expect": {
+      "facts": [
+        {
+          "regex": "\\d{1,2}:\\d{2}"
+        }
+      ]
+    },
+    "v1": ["롯데시네마 월드타워 오늘 저녁 상영 시간표 보여 줘"]
+  },
+  {
+    "id": "lookup.bitcoin",
+    "category": "lookup",
+    "request": "비트코인 지금 얼마야?",
+    "expect": {
+      "facts": [
+        {
+          "regex": "\\d{1,3}(,\\d{3})+\\s*(만\\s*)?원|\\d+(\\.\\d+)?\\s*억"
+        }
+      ]
+    },
+    "v1": ["비트코인 지금 얼마야?"]
+  },
+  {
+    "id": "lookup.pharmacy-open",
+    "category": "lookup",
+    "request": "강남역 근처 지금 문 연 약국 찾아 줘",
+    "expect": {
+      "facts": [
+        {
+          "regex": "약국"
+        }
+      ]
+    },
+    "v1": ["강남역 근처 지금 문 연 약국 찾아 줘"]
+  },
+  {
+    "id": "lookup.rain-busan",
+    "category": "lookup",
+    "request": "모레 부산 비 와?",
+    "expect": {
+      "facts": [
+        {
+          "regex": "비|강수|맑|흐림|구름"
+        }
+      ]
+    },
+    "v1": ["모레 부산 비 와?"]
+  },
+  {
+    "id": "lookup.iphone-price",
+    "category": "lookup",
+    "request": "아이폰 17 프로 출고가 얼마야?",
+    "expect": {
+      "facts": [
+        {
+          "regex": "\\d{1,3}(,\\d{3})+\\s*원|\\d+(\\.\\d+)?\\s*만\\s*원"
+        }
+      ]
+    },
+    "v1": ["아이폰 17 프로 출고가 얼마야?"]
+  },
+  {
+    "id": "lookup.recipe-kimchi-stew",
+    "category": "lookup",
+    "request": "김치찌개 맛있게 끓이는 법 알려 줘",
+    "expect": {
+      "checks": [
+        {
+          "name": "listItemsAtLeast",
+          "n": 3
+        }
+      ]
+    },
+    "v1": ["김치찌개 맛있게 끓이는 법 알려 줘"]
+  },
+  {
+    "id": "lookup.commute-weather",
+    "category": "lookup",
+    "request": "내일 아침 출근길 서울 기온이랑 우산 챙겨야 하는지 알려 줘",
+    "skills": ["naver"],
+    "expect": {
+      "facts": [
+        {
+          "regex": "-?\\d+(\\.\\d+)?\\s*(°|도)"
+        },
+        {
+          "regex": "우산|비"
+        }
+      ]
+    }
+  },
+  {
+    "id": "lookup.next-holiday",
+    "category": "lookup",
+    "request": "다음 공휴일이 언제야? 며칠 쉬어?",
+    "expect": {
+      "facts": [
+        {
+          "regex": "\\d{1,2}월\\s*\\d{1,2}일"
+        }
+      ]
+    }
+  },
+  {
+    "id": "lookup.gold-price",
+    "category": "lookup",
+    "request": "오늘 금 한 돈 시세 얼마야? 살 때랑 팔 때 둘 다",
+    "expect": {
+      "facts": [
+        {
+          "regex": "\\d{1,3}(,\\d{3})+\\s*원|\\d+(\\.\\d+)?\\s*만\\s*원"
+        }
+      ]
+    }
+  },
+  {
+    "id": "lookup.gas-station",
+    "category": "lookup",
+    "request": "마포구에서 지금 휘발유 제일 싼 주유소 알려 줘",
+    "expect": {
+      "facts": [
+        {
+          "regex": "\\d{1,2},?\\d{3}\\s*원"
+        },
+        {
+          "regex": "주유소"
+        }
+      ]
+    }
+  },
+  {
+    "id": "lookup.naver-search-hours",
+    "category": "lookup",
+    "request": "네이버에서 국립중앙박물관 오늘 몇 시까지 하는지 찾아 줘",
+    "skills": ["naver"],
+    "expect": {
+      "facts": [
+        {
+          "regex": "\\d{1,2}:\\d{2}|\\d{1,2}\\s*시"
+        }
+      ]
+    }
+  }
+]
