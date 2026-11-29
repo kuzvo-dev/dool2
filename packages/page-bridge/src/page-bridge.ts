@@ -10,14 +10,23 @@
 //
 // Mapping (bridge method -> caller command):
 //   snapshot()        -> call('snapshot', {tabId})           read, not gated; text marks parsed into nodes
-//   fetch(url, opts)  -> call('fetch', {tabId, url, ...})    the data path (user-session fetch); read, not gated
+//   fetch(url, opts)  -> call('fetch', {tabId, url, ...})    the data path (user-session fetch); GET/HEAD read,
+//                                                             any other method acts (gated like a click)
 //   goto(url)         -> call('open', {url}) | call('navigate', {tabId, url})   acting
 //   click(ref)        -> call('click', {tabId, ref})         acting
 //   type(ref, text)   -> call('type', {tabId, ref, text})    acting
 //   press(key)        -> call('press', {tabId, key})         acting
 
 import type { ActionTier, GatedAction } from '@dool2/core'
-import type { FetchOptions, FetchResponse, PageBridge, PageNode, PageSnapshot } from '@dool2/sandbox'
+import {
+  BRIDGE_METHODS,
+  type FetchOptions,
+  type FetchResponse,
+  isActingCall,
+  type PageBridge,
+  type PageNode,
+  type PageSnapshot,
+} from '@dool2/sandbox'
 
 /**
  * The slice of CdpBrowserCaller this adapter needs: one `call(cmd, args, timeoutMs)`. CdpBrowserCaller satisfies
@@ -27,8 +36,8 @@ export interface BrowserCallerLike {
   call(cmd: string, args?: Record<string, unknown>, timeoutMs?: number): Promise<unknown>
 }
 
-/** The acting page methods the gate weighs. `snapshot`/`fetch` only read and are never gated. */
-export type PageActingMethod = 'goto' | 'click' | 'type' | 'press'
+/** The acting page methods the gate weighs. `snapshot` only reads; `fetch` acts unless it is a GET/HEAD. */
+export type PageActingMethod = 'goto' | 'click' | 'type' | 'press' | 'fetch'
 
 export interface CreatePageBridgeOptions {
   /**
@@ -68,8 +77,13 @@ function defaultClassify(method: PageActingMethod, args: readonly unknown[]): Ga
       return act(`type into ${asString(args[0])}`)
     case 'press':
       return act(`press ${asString(args[0])}`)
+    case 'fetch':
+      return fetchMeta.classify?.(args) ?? act(`fetch ${asString(args[0])}`)
   }
 }
+
+/** The sandbox's own fetch metadata, so the adapter and the sandbox agree on which fetches act. */
+const fetchMeta = BRIDGE_METHODS.page.fetch as NonNullable<(typeof BRIDGE_METHODS.page)['fetch']>
 
 /** The fields this adapter reads back from the caller's `snapshot` command. */
 interface CallerSnapshot {
@@ -132,8 +146,11 @@ export function createPageBridge(caller: BrowserCallerLike, opts: CreatePageBrid
       // clicking through a UI. It maps to the `fetch` command on the caller, which runs the site's own window.fetch
       // in the page's main world with credentials:'include' (@dool2/browser CdpBrowserCaller). The caller returns a
       // richer shape (ok/statusText/url/truncated/json); the sandbox FetchResponse contract exposes only status,
-      // headers and body, so we narrow to those here. fetch reads, so it is never gated.
+      // headers and body, so we narrow to those here. A GET/HEAD reads and is not gated; any other method changes
+      // state as the user and is reported like a click.
       const id = requireTab('fetch')
+      const args = [url, ...(fetchOpts !== undefined ? [fetchOpts] : [])]
+      if (isActingCall(fetchMeta, args)) await report('fetch', args)
       const r = (await call('fetch', {
         tabId: id,
         url,

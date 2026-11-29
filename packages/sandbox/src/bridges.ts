@@ -133,8 +133,42 @@ export type BridgeName = keyof HostBridges
  * is only the seam.
  */
 export interface BridgeMethodMeta {
-  acting: boolean
+  /** Whether the call acts. A function decides per call (page.fetch: a GET reads, a POST acts). */
+  acting: boolean | ((args: readonly unknown[]) => boolean)
   classify?: (args: readonly unknown[]) => GatedAction
+}
+
+/** Whether this call of a bridge method acts (and so must pass the gate). */
+export function isActingCall(meta: BridgeMethodMeta, args: readonly unknown[]): boolean {
+  return typeof meta.acting === 'function' ? meta.acting(args) : meta.acting
+}
+
+/** The HTTP method a page.fetch call uses, upper-cased. Missing or non-string means GET (the fetch default). */
+export function fetchMethodOf(args: readonly unknown[]): string {
+  const opts = args[1]
+  const m = opts && typeof opts === 'object' ? (opts as FetchOptions).method : undefined
+  return typeof m === 'string' && m.trim() ? m.trim().toUpperCase() : 'GET'
+}
+
+/** Methods that only read. Anything else (POST, PUT, PATCH, DELETE, unknown) can change state and is acting. */
+const READ_METHODS = new Set(['GET', 'HEAD'])
+
+/**
+ * Classify a write fetch. A request that changes state on the user's own session (send a message, place an order,
+ * delete a post) is as hard to undo as the click that would do the same, so it starts at `contact` (a DELETE at
+ * `delete`); the engine's classifier may raise it further (a pay endpoint) or, when a skill declares the endpoint a
+ * safe write, lower it to `act`.
+ */
+function classifyFetch(args: readonly unknown[]): GatedAction {
+  const method = fetchMethodOf(args)
+  const url = asString(args[0])
+  const opts = args[1] && typeof args[1] === 'object' ? (args[1] as FetchOptions) : undefined
+  const body = typeof opts?.body === 'string' ? opts.body : undefined
+  return {
+    tier: method === 'DELETE' ? 'delete' : 'contact',
+    label: `fetch ${method} ${url}`,
+    target: { kind: 'page-fetch', method, url, ...(body !== undefined ? { body } : {}) },
+  }
 }
 
 const asString = (v: unknown): string => (typeof v === 'string' ? v : JSON.stringify(v))
@@ -152,11 +186,36 @@ const act = (label: string, tier: ActionTier = 'act'): GatedAction => ({ tier, l
 export const BRIDGE_METHODS: Record<BridgeName, Record<string, BridgeMethodMeta>> = {
   page: {
     snapshot: { acting: false },
-    fetch: { acting: false },
-    goto: { acting: true, classify: (a) => act(`goto ${asString(a[0])}`) },
-    click: { acting: true, classify: (a) => act(`click ${asString(a[0])}`) },
-    type: { acting: true, classify: (a) => act(`type into ${asString(a[0])}`) },
-    press: { acting: true, classify: (a) => act(`press ${asString(a[0])}`) },
+    // GET/HEAD read; any other method writes under the user's session and is gated like the click it replaces.
+    fetch: { acting: (a) => !READ_METHODS.has(fetchMethodOf(a)), classify: classifyFetch },
+    goto: {
+      acting: true,
+      classify: (a) => ({
+        ...act(`goto ${asString(a[0])}`),
+        target: { kind: 'page-goto', url: asString(a[0]) },
+      }),
+    },
+    click: {
+      acting: true,
+      classify: (a) => ({
+        ...act(`click ${asString(a[0])}`),
+        target: { kind: 'page-ref', method: 'click', ref: asString(a[0]) },
+      }),
+    },
+    type: {
+      acting: true,
+      classify: (a) => ({
+        ...act(`type into ${asString(a[0])}`),
+        target: { kind: 'page-ref', method: 'type', ref: asString(a[0]) },
+      }),
+    },
+    press: {
+      acting: true,
+      classify: (a) => ({
+        ...act(`press ${asString(a[0])}`),
+        target: { kind: 'page-key', key: asString(a[0]) },
+      }),
+    },
   },
   vault: {
     listItems: { acting: false },
@@ -169,8 +228,20 @@ export const BRIDGE_METHODS: Record<BridgeName, Record<string, BridgeMethodMeta>
   pc: {
     snapshot: { acting: false },
     launch: { acting: true, classify: (a) => act(`launch app ${asString(a[0])}`) },
-    click: { acting: true, classify: (a) => act(`pc click ${asString(a[0])}`) },
-    type: { acting: true, classify: (a) => act(`pc type into ${asString(a[0])}`) },
+    click: {
+      acting: true,
+      classify: (a) => ({
+        ...act(`pc click ${asString(a[0])}`),
+        target: { kind: 'pc-node', method: 'click', nodeId: asString(a[0]) },
+      }),
+    },
+    type: {
+      acting: true,
+      classify: (a) => ({
+        ...act(`pc type into ${asString(a[0])}`),
+        target: { kind: 'pc-node', method: 'type', nodeId: asString(a[0]) },
+      }),
+    },
   },
   fs: {
     read: { acting: false },

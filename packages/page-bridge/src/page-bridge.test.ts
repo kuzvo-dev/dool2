@@ -86,7 +86,7 @@ describe('createPageBridge', () => {
     ])
   })
 
-  it('fetch (the data path) maps to the fetch command and is not gated', async () => {
+  it('a GET fetch (the data path) maps to the fetch command and is not gated', async () => {
     const actions: GatedAction[] = []
     const caller = fakeCaller({
       fetch: { status: 200, headers: { 'content-type': 'application/json' }, body: '{"ok":true}' },
@@ -106,6 +106,30 @@ describe('createPageBridge', () => {
       args: { tabId: 7, url: 'https://example.com/api', method: 'GET' },
     })
     expect(actions).toEqual([])
+  })
+
+  it('a write fetch (POST/DELETE) is reported to the gate before the caller runs', async () => {
+    const actions: GatedAction[] = []
+    const caller = fakeCaller({ fetch: { status: 200, headers: {}, body: '' } })
+    const page = createPageBridge(caller, {
+      tabId: 7,
+      onAction: (a) => {
+        actions.push(a)
+        throw new Error('needs approval')
+      },
+    })
+    await expect(page.fetch('/api/messages', { method: 'post', body: '{"to":"x"}' })).rejects.toThrow(
+      'needs approval',
+    )
+    await expect(page.fetch('/api/posts/1', { method: 'DELETE' })).rejects.toThrow('needs approval')
+    expect(actions.map((a) => a.tier)).toEqual(['contact', 'delete'])
+    expect(actions[0]?.target).toEqual({
+      kind: 'page-fetch',
+      method: 'POST',
+      url: '/api/messages',
+      body: '{"to":"x"}',
+    })
+    expect(caller.calls.some((c) => c.cmd === 'fetch')).toBe(false)
   })
 
   it('an onAction that throws stops the action before the caller runs', async () => {

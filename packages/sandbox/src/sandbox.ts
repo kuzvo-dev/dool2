@@ -12,7 +12,13 @@ import type {
   QuickJSHandle,
   QuickJSWASMModule,
 } from 'quickjs-emscripten-core'
-import { BRIDGE_METHODS, type BridgeMethodMeta, type BridgeName, type HostBridges } from './bridges.js'
+import {
+  BRIDGE_METHODS,
+  type BridgeMethodMeta,
+  type BridgeName,
+  type HostBridges,
+  isActingCall,
+} from './bridges.js'
 
 /** An image produced by the run, returned as an opaque reference rather than inline bytes. */
 export interface ImageRef {
@@ -332,13 +338,14 @@ export class Sandbox {
     args: unknown[],
     run: RunState,
   ): Promise<unknown> {
+    const acting = isActingCall(meta, args)
     // A run past its deadline acts no more: refuse before the gate, and again after it (the gate may await).
-    if (meta.acting && run.cancelled) throw new Error(cancelledMessage(name, method))
+    if (acting && run.cancelled) throw new Error(cancelledMessage(name, method))
     // Acting calls are reported to the gate seam before they run; a throw here stops the action.
-    if (meta.acting && meta.classify && this.#onAction) {
+    if (acting && meta.classify && this.#onAction) {
       await this.#onAction(meta.classify(args), run)
     }
-    if (meta.acting && run.cancelled) throw new Error(cancelledMessage(name, method))
+    if (acting && run.cancelled) throw new Error(cancelledMessage(name, method))
     const fn = impl[method]
     if (typeof fn !== 'function') throw new Error(`bridge ${name}.${method} is not implemented`)
     return await fn.apply(impl, args)

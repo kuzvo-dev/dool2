@@ -3,7 +3,7 @@
 // The v2 turn loop (the integration spine): classify/engine/prompt/scripted-brain, which compose a brain, the few
 // tools, the code hand, the skill resolver, the vault summaries, and the autonomy gate into one runnable turn.
 // No real browser/model yet — everything is injected.
-export type { ActionClassifier, ClassifyContext, RefinedAction } from './classify.js'
+export type { ActionClassifier, ClassifyContext, RefinedAction, SafeWritePolicy } from './classify.js'
 export { defaultClassify } from './classify.js'
 export type { EngineOptions, TranscriptItem, TurnRequest, TurnResult } from './engine.js'
 export { Engine, runTurn } from './engine.js'
