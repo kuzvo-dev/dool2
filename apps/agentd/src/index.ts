@@ -46,6 +46,7 @@ export {
   SwitchableBrain,
 } from './brain-options.js'
 export { type BuildBridgesOptions, type BuiltBridges, buildHostBridges } from './bridges.js'
+export { type ConnectionsOptions, connectionsProvider } from './connections.js'
 export {
   type DeviceChangeEnvelope,
   type DeviceChangeProof,

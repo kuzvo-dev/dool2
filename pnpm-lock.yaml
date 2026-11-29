@@ -399,6 +399,9 @@ importers:
 
   packages/skills:
     dependencies:
+      '@dool2/protocol':
+        specifier: workspace:*
+        version: link:../protocol
       '@dool2/skill-sdk':
         specifier: workspace:*
         version: link:../skill-sdk
