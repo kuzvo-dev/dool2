@@ -286,6 +286,22 @@ function mismatchWhy(prep: PrepResult | undefined): string {
   return `the element there now reads ${prep.role || 'plain text'}${prep.name ? ` "${prep.name}"` : ''}`
 }
 
+/**
+ * How a navigation ended (open, navigate, back): `loaded`; `stopped` (content was there but it was still loading at
+ * the deadline, so loading was stopped); `not-loaded` (nothing usable by the deadline, stopped); `failed` (the
+ * browser could not open it at all, with Chromium's errorText). `note` says it in a sentence for the reader.
+ */
+interface LoadResult {
+  url: string
+  outcome: 'loaded' | 'stopped' | 'not-loaded' | 'failed'
+  note: string
+  errorText?: string
+}
+
+function notLoadedNote(timeoutMs: number): string {
+  return `The page did not load within ${Math.max(1, Math.round(timeoutMs / 1000))} s; loading was stopped. The site may be slow or down; try again, or read what is there.`
+}
+
 /** A ref parsed into its frame prefix (`''` for the top document, `f1`/`f2`/… for a frame) and element index */
 function parseRef(ref: string): { prefix: string; index: number } | null {
   const m = /^(f\d+)?e(\d+)$/.exec(ref)
@@ -1211,7 +1227,10 @@ export class CdpBrowserCaller {
     return tab
   }
 
-  private async open(args: Record<string, unknown>, timeoutMs?: number): Promise<{ tabId: number }> {
+  private async open(
+    args: Record<string, unknown>,
+    timeoutMs?: number,
+  ): Promise<{ tabId: number } & LoadResult> {
     const url = String(args.url ?? 'about:blank')
     const browser = await this.getBrowser()
     const page = guardPage(await browser.openPage('about:blank'))
@@ -1232,22 +1251,88 @@ export class CdpBrowserCaller {
       this.sessionTab.set(page.sessionId, tabId)
     }
     this.lastTabId = tabId
-    await page.navigate(url)
-    await this.waitReady(tab, timeoutMs ?? 30_000)
-    await this.refresh(tab)
-    return { tabId }
+    // A tab that could not load its first page still opens (it shows the error page); the result says why
+    const load = await this.goTo(tab, url, timeoutMs ?? 30_000)
+    return { tabId, ...load }
   }
 
-  /** Waits for the page to have content: readyState past loading and some body text, or the timeout (then opens anyway) */
-  private async waitReady(tab: Tab, timeoutMs: number): Promise<void> {
+  /**
+   * Navigates a tab and waits for it (see waitReady). Page.navigate answers with errorText when the navigation fails
+   * outright (no such host, refused, offline, bad certificate): that is returned at once instead of waiting out the
+   * deadline. `net::ERR_ABORTED` (the page cancelled it, or the address turned into a download) is not a failure.
+   */
+  private async goTo(tab: Tab, url: string, timeoutMs: number): Promise<LoadResult> {
     const started = Date.now()
-    const expr = `(document.readyState !== 'loading' && ((document.body && document.body.innerText) || '').trim().length > 0)`
+    let nav: { errorText?: string; loaderId?: string }
+    try {
+      nav = await tab.page.send<{ errorText?: string; loaderId?: string }>(
+        'Page.navigate',
+        { url },
+        Math.max(1, timeoutMs),
+      )
+    } catch (err) {
+      const msg = err instanceof Error ? err.message : String(err)
+      // The server never answered within the deadline: the same as a page that did not load
+      if (/did not answer within/.test(msg)) {
+        await tab.page.send('Page.stopLoading', {}, 8_000).catch(() => {})
+        await this.refresh(tab)
+        return { url: tab.url, outcome: 'not-loaded', note: notLoadedNote(timeoutMs) }
+      }
+      await this.refresh(tab)
+      return {
+        url: tab.url,
+        outcome: 'failed',
+        errorText: msg,
+        note: `The page at ${url} could not be opened: ${msg}.`,
+      }
+    }
+    const errorText = typeof nav.errorText === 'string' ? nav.errorText : ''
+    if (errorText && errorText !== 'net::ERR_ABORTED') {
+      await this.refresh(tab)
+      return {
+        url: tab.url,
+        outcome: 'failed',
+        errorText,
+        note: `The page at ${url} could not be opened: ${errorText}. Check the address, or try again if the connection dropped.`,
+      }
+    }
+    const r = await this.waitReady(tab, Math.max(0, timeoutMs - (Date.now() - started)))
+    if (errorText)
+      r.note = `${r.note} (The page cancelled that navigation or it became a download: ${errorText}.)`
+    return r
+  }
+
+  /**
+   * Waits for the page to have content: readyState complete, or past loading with some body text — not the load
+   * event, which busy shops reach only after ~30 s. At the deadline it calls Page.stopLoading (so the page stops
+   * pulling in more) and says which of the three it was: loaded, content ready but still loading (stopped), or did not
+   * load.
+   */
+  private async waitReady(tab: Tab, timeoutMs: number): Promise<LoadResult> {
+    const started = Date.now()
+    const expr = `({ state: document.readyState, text: ((document.body && document.body.innerText) || '').trim().length > 0 })`
+    const probe = () =>
+      this.evalTop<{ state?: string; text?: boolean }>(tab, expr, 8_000).catch(() => undefined)
     for (;;) {
-      const ready = await this.evalTop<boolean>(tab, expr, 8_000).catch(() => false)
-      if (ready) return
-      if (Date.now() - started >= timeoutMs) return
+      const p = await probe()
+      if (p && (p.state === 'complete' || (p.state === 'interactive' && p.text))) {
+        await this.refresh(tab)
+        return { url: tab.url, outcome: 'loaded', note: 'The page loaded.' }
+      }
+      if (Date.now() - started >= timeoutMs) break
       await new Promise((r) => setTimeout(r, 200))
     }
+    await tab.page.send('Page.stopLoading', {}, 8_000).catch(() => {})
+    const p = await probe()
+    await this.refresh(tab)
+    const secs = Math.max(1, Math.round(timeoutMs / 1000))
+    if (p?.text)
+      return {
+        url: tab.url,
+        outcome: 'stopped',
+        note: `The page's content is there, but it was still loading after ${secs} s, so loading was stopped. Reading it shows what arrived.`,
+      }
+    return { url: tab.url, outcome: 'not-loaded', note: notLoadedNote(timeoutMs) }
   }
 
   /** Refreshes a tab's remembered url and title (best effort) */
@@ -1719,20 +1804,34 @@ export class CdpBrowserCaller {
     return { data: r.data ?? '', mime: 'image/jpeg', url: tab.url, title: tab.title }
   }
 
-  private async navigate(args: Record<string, unknown>, timeoutMs?: number): Promise<{ url: string }> {
+  private async navigate(args: Record<string, unknown>, timeoutMs?: number): Promise<LoadResult> {
     const tab = this.tab(args)
-    await tab.page.navigate(String(args.url ?? 'about:blank'))
-    await this.waitReady(tab, timeoutMs ?? 30_000)
-    await this.refresh(tab)
-    return { url: tab.url }
+    return this.goTo(tab, String(args.url ?? 'about:blank'), timeoutMs ?? 30_000)
   }
 
-  private async back(args: Record<string, unknown>, timeoutMs?: number): Promise<{ url: string }> {
+  /** One step back in the tab's history (a real history navigation, so it is waited for like any other) */
+  private async back(args: Record<string, unknown>, timeoutMs?: number): Promise<LoadResult> {
     const tab = this.tab(args)
-    await this.evalTop(tab, 'history.back()', 8_000).catch(() => {})
-    await this.waitReady(tab, timeoutMs ?? 15_000)
-    await this.refresh(tab)
-    return { url: tab.url }
+    const t = timeoutMs ?? 15_000
+    const h = await tab.page
+      .send<{ currentIndex?: number; entries?: { id: number; url?: string }[] }>(
+        'Page.getNavigationHistory',
+        {},
+        8_000,
+      )
+      .catch(() => undefined)
+    const i = h?.currentIndex ?? -1
+    const prev = i > 0 ? h?.entries?.[i - 1] : undefined
+    if (!prev) {
+      await this.refresh(tab)
+      return {
+        url: tab.url,
+        outcome: 'loaded',
+        note: 'There is no earlier page in this tab; it stayed where it was.',
+      }
+    }
+    await tab.page.send('Page.navigateToHistoryEntry', { entryId: prev.id }, t)
+    return this.waitReady(tab, t)
   }
 
   private async click(

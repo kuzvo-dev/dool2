@@ -86,6 +86,13 @@ function defaultClassify(method: PageActingMethod, args: readonly unknown[]): Ga
 /** The sandbox's own fetch metadata, so the adapter and the sandbox agree on which fetches act. */
 const fetchMeta = BRIDGE_METHODS.page.fetch as NonNullable<(typeof BRIDGE_METHODS.page)['fetch']>
 
+/** How a navigation ended, as the caller's open/navigate/back report it (see CdpBrowserCaller LoadResult) */
+interface LoadResult {
+  outcome?: 'loaded' | 'stopped' | 'not-loaded' | 'failed'
+  note?: string
+  errorText?: string
+}
+
 /** The fields this adapter reads back from the caller's `snapshot` command. */
 interface CallerSnapshot {
   url?: string
@@ -168,13 +175,19 @@ export function createPageBridge(caller: BrowserCallerLike, opts: CreatePageBrid
 
     async goto(url: string): Promise<void> {
       await report('goto', [url])
+      let r: LoadResult
       if (tabId === undefined) {
-        const r = (await call('open', { url })) as { tabId?: number }
-        if (typeof r.tabId !== 'number') throw new Error('browser `open` did not return a tabId')
-        tabId = r.tabId
+        const opened = (await call('open', { url })) as { tabId?: number } & LoadResult
+        if (typeof opened.tabId !== 'number') throw new Error('browser `open` did not return a tabId')
+        tabId = opened.tabId
+        r = opened
       } else {
-        await call('navigate', { tabId, url })
+        r = (await call('navigate', { tabId, url })) as LoadResult
       }
+      // The browser could not open the address at all (no such host, refused, offline): say so instead of reading
+      // the browser's error page as if it were the site. A slow page is not an error: its note travels with the result
+      if (r?.outcome === 'failed')
+        throw new Error(r.note ?? `Could not open ${url}: ${r.errorText ?? 'unknown error'}`)
     },
 
     async click(ref: string): Promise<void> {

@@ -30,6 +30,13 @@ IT('CdpBrowserCaller integration (real Chromium)', () => {
     await new ChromiumInstall({ dataDir }).ensure('en')
     server = createServer((req, res) => {
       const path = (req.url ?? '/').split('?')[0] ?? '/'
+      // A page whose content arrives but whose response never ends, and a server that never answers at all
+      if (path === '/slow') {
+        res.writeHead(200, { 'content-type': 'text/html; charset=utf-8' })
+        res.write('<title>slow</title><h1>Partly here</h1><p>more is coming')
+        return
+      }
+      if (path === '/hang') return
       const body = pages.get(path)
       if (body === undefined) {
         res.writeHead(404, { 'content-type': 'text/plain' }).end('not found')
@@ -43,6 +50,7 @@ IT('CdpBrowserCaller integration (real Chromium)', () => {
   }, 15 * 60_000)
 
   afterAll(async () => {
+    server?.closeAllConnections()
     await new Promise<void>((r) => (server ? server.close(() => r()) : r()))
   })
 
@@ -178,5 +186,39 @@ IT('CdpBrowserCaller integration (real Chromium)', () => {
     const r = (await caller.call('click', { tabId, ref: pay })) as { note?: string }
     expect(r.note).toContain('the page moved to a new document')
     expect(await titleOf(caller, tabId)).toBe('pay')
+  }, 60_000)
+
+  it('a host that does not exist fails at once with the browser error', async () => {
+    c = new CdpBrowserCaller({ dataDir })
+    const started = Date.now()
+    const r = (await c.call('open', { url: 'http://dool2-no-such-host.invalid/' }, 30_000)) as {
+      outcome: string
+      errorText?: string
+    }
+    expect(r.outcome).toBe('failed')
+    expect(r.errorText).toMatch(/ERR_NAME_NOT_RESOLVED/)
+    expect(Date.now() - started).toBeLessThan(10_000)
+  }, 60_000)
+
+  it('a page still loading at the deadline is stopped, and one that never answers did not load', async () => {
+    const { tabId, caller } = await open('<h1>start</h1>')
+    const slow = (await caller.call('navigate', { tabId, url: `${origin}/slow` }, 2_000)) as {
+      outcome: string
+    }
+    expect(slow.outcome).toBe('stopped')
+    const snap = (await caller.call('snapshot', { tabId })) as { text: string }
+    expect(snap.text).toContain('Partly here')
+    const hang = (await caller.call('navigate', { tabId, url: `${origin}/hang` }, 2_000)) as {
+      outcome: string
+    }
+    expect(hang.outcome).toBe('not-loaded')
+  }, 60_000)
+
+  it('back returns to the previous page', async () => {
+    const { tabId, caller, url } = await open('<h1>first</h1>')
+    await caller.call('navigate', { tabId, url: `${origin}/` })
+    const r = (await caller.call('back', { tabId })) as { url: string; outcome: string }
+    expect(r.outcome).toBe('loaded')
+    expect(r.url).toBe(url)
   }, 60_000)
 })
