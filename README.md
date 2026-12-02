@@ -7,11 +7,14 @@
 [![CI](https://github.com/kuzvo-dev/dool2/actions/workflows/ci.yml/badge.svg)](https://github.com/kuzvo-dev/dool2/actions/workflows/ci.yml)
 [![License: Apache-2.0](https://img.shields.io/badge/license-Apache--2.0-blue.svg)](LICENSE)
 ![Platform](https://img.shields.io/badge/platform-macOS%20%7C%20Windows-555.svg)
-![Status](https://img.shields.io/badge/status-pre--alpha-orange.svg)
+![Status](https://img.shields.io/badge/status-archived-lightgrey.svg)
 
 [Website](https://dool2.com) · [Docs](docs/README.md) · [Contributing](CONTRIBUTING.md) · [한국어](README.ko.md)
 
 </div>
+
+> [!IMPORTANT]
+> **This project has ended (archived, December 2026).** Dool2 is no longer developed or operated: the website, relay server and apps have been shut down, and this repository is read-only. The code stays available under its license.
 
 <p align="center">
   <picture>

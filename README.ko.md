@@ -8,11 +8,14 @@
 [![License: Apache-2.0](https://img.shields.io/badge/license-Apache--2.0-blue.svg)](LICENSE)
 [![Skills: CC BY-SA 4.0](https://img.shields.io/badge/skills-CC%20BY--SA%204.0-lightgrey.svg)](docs/ko/open-source.md#라이선스와-상표)
 ![Platform](https://img.shields.io/badge/platform-macOS%20%7C%20Windows-555.svg)
-![Status](https://img.shields.io/badge/status-pre--alpha-orange.svg)
+![Status](https://img.shields.io/badge/status-archived-lightgrey.svg)
 
 [홈페이지](https://dool2.com) · [문서](docs/ko/README.md) · [로드맵](docs/ko/architecture.md#10-단계별-계획-대략) · [기여하기](CONTRIBUTING.md) · [English](README.md)
 
 </div>
+
+> [!IMPORTANT]
+> **이 프로젝트는 종료되었습니다 (2026년 12월 아카이브).** 두리는 더 이상 개발·운영하지 않습니다. 웹사이트·중계 서버·앱 서비스를 모두 내렸고, 이 저장소는 읽기 전용으로 남겨둡니다. 코드는 기존 라이선스대로 볼 수 있습니다.
 
 <p align="center">
   <picture>
